@@ -1,0 +1,386 @@
+# Copyright 2026. Licensed under the Apache License, Version 2.0.
+# Built on google-research/ple sample_submissions/custom-openai (Apache-2.0).
+"""Verify-gated engineering pipeline.
+
+Each task runs through phases, each in its own model context with its own
+time budget:
+
+  1. recon     read-only: governing documents, superseded revisions, conflicts,
+               deliverables (exact paths and formats), and a numbered register
+               of hard and soft constraints
+  2. build     writes the deliverables, computing every number in code
+  3. verify    an independent read-only checker that recomputes key numbers
+               and checks every hard constraint and every deliverable
+  4. fix       repairs the defects the verifier found; 3 and 4 repeat
+  5. optimise  only once the work passes: improve the design objective without
+               breaking a hard constraint; the deliverables are snapshotted
+               first and restored if the optimised design fails verification
+  6. final     the final message, which some graders read
+
+Nothing here depends on a particular task: the phases are generic engineering
+practice. The scoring rule this targets: an item scores 0.4 p + 0.6 G O', so a
+single broken hard constraint (G = 0) costs most of the score.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import time
+from typing import Any
+
+import serve
+import taskbridge
+
+DEFAULT_BUDGET_SEC = 6 * 3600
+# fractions of the whole task time at which each phase must end, counted from
+# the start (the work stops earlier whenever the model finishes sooner)
+RECON_END = float(os.environ.get("RECON_END", "0.10"))
+BUILD_END = float(os.environ.get("BUILD_END", "0.55"))
+# a verify or fix round needs at least this many seconds to be worth starting
+MIN_ROUND_SEC = int(os.environ.get("MIN_ROUND_SEC", "600"))
+MAX_ROUNDS = int(os.environ.get("MAX_ROUNDS", "3"))
+OPTIMISE = os.environ.get("OPTIMISE", "1") == "1"
+# kept back at the end for the final message
+FINAL_SEC = 240
+WORK = "/tmp/ple_work"  # scratch space in the task container, outside the deliverables
+
+COMMON = """You are a senior licensed engineer (structural, civil, electrical and mechanical) working in a Linux \
+container with no internet access. bash starts in {workdir}. You have about {minutes} minutes for this step; the time \
+left is shown after tool results.{mcp}
+
+Engineering standards you hold yourself to:
+- Project folders are inherited and messy: they contain superseded revisions, drafts, conflicting drawings and emails \
+that change the brief. Establish which document governs each requirement (latest issued revision, latest client \
+instruction, the approval document over a sketch) and say why.
+- Every number comes from a calculation you ran in code (python3), with units carried and checked. Never estimate by \
+eye what you can compute.
+- Hard constraints (safety, code compliance, physical feasibility, capacity, clearances, required format and paths) \
+come first. A design that breaks one is worthless, however cheap.
+- Cite the governing code clause, standard, drawing or document for each design decision.
+- Keep scratch work in {work}, not in the project's deliverable folders, unless the task asks for calculations to be \
+delivered."""
+
+RECON = COMMON + """
+
+THIS STEP: RECONNAISSANCE. Do not create or change any project file (you may write notes in {work}). Read the task, \
+then survey every file: list the folder tree, open documents, spreadsheets, emails and drawings (use python3 \
+libraries or the task's own tools for binary formats). Then reply, without calling a tool, with a brief in exactly \
+these sections:
+
+## Deliverables
+A JSON array in a ```json block: [{{"path": "<exact absolute path>", "format": "<format>", "contents": "<what it \
+must contain>"}}]. Use the exact paths, names and formats the task requires.
+## Governing documents
+Which file governs each topic, which are superseded or conflicting, and the reason.
+## Constraint register
+Numbered list. Each item: [HARD] or [SOFT], the requirement with its numeric limit and units, and its source \
+(file, clause). Include every requirement from the prompt, the governing documents and the applicable codes.
+## Objective
+What the design should minimise or maximise (cost, quantity, performance) if anything, and the baseline to beat.
+## Method
+The engineering method, step by step, with the code clauses and formulas to use.
+## Checks
+How to verify each deliverable and each hard constraint."""
+
+BUILD = COMMON + """
+
+THIS STEP: BUILD THE DELIVERABLES. A reconnaissance brief follows the task; use it, and correct it where the files \
+prove it wrong. Write every deliverable early in its exact path and format, then improve it. Produce office and \
+binary formats (docx, xlsx, pdf, ifc, zip, ...) with code so they are real files of that format, and reopen each one \
+to check it. For memos and reports, write as the engineer of record: state the question, the governing basis, \
+inputs, assumptions, method, calculations with results, the decision or disposition, limitations and references.
+
+When done, reply without calling a tool with: each deliverable's path and what it holds, the key results, and a \
+table of every HARD constraint from the register with the computed value, the limit, and PASS or FAIL."""
+
+VERIFY = COMMON + """
+
+THIS STEP: INDEPENDENT VERIFICATION. You did not do this work; assume it contains errors. Do not change any project \
+file (you may write check scripts in {work}). You get the task, the reconnaissance brief, and the engineer's summary. \
+Check, in this order:
+1. Each required deliverable exists at its exact path, in a valid file of its format (open it with code), and \
+contains every part the task asks for.
+2. Each HARD constraint: recompute the governing numbers yourself from the source files with your own code, not the \
+engineer's. Look for wrong inputs (superseded revisions), unit errors, missed load cases and wrong code clauses.
+3. Anything the task asks for that the brief missed.
+4. For reports and memos: a clear, defensible answer to the question, with basis, method, results and references.
+
+Reply without calling a tool. If everything holds, reply with the single word PASS. Otherwise reply with a numbered \
+list of defects, each tagged [HARD], [MISSING], [FORMAT] or [QUALITY], specific enough to fix (file, value found, \
+value expected, source)."""
+
+FIX = COMMON + """
+
+THIS STEP: FIX. An independent checker found the defects listed after the task, the brief and the last summary. \
+Check each one against the files: fix every real defect in the deliverables (recompute in code), and ignore a \
+defect only if you can show it is wrong. Fix [HARD] and [MISSING] first. Do not break what already works. When \
+done, reply without calling a tool with the same summary as before (paths, key results, and the HARD constraint \
+table), noting what changed."""
+
+OPTIMISE_PROMPT = COMMON + """
+
+THIS STEP: OPTIMISE. The deliverables below pass every hard constraint. Improve the design objective in the brief \
+(lower cost, fewer or smaller members, better performance) towards the best compliant design, for example by \
+searching sizes and layouts with code. Every hard constraint must still hold: recheck all of them in code after any \
+change, and if an improvement cannot be made compliant, leave the design as it is. Update every deliverable \
+consistently. If there is no objective to improve, reply at once that nothing changed. When done, reply without \
+calling a tool with the same summary as before, noting the objective before and after."""
+
+FINAL = """Write the final message for this engineering task: it is read together with the deliverables. Give each \
+deliverable's path and what it contains, the key results and decisions with their governing basis, and any \
+limitation. Be concise and factual; use only the facts below.
+
+TASK:
+{task}
+
+WORK SUMMARY:
+{summary}"""
+
+
+class PhaseSession:
+  """A session whose deadline ends a phase rather than the whole task.
+
+  Everything else (requests to the container, logs, usage) goes to the real
+  session; the phase's final message stays here.
+  """
+
+  def __init__(self, session: taskbridge.Session, deadline: float | None):
+    self._session = session
+    self.deadline = deadline
+    self.final_message = ""
+
+  def time_left(self) -> float | None:
+    return None if self.deadline is None else self.deadline - time.monotonic()
+
+  def __getattr__(self, name: str) -> Any:
+    return getattr(self._session, name)
+
+
+def section(title: str, text: str) -> str:
+  return f"\n\n=== {title} ===\n{text.strip() or '(none)'}"
+
+
+def deliverables(brief: str) -> list[dict[str, Any]]:
+  """The deliverables the brief lists in its JSON block, if it parses."""
+  for block in re.findall(r"```(?:json)?\s*(\[.*?\])\s*```", brief, re.S):
+    try:
+      items = json.loads(block)
+    except json.JSONDecodeError:
+      continue
+    found = [
+        i for i in items
+        if isinstance(i, dict) and isinstance(i.get("path"), str)
+        and i["path"].startswith("/")
+    ]
+    if found:
+      return found
+  return []
+
+
+class Pipeline:
+  """Runs the phases on one task and returns the final message."""
+
+  def __init__(self, session: taskbridge.Session):
+    self.session = session
+    left = session.time_left()
+    self.start = time.monotonic()
+    self.total = left if left is not None else DEFAULT_BUDGET_SEC
+    self.end = self.start + self.total
+    self.brief = ""
+    self.summary = ""
+    self.paths: list[str] = []
+
+  def at(self, fraction: float) -> float:
+    return self.start + self.total * fraction
+
+  def left(self) -> float:
+    return self.end - time.monotonic()
+
+  async def log(self, text: str) -> None:
+    try:
+      await self.session.log(f"[pipeline] {text}")
+    except Exception:  # pylint: disable=broad-except
+      pass
+
+  async def phase(
+      self, name: str, system: str, user: str, deadline: float,
+      read_only: bool = False,
+  ) -> str:
+    """Runs one phase in a fresh context until `deadline` and returns its answer."""
+    deadline = min(deadline, self.end - FINAL_SEC)
+    if deadline - time.monotonic() < 120:
+      await self.log(f"{name}: skipped, no time")
+      return ""
+    await self.log(
+        f"{name}: start, {int((deadline - time.monotonic()) / 60)} min"
+    )
+    phase = PhaseSession(self.session, deadline)
+    prompt = system.replace("{work}", WORK)
+    agent = serve.Agent(phase, system=prompt, user=user, read_only=read_only)
+    try:
+      answer = await agent.run()
+    except Exception as exc:  # pylint: disable=broad-except
+      # a failed phase must not end the task: what is in the files still counts
+      await self.log(f"{name}: failed: {type(exc).__name__}: {str(exc)[:300]}")
+      answer = phase.final_message
+    await self.log(f"{name}: done ({len(answer or '')} chars)")
+    return answer or ""
+
+  def task(self) -> str:
+    return section("TASK", self.session.instruction)
+
+  async def missing(self) -> list[str]:
+    """Deliverable paths from the brief that do not exist or are empty."""
+    gone = []
+    for path in self.paths:
+      check = path.rstrip("/")
+      test = "-d" if path.endswith("/") else "-s"
+      try:
+        result = await self.session.exec(
+            f"test {test} {shlex.quote(check)} && echo yes || echo no", 30
+        )
+      except Exception:  # pylint: disable=broad-except
+        return []
+      if "yes" not in (result.get("output") or ""):
+        gone.append(path)
+    return gone
+
+  async def snapshot(self, tag: str) -> bool:
+    files = " ".join(shlex.quote(p.rstrip("/")) for p in self.paths)
+    if not files:
+      return False
+    result = await self.session.exec(
+        f"mkdir -p {WORK} && tar -cPf {WORK}/snap_{tag}.tar {files} 2>&1;"
+        " echo rc=$?", 300,
+    )
+    return "rc=0" in (result.get("output") or "")
+
+  async def restore(self, tag: str) -> None:
+    await self.session.exec(
+        f"tar -xPf {WORK}/snap_{tag}.tar 2>&1", 300
+    )
+
+  async def verify_and_fix(self, rounds: int, end: float) -> bool:
+    """Alternates verification and fixes until PASS; returns whether it passed."""
+    for n in range(rounds):
+      if end - time.monotonic() < MIN_ROUND_SEC:
+        return False
+      gone = await self.missing()
+      remaining = end - time.monotonic()
+      verdict = await self.phase(
+          f"verify{n}", VERIFY,
+          self.task() + section("BRIEF", self.brief)
+          + section("ENGINEER'S SUMMARY", self.summary),
+          time.monotonic() + remaining * 0.4, read_only=True,
+      )
+      defects = verdict.strip()
+      if gone:
+        defects = (
+            "\n".join(f"[MISSING] deliverable not found or empty: {p}"
+                      for p in gone)
+            + ("\n" + defects if defects and defects != "PASS" else "")
+        )
+      if defects == "PASS":
+        return True
+      if not defects:
+        # the checker produced nothing: no evidence either way
+        return False
+      fixed = await self.phase(
+          f"fix{n}", FIX,
+          self.task() + section("BRIEF", self.brief)
+          + section("LAST SUMMARY", self.summary)
+          + section("DEFECTS", defects),
+          end if n == rounds - 1 else time.monotonic()
+          + (end - time.monotonic()) * 0.6,
+      )
+      self.summary = fixed or self.summary
+    return False
+
+  async def run(self) -> str:
+    # 1. recon
+    self.brief = await self.phase(
+        "recon", RECON, self.task(), self.at(RECON_END), read_only=True
+    )
+    self.paths = [d["path"] for d in deliverables(self.brief)]
+    await self.log(f"deliverables: {self.paths}")
+    # 2. build
+    self.summary = await self.phase(
+        "build", BUILD, self.task() + section("RECONNAISSANCE BRIEF", self.brief),
+        self.at(BUILD_END),
+    )
+    gone = await self.missing()
+    if gone and self.left() > MIN_ROUND_SEC:
+      # the build ended early or ran out of time: finish it before checking
+      self.summary = await self.phase(
+          "build-more", FIX,
+          self.task() + section("BRIEF", self.brief)
+          + section("LAST SUMMARY", self.summary)
+          + section("DEFECTS", "\n".join(
+              f"[MISSING] deliverable not found or empty: {p}" for p in gone)),
+          time.monotonic() + (self.left() - FINAL_SEC) * 0.4,
+      ) or self.summary
+    # 3-4. verify and fix, keeping time for optimisation
+    reserve = 0.35 if OPTIMISE else 0.0
+    check_end = time.monotonic() + (self.left() - FINAL_SEC) * (1 - reserve)
+    passed = await self.verify_and_fix(MAX_ROUNDS, check_end)
+    await self.log(f"verification: {'PASS' if passed else 'not passed'}")
+    # 5. optimise only a passing design, with a snapshot to fall back on
+    if (
+        OPTIMISE and passed and self.left() > 2 * MIN_ROUND_SEC
+        and re.search(r"(?i)minimi|maximi|cost|optimi|objective", self.brief)
+        and await self.snapshot("pass")
+    ):
+      before = self.summary
+      better = await self.phase(
+          "optimise", OPTIMISE_PROMPT,
+          self.task() + section("BRIEF", self.brief)
+          + section("SUMMARY", self.summary),
+          time.monotonic() + (self.left() - FINAL_SEC) * 0.6,
+      )
+      if better:
+        self.summary = better
+        if not await self.verify_and_fix(2, self.end - FINAL_SEC):
+          await self.log("optimise: failed verification, restoring snapshot")
+          await self.restore("pass")
+          self.summary = before
+    # 6. final message
+    return await self.final()
+
+  async def final(self) -> str:
+    fallback = self.summary or self.brief or "Work incomplete."
+    if self.left() < 30:
+      return fallback
+    phase = PhaseSession(self.session, self.end - 10)
+    agent = serve.Agent(phase)
+    # tools stay declared (some endpoints refuse tool_choice without them), but
+    # tool_choice "none" keeps this call to text
+    agent.messages = [{
+        "role": "user",
+        "content": FINAL.format(
+            task=self.session.instruction[:20000], summary=fallback[:30000]
+        ),
+    }]
+    try:
+      reply = await agent.complete(tool_choice="none", reserve=5)
+      text = serve.visible(reply.text)
+    except Exception:  # pylint: disable=broad-except
+      text = ""
+    return text or fallback
+
+
+async def solve(session: taskbridge.Session) -> str:
+  pipeline = Pipeline(session)
+  try:
+    answer = await pipeline.run()
+  except Exception as exc:  # pylint: disable=broad-except
+    await pipeline.log(f"pipeline error: {type(exc).__name__}: {exc}")
+    answer = pipeline.summary or pipeline.brief
+  session.final_message = answer
+  return answer
+
+
+if __name__ == "__main__":
+  taskbridge.run(solve)
