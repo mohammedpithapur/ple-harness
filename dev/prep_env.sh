@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Derive the kit's env-file entries from the NVIDIA key you already saved in ~/secrets/local.env.
+# Never prints a key. Safe to run more than once.
+set -euo pipefail
+f="${1:-$HOME/secrets/local.env}"
+K="$(grep '^NVIDIA_API_KEY=' "$f" | head -1 | cut -d= -f2-)"
+[ -n "$K" ] || { echo "NVIDIA_API_KEY missing in $f"; exit 1; }
+sed -i '/^HF_TOKEN=$/d;/^MODEL_API_KEY=/d;/^JUDGE_/d' "$f"
+{
+  printf 'MODEL_API_KEY=%s\n' "$K"
+  printf 'JUDGE_API_KEY=%s\n' "$K"
+  printf 'JUDGE_BASE_URL=https://integrate.api.nvidia.com/v1\n'
+  printf 'JUDGE_MODEL=openai/gpt-oss-120b\n'
+} >> "$f"
+chmod 600 "$f"
+echo "ENV-READY ($(wc -l < "$f") lines in $f)"
