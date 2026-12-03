@@ -536,6 +536,9 @@ class Pipeline:
 
 
 async def solve(session: taskbridge.Session) -> str:
+  if os.environ.get("PLE_MODE") == "single":
+    # ablation baseline: the unmodified reference agent loop on the same model
+    return await serve.Agent(session).run()
   pipeline = Pipeline(session)
   try:
     answer = await pipeline.run()
