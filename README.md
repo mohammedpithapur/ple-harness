@@ -10,7 +10,7 @@ PLE scores each deliverable item as `0.4·p + 0.6·G·O′`: one broken hard con
 costs most of the score. Frontier agents meet ~91% of individual constraints but pass every hard
 check only ~41% of the time. This harness spends its effort closing that gap.
 
-`pipeline.py` runs every task through phases, each in a fresh model context with its own time budget:
+`harness.py` runs every task through phases, each in a fresh model context with its own time budget:
 
 1. **Recon** (read-only): governing documents vs. superseded revisions and conflicts, exact
    deliverable paths/formats (as JSON), a numbered HARD/SOFT constraint register, objective, method.
@@ -20,7 +20,9 @@ check only ~41% of the time. This harness spends its effort closing that gap.
 4. **Fix**: repairs defects; 3↔4 repeat. Missing deliverables are also detected deterministically.
 5. **Optimise** (only after `PASS`): improves the objective; deliverables are snapshotted first and
    restored if the optimised design can't be re-verified.
-6. **Final message**: concise, factual summary (some graders read it).
+6. **Pre-finish gate** (deterministic, no model): every deliverable exists, is non-empty and opens as its format
+   (zip/docx/xlsx, PDF, JSON, Python, IFC); a file named at two paths is copied to both. Failures get one fix phase.
+7. **Final message**: concise, factual summary (some graders read it; 15 of 29 dev tasks ignore it).
 
 All phases are generic engineering practice — no task detection or task-specific branching.
 
@@ -28,7 +30,7 @@ All phases are generic engineering practice — no task detection or task-specif
 
 | File | Purpose |
 |---|---|
-| `pipeline.py` | The phase pipeline (entrypoint) |
+| `harness.py` | The phase pipeline (entrypoint) |
 | `serve.py` | Reference agent loop: tools, MCP, streaming, retries, compaction, deadlines |
 | `taskbridge.py` | Official PLE serve protocol (unmodified) |
 | `tests/` | Offline tests with a scripted model and fake container |

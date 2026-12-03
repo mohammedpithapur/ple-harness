@@ -61,7 +61,17 @@ eye what you can compute.
 come first. A design that breaks one is worthless, however cheap.
 - Cite the governing code clause, standard, drawing or document for each design decision.
 - Keep scratch work in {work}, not in the project's deliverable folders, unless the task asks for calculations to be \
-delivered."""
+delivered.
+- Graders often read only the deliverable files, never your messages: a result counts only if it is in a file at the \
+exact path the task names. If the task names the same deliverable at more than one path, write it at every one.
+- You read text only. Get the content of drawings and binary files with code: pdftotext or pdfplumber for PDFs (with \
+-layout for tables and title blocks), openpyxl/pandas for spreadsheets, python-docx, ezdxf for DXF, ifcopenshell or a \
+text parse of the STEP file for IFC; if a drawing is a scan, render it and OCR it when a tool for that exists. Never \
+guess a dimension, callout or note you have not read.
+- The container has no internet and you cannot install packages: first check which tools and python3 libraries exist \
+(python3 -c "import x"), then work with those.
+- When the task gives its own tools (documents, spreadsheets, email, CAD, trackers), use them for what lives in those \
+systems: a reply, a work package or a model the task asks for must be made there, not only described in a file."""
 
 RECON = COMMON + """
 
@@ -72,7 +82,8 @@ these sections:
 
 ## Deliverables
 A JSON array in a ```json block: [{{"path": "<exact absolute path>", "format": "<format>", "contents": "<what it \
-must contain>"}}]. Use the exact paths, names and formats the task requires.
+must contain>"}}]. Use the exact paths, names and formats the task requires; list every path the task names, \
+including the same file named at two paths, and a folder path ending in /.
 ## Governing documents
 Which file governs each topic, which are superseded or conflicting, and the reason.
 ## Constraint register
@@ -100,7 +111,8 @@ VERIFY = COMMON + """
 
 THIS STEP: INDEPENDENT VERIFICATION. You did not do this work; assume it contains errors. Do not change any project \
 file (you may write check scripts in {work}). You get the task, the reconnaissance brief, and the engineer's summary. \
-Check, in this order:
+The brief already lists the files and constraints: do not survey the whole project again, open only what a check \
+needs. Check, in this order:
 1. Each required deliverable exists at its exact path, in a valid file of its format (open it with code), and \
 contains every part the task asks for.
 2. Each HARD constraint: recompute the governing numbers yourself from the source files with your own code, not the \
@@ -138,6 +150,51 @@ TASK:
 
 WORK SUMMARY:
 {summary}"""
+
+
+# Runs in the task container just before the end: copies a deliverable to the
+# other paths the brief names for the same file, then checks that each file
+# exists, is not empty and opens as its format. Prints one JSON list of problems.
+GATE = r"""
+import json, os, shutil, sys, zipfile
+paths = json.loads(sys.argv[1])
+problems = []
+files = [p for p in paths if not p.endswith("/")]
+for p in files:
+    if not os.path.isfile(p) or os.path.getsize(p) == 0:
+        twins = [q for q in files if q != p and os.path.basename(q) == os.path.basename(p)
+                 and os.path.isfile(q) and os.path.getsize(q) > 0]
+        if twins:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            shutil.copy2(twins[0], p)
+for p in paths:
+    if p.endswith("/"):
+        if not os.path.isdir(p) or not any(os.scandir(p)):
+            problems.append(f"[MISSING] folder is missing or empty: {p}")
+        continue
+    if not os.path.isfile(p) or os.path.getsize(p) == 0:
+        problems.append(f"[MISSING] deliverable not found or empty: {p}")
+        continue
+    ext = os.path.splitext(p)[1].lower()
+    try:
+        if ext in (".zip", ".docx", ".xlsx", ".pptx", ".xlsm"):
+            with zipfile.ZipFile(p) as z:
+                if z.testzip() is not None or not z.namelist():
+                    raise ValueError("corrupt or empty archive")
+        elif ext == ".pdf":
+            if not open(p, "rb").read(5).startswith(b"%PDF"):
+                raise ValueError("not a PDF")
+        elif ext == ".json":
+            json.load(open(p))
+        elif ext == ".py":
+            compile(open(p).read(), p, "exec")
+        elif ext == ".ifc":
+            if b"ISO-10303-21" not in open(p, "rb").read(200):
+                raise ValueError("no ISO-10303-21 header")
+    except Exception as e:
+        problems.append(f"[FORMAT] {p} does not open as {ext or 'its format'}: {e}")
+print("GATE" + json.dumps(problems))
+"""
 
 
 class PhaseSession:
@@ -248,6 +305,27 @@ class Pipeline:
         gone.append(path)
     return gone
 
+  async def gate(self) -> list[str]:
+    """Deterministic pre-finish check of the deliverables (see GATE)."""
+    if not self.paths:
+      return []
+    command = (
+        f"mkdir -p {WORK} && cat > {WORK}/gate.py <<'PLE_GATE'\n{GATE}\nPLE_GATE\n"
+        f"python3 {WORK}/gate.py {shlex.quote(json.dumps(self.paths))}"
+    )
+    try:
+      result = await self.session.exec(command, 120)
+    except Exception:  # pylint: disable=broad-except
+      return []
+    out = result.get("output") or ""
+    if "GATE" not in out:
+      await self.log(f"gate: could not run ({out[-200:]})")
+      return []
+    try:
+      return json.loads(out.rsplit("GATE", 1)[1].strip())
+    except json.JSONDecodeError:
+      return []
+
   async def snapshot(self, tag: str) -> bool:
     files = " ".join(shlex.quote(p.rstrip("/")) for p in self.paths)
     if not files:
@@ -346,7 +424,20 @@ class Pipeline:
           await self.log("optimise: failed verification, restoring snapshot")
           await self.restore("pass")
           self.summary = before
-    # 6. final message
+    # 6. a last deterministic check of every deliverable, fixed if there is time
+    problems = await self.gate()
+    if problems:
+      await self.log(f"gate: {problems}")
+      if self.left() > MIN_ROUND_SEC / 2:
+        self.summary = await self.phase(
+            "gate-fix", FIX,
+            self.task() + section("BRIEF", self.brief)
+            + section("LAST SUMMARY", self.summary)
+            + section("DEFECTS", "\n".join(problems)),
+            self.end - FINAL_SEC,
+        ) or self.summary
+        await self.gate()
+    # 7. final message
     return await self.final()
 
   async def final(self) -> str:

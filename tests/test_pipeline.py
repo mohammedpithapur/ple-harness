@@ -15,7 +15,7 @@ import types
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("MODEL_NAME", "claude-opus-5-5")
 
-import pipeline  # noqa: E402
+import harness as pipeline  # noqa: E402
 import serve  # noqa: E402
 
 
@@ -158,3 +158,21 @@ def test_pipeline_survives_model_failure():
   session = FakeSession(root, budget=600)
   answer = asyncio.run(pipeline.solve(session))
   assert isinstance(answer, str)
+
+
+def test_gate_copies_twin_and_flags_bad_format():
+  root = tempfile.mkdtemp()
+  session = FakeSession(root)
+  p = pipeline.Pipeline(session)
+  good = f"{root}/a/out/memo.txt"
+  twin = f"{root}/b/a/out/memo.txt"
+  bad = f"{root}/a/out/sub.zip"
+  os.makedirs(os.path.dirname(good))
+  open(good, "w").write("ok")
+  open(bad, "w").write("not a zip")
+  p.paths = [good, twin, bad, f"{root}/empty/"]
+  problems = asyncio.run(p.gate())
+  assert open(twin).read() == "ok"
+  assert any("[FORMAT]" in x and "sub.zip" in x for x in problems), problems
+  assert any("folder" in x for x in problems), problems
+  assert not any("memo.txt" in x for x in problems), problems
