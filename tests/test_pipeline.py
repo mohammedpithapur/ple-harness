@@ -176,3 +176,24 @@ def test_gate_copies_twin_and_flags_bad_format():
   assert any("[FORMAT]" in x and "sub.zip" in x for x in problems), problems
   assert any("folder" in x for x in problems), problems
   assert not any("memo.txt" in x for x in problems), problems
+
+
+def test_permanent_api_error_stops_at_once():
+  """A retired model (HTTP 410) must end the run after one phase, not six."""
+
+  class Gone(Exception):
+    status_code = 410
+
+  async def boom(self):
+    raise Gone("model retired")
+
+  with tempfile.TemporaryDirectory() as root:
+    session = FakeSession(root)
+    orig = serve.Agent.run
+    serve.Agent.run = boom
+    try:
+      result = asyncio.run(pipeline.Pipeline(session).run())
+    finally:
+      serve.Agent.run = orig
+    assert "unusable" in result
+    assert sum("start," in line for line in session.logs) == 1

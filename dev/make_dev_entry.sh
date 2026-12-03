@@ -5,7 +5,7 @@
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="${1:-$HOME/ple-dev}"
-MODEL="${2:-openai/gpt-oss-120b}"
+MODEL="${2:-nvidia/nemotron-3.5-super-vl-120b-a12b}"
 rm -rf "$DEST"; mkdir -p "$DEST"
 git -C "$SRC" archive HEAD | tar -x -C "$DEST"
 cd "$DEST"

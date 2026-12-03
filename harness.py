@@ -237,6 +237,9 @@ def deliverables(brief: str) -> list[dict[str, Any]]:
   return []
 
 
+FATAL_STATUS = (401, 403, 404, 410)
+
+
 class Pipeline:
   """Runs the phases on one task and returns the final message."""
 
@@ -249,6 +252,7 @@ class Pipeline:
     self.brief = ""
     self.summary = ""
     self.paths: list[str] = []
+    self.fatal = ""  # set when the model endpoint is permanently unusable
 
   def at(self, fraction: float) -> float:
     return self.start + self.total * fraction
@@ -267,6 +271,9 @@ class Pipeline:
       read_only: bool = False,
   ) -> str:
     """Runs one phase in a fresh context until `deadline` and returns its answer."""
+    if self.fatal:
+      await self.log(f"{name}: skipped, model unavailable ({self.fatal})")
+      return ""
     deadline = min(deadline, self.end - FINAL_SEC)
     if deadline - time.monotonic() < 120:
       await self.log(f"{name}: skipped, no time")
@@ -282,6 +289,10 @@ class Pipeline:
     except Exception as exc:  # pylint: disable=broad-except
       # a failed phase must not end the task: what is in the files still counts
       await self.log(f"{name}: failed: {type(exc).__name__}: {str(exc)[:300]}")
+      code = getattr(exc, "status_code", None)
+      if code in FATAL_STATUS:
+        # wrong key, unknown or retired model: no later phase can work either
+        self.fatal = f"HTTP {code}"
       answer = phase.final_message
     await self.log(f"{name}: done ({len(answer or '')} chars)")
     return answer or ""
@@ -382,6 +393,8 @@ class Pipeline:
     self.brief = await self.phase(
         "recon", RECON, self.task(), self.at(RECON_END), read_only=True
     )
+    if self.fatal:
+      return f"Stopped: the model endpoint is unusable ({self.fatal})."
     self.paths = [d["path"] for d in deliverables(self.brief)]
     await self.log(f"deliverables: {self.paths}")
     # 2. build
