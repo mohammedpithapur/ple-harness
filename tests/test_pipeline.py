@@ -131,6 +131,7 @@ class FakeCompletions:
 
 def test_pipeline_end_to_end():
   root = tempfile.mkdtemp()
+  pipeline.WORK = f"{root}/work"
   script = Script(root)
   serve.client = types.SimpleNamespace(
       chat=types.SimpleNamespace(completions=FakeCompletions(script)))
@@ -197,3 +198,57 @@ def test_permanent_api_error_stops_at_once():
       serve.Agent.run = orig
     assert "unusable" in result
     assert sum("start," in line for line in session.logs) == 1
+
+
+def _checks(work, memo):
+  os.makedirs(work, exist_ok=True)
+  with open(f"{work}/checks.py", "w") as f:
+    f.write(
+        "import os\n"
+        f"t = open({memo!r}).read() if os.path.exists({memo!r}) else ''\n"
+        "print('PASS H1 deflection' if 'W12x30' in t else"
+        " 'FAIL H1 deflection L/300 vs L/360 (memo)')\n"
+    )
+
+
+def test_checks_script_overrides_verifier_and_guards_optimise():
+  """A FAIL from checks.py beats a verifier PASS, and an optimisation that
+  breaks a check is rolled back without another verify round."""
+  root = tempfile.mkdtemp()
+  pipeline.WORK = f"{root}/work"
+  memo = f"{root}/out/memo.txt"
+  _checks(pipeline.WORK, memo)
+  script = Script(root)
+  # this verifier is careless: it always says PASS
+  orig_answer = script.answer
+
+  def lazy(messages):
+    system = messages[0]["content"]
+    system = system if isinstance(system, str) else system[0]["text"]
+    if "INDEPENDENT" in system:
+      script.seen.append("INDEPENDENT")
+      return [chunk("PASS", finish="stop")]
+    return orig_answer(messages)
+  script.answer = lazy
+  serve.client = types.SimpleNamespace(
+      chat=types.SimpleNamespace(completions=FakeCompletions(script)))
+  pipeline.MIN_ROUND_SEC = 5
+  session = FakeSession(root)
+  asyncio.run(pipeline.solve(session))
+  log = "\n".join(session.logs)
+  # build wrote W12x26: the lazy PASS was overruled and a fix ran
+  assert "FIX." in script.seen, script.seen
+  # the optimised W12x14 failed checks.py and was restored at once
+  assert "optimise: checks.py fails" in log, log
+  assert open(memo).read() == "W12x30 ok, deflection fixed"
+
+
+def test_checks_crash_counts_as_fail():
+  root = tempfile.mkdtemp()
+  pipeline.WORK = f"{root}/work"
+  os.makedirs(pipeline.WORK)
+  open(f"{pipeline.WORK}/checks.py", "w").write("raise SystemExit('boom')\n")
+  fails = asyncio.run(pipeline.Pipeline(FakeSession(root)).run_checks())
+  assert fails and "did not run" in fails[0], fails
+  os.remove(f"{pipeline.WORK}/checks.py")
+  assert asyncio.run(pipeline.Pipeline(FakeSession(root)).run_checks()) is None

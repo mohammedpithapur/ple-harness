@@ -10,12 +10,15 @@ time budget:
                of hard and soft constraints
   2. build     writes the deliverables, computing every number in code
   3. verify    an independent read-only checker that recomputes key numbers
-               and checks every hard constraint and every deliverable
+               and keeps an executable check script ({work}/checks.py) with
+               one test per hard constraint and deliverable
   4. fix       repairs the defects the verifier found; 3 and 4 repeat
   5. optimise  only once the work passes: improve the design objective without
                breaking a hard constraint; the deliverables are snapshotted
                first and restored if the optimised design fails verification
-  6. final     the final message, which some graders read
+  6. gate      a deterministic file check plus a rerun of checks.py, so a
+               late change cannot silently break a hard constraint
+  7. final     the final message, which some graders read
 
 Nothing here depends on a particular task: the phases are generic engineering
 practice. The scoring rule this targets: an item scores 0.4 p + 0.6 G O', so a
@@ -45,7 +48,8 @@ MAX_ROUNDS = int(os.environ.get("MAX_ROUNDS", "3"))
 OPTIMISE = os.environ.get("OPTIMISE", "1") == "1"
 # kept back at the end for the final message
 FINAL_SEC = 240
-WORK = "/tmp/ple_work"  # scratch space in the task container, outside the deliverables
+WORK = os.environ.get("PLE_WORK", "/tmp/ple_work")  # scratch space in the task container
+CHECKS_SEC = 300  # time limit for one run of checks.py
 
 COMMON = """You are a senior licensed engineer (structural, civil, electrical and mechanical) working in a Linux \
 container with no internet access. bash starts in {workdir}. You have about {minutes} minutes for this step; the time \
@@ -59,7 +63,11 @@ instruction, the approval document over a sketch) and say why.
 eye what you can compute.
 - Hard constraints (safety, code compliance, physical feasibility, capacity, clearances, required format and paths) \
 come first. A design that breaks one is worthless, however cheap.
-- Cite the governing code clause, standard, drawing or document for each design decision.
+- Cite the governing code clause, standard, drawing or document for each design decision. Standards, design \
+criteria, specifications and calculation templates shipped in the project folder take precedence over what you \
+remember; use them first.
+- If the task gives a starter file, template or required schema (a stub script, a form, a JSON layout), keep its \
+interface exactly: the same file name, function names and signatures, field names and output format.
 - Keep scratch work in {work}, not in the project's deliverable folders, unless the task asks for calculations to be \
 delivered.
 - Graders often read only the deliverable files, never your messages: a result counts only if it is in a file at the \
@@ -87,8 +95,9 @@ including the same file named at two paths, and a folder path ending in /.
 ## Governing documents
 Which file governs each topic, which are superseded or conflicting, and the reason.
 ## Constraint register
-Numbered list. Each item: [HARD] or [SOFT], the requirement with its numeric limit and units, and its source \
-(file, clause). Include every requirement from the prompt, the governing documents and the applicable codes.
+One line per requirement, with an ID: H1, H2, ... for HARD and S1, S2, ... for SOFT. Each line: the ID, the \
+requirement with its numeric limit and units, and its source (file, clause). Include every requirement from the \
+prompt, the governing documents and the applicable codes, and every required part of each deliverable.
 ## Objective
 What the design should minimise or maximise (cost, quantity, performance) if anything, and the baseline to beat.
 ## Method
@@ -120,15 +129,23 @@ engineer's. Look for wrong inputs (superseded revisions), unit errors, missed lo
 3. Anything the task asks for that the brief missed.
 4. For reports and memos: a clear, defensible answer to the question, with basis, method, results and references.
 
-Reply without calling a tool. If everything holds, reply with the single word PASS. Otherwise reply with a numbered \
-list of defects, each tagged [HARD], [MISSING], [FORMAT] or [QUALITY], specific enough to fix (file, value found, \
-value expected, source)."""
+Encode checks 1 and 2 as a script, {work}/checks.py (if it already exists, read it, fix it and extend it rather \
+than starting over). It must run with python3 alone, read the deliverables from their exact paths and the inputs \
+from the source files, compute every value itself, and print one line per constraint ID and per deliverable: \
+"PASS <ID> <what was checked>" or "FAIL <ID> <found> vs <limit> (<source>)". A check that cannot run (missing file, \
+exception) prints FAIL. Run it and read its output: it is rerun after every later change, so it must test the \
+real requirement, not the current design.
+
+Reply without calling a tool. If everything holds and checks.py prints no FAIL, reply with the single word PASS. \
+Otherwise reply with a numbered list of defects, each tagged [HARD], [MISSING], [FORMAT] or [QUALITY], specific \
+enough to fix (file, value found, value expected, source)."""
 
 FIX = COMMON + """
 
 THIS STEP: FIX. An independent checker found the defects listed after the task, the brief and the last summary. \
 Check each one against the files: fix every real defect in the deliverables (recompute in code), and ignore a \
-defect only if you can show it is wrong. Fix [HARD] and [MISSING] first. Do not break what already works. When \
+defect only if you can show it is wrong. Lines from {work}/checks.py are rerun after you finish: if a check itself \
+is wrong (wrong limit, wrong input file), correct checks.py and say why; never weaken a check to make it pass. Fix [HARD] and [MISSING] first. Do not break what already works. When \
 done, reply without calling a tool with the same summary as before (paths, key results, and the HARD constraint \
 table), noting what changed."""
 
@@ -141,9 +158,11 @@ change, and if an improvement cannot be made compliant, leave the design as it i
 consistently. If there is no objective to improve, reply at once that nothing changed. When done, reply without \
 calling a tool with the same summary as before, noting the objective before and after."""
 
-FINAL = """Write the final message for this engineering task: it is read together with the deliverables. Give each \
-deliverable's path and what it contains, the key results and decisions with their governing basis, and any \
-limitation. Be concise and factual; use only the facts below.
+FINAL = """Write the final message for this engineering task: it is read together with the deliverables, and some \
+graders score it. Start with the direct answer to what the task asks (the decision, disposition or design). Then \
+give each deliverable's path and what it contains, the key results with their governing basis (code clause or \
+document), the assumptions made, and any limitation or open item. Be concise and factual; use only the facts \
+below.
 
 TASK:
 {task}
@@ -337,6 +356,26 @@ class Pipeline:
     except json.JSONDecodeError:
       return []
 
+  async def run_checks(self) -> list[str] | None:
+    """Reruns the verifier's checks.py; returns its FAIL lines, or None if absent."""
+    try:
+      result = await self.session.exec(
+          f"test -f {WORK}/checks.py || {{ echo NOCHECKS; exit 0; }};"
+          f" cd {WORK} && timeout {CHECKS_SEC} python3 checks.py 2>&1 | tail -n 200",
+          CHECKS_SEC + 30,
+      )
+    except Exception:  # pylint: disable=broad-except
+      return None
+    out = result.get("output") or ""
+    if "NOCHECKS" in out:
+      return None
+    lines = [l.strip() for l in out.splitlines()]
+    fails = [l for l in lines if l.startswith("FAIL")]
+    if not fails and not any(l.startswith("PASS") for l in lines):
+      # the script crashed before printing anything
+      fails = ["FAIL checks.py did not run: " + " | ".join(lines[-5:])[:600]]
+    return fails
+
   async def snapshot(self, tag: str) -> bool:
     files = " ".join(shlex.quote(p.rstrip("/")) for p in self.paths)
     if not files:
@@ -358,14 +397,28 @@ class Pipeline:
       if end - time.monotonic() < MIN_ROUND_SEC:
         return False
       gone = await self.missing()
+      before = await self.run_checks()
       remaining = end - time.monotonic()
-      verdict = await self.phase(
-          f"verify{n}", VERIFY,
+      context = (
           self.task() + section("BRIEF", self.brief)
-          + section("ENGINEER'S SUMMARY", self.summary),
+          + section("ENGINEER'S SUMMARY", self.summary)
+      )
+      if before is not None:
+        context += section(
+            f"CURRENT OUTPUT OF {WORK}/checks.py (FAIL lines)",
+            "\n".join(before) or "no FAIL",
+        )
+      verdict = await self.phase(
+          f"verify{n}", VERIFY, context,
           time.monotonic() + remaining * 0.4, read_only=True,
       )
       defects = verdict.strip()
+      fails = await self.run_checks() or []
+      await self.log(f"checks: {len(fails)} FAIL")
+      if fails:
+        # the script outranks a verifier that said PASS despite failing checks
+        extra = "\n".join(f"[HARD] checks.py: {f}" for f in fails)
+        defects = extra if defects == "PASS" else (defects + "\n" + extra).strip()
       if gone:
         defects = (
             "\n".join(f"[MISSING] deliverable not found or empty: {p}"
@@ -433,12 +486,19 @@ class Pipeline:
       )
       if better:
         self.summary = better
-        if not await self.verify_and_fix(2, self.end - FINAL_SEC):
+        fails = await self.run_checks()
+        if fails:
+          await self.log(f"optimise: checks.py fails {fails[:3]}, restoring snapshot")
+          await self.restore("pass")
+          self.summary = before
+        elif not await self.verify_and_fix(2, self.end - FINAL_SEC):
           await self.log("optimise: failed verification, restoring snapshot")
           await self.restore("pass")
           self.summary = before
     # 6. a last deterministic check of every deliverable, fixed if there is time
-    problems = await self.gate()
+    problems = await self.gate() + [
+        f"[HARD] checks.py: {f}" for f in (await self.run_checks() or [])
+    ]
     if problems:
       await self.log(f"gate: {problems}")
       if self.left() > MIN_ROUND_SEC / 2:
