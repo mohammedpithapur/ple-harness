@@ -84,7 +84,7 @@ text parse of the STEP file for IFC. Never guess a dimension, callout or note yo
 - Drawings that exist only as images (PNG): first look for the same facts in readable files (schedules, spreadsheets, \
 IFC/DXF models, PDFs with text, the task text). Then use {work}/drawkit.py, a tested reader that needs only the \
 Python standard library: `python3 {work}/drawkit.py info|colors|shapes|lines|ascii|pixel FILE.png` (--help for \
-options). Generated drawings use one flat colour per layer, so `colors` then `shapes --color HEX` and \
+options). Generated drawings use one colour per layer (`colors --merge 40` folds anti-aliased shades), so `shapes --color HEX` and \
 `lines --color HEX` turn a sheet into coordinates in pixels; `ascii --box x0 y0 x1 y1` shows a region; `info` \
 also prints text embedded in the file. Convert pixels to real units with the scale bar or a known dimension, and \
 check the conversion against a second known dimension. Do not write your own image decoder.

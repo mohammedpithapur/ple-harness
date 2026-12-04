@@ -120,3 +120,18 @@ def test_shapes_lines_info_and_ascii():
   assert rows[0]["color"] == "ffffff"
   _, text = run("ascii", path, "--width", "60", "--color", "808080", "--color", "1f77b4")
   assert "A=#808080" in text and "A" in text.splitlines()[3] and "B" in text
+
+
+def test_antialiased_line_shows_in_ascii_and_merges():
+  px = canvas()
+  for x in range(0, W):  # a 1 px dark line with lighter fringes, like matplotlib
+    px[70][x] = (17, 17, 17)
+    px[69][x] = (215, 215, 215)
+    px[71][x] = (230, 230, 230)
+  path = write(encode(px, 2))
+  _, text = run("ascii", path, "--width", "30")
+  art = text.splitlines()[1:]
+  assert any(set(line.strip()) - {" "} and len(line.strip()) >= 25 for line in art[-6:]), text
+  rows, _ = run("colors", path, "--merge", "50")
+  colours = [r["color"] for r in rows]
+  assert "d7d7d7" not in colours and "e6e6e6" not in colours  # pale fringes fold into white

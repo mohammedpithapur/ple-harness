@@ -15,6 +15,10 @@ where each shape of a colour is, and which long horizontal/vertical lines exist.
                                                    a small text picture of the drawing or a region
   python3 drawkit.py pixel  FILE.png X Y           the colour at one pixel
 
+Anti-aliased drawings (matplotlib, CAD exports) have hundreds of shades: use
+`colors --merge 40` to see the real palette, and a larger --tol (40-80) for dark
+line work in `shapes`/`lines`; keep --tol small for pale fills next to white.
+
 Coordinates are pixels, origin top-left, x right, y down. Convert to real units
 with a known dimension or the scale bar: metres_per_px = known_m / measured_px.
 Output is JSON lines where useful, so other scripts can read it. Decoded images
@@ -320,7 +324,11 @@ def segments(pixels, w, minlen):
   return thick
 
 
-SHADES = " .:-=+*#%@"
+# a cell's character shows how much of it is ink (darker than INK), on a scale that
+# keeps thin lines visible: one line through a large cell covers only a few percent
+INK = 170
+SHADE_STEPS = ((0.0, " "), (0.02, "."), (0.05, ":"), (0.10, "-"), (0.18, "="),
+               (0.30, "+"), (0.45, "*"), (0.65, "#"), (0.85, "%"), (1.01, "@"))
 
 
 def ascii_art(w, h, rgb, box, width, colors, tol):
@@ -337,20 +345,22 @@ def ascii_art(w, h, rgb, box, width, colors, tol):
     out = []
     for c in range(cols):
       xa, xb = x0 + int(c * cell), x0 + int((c + 1) * cell)
-      dark, hits, n = 0, Counter(), 0
+      ink, hits, n = 0, Counter(), 0
       for y in range(ya, max(ya + 1, yb)):
         for x in range(xa, max(xa + 1, xb)):
           i = (y * w + x) * 3
           rr, gg, bb = rgb[i], rgb[i + 1], rgb[i + 2]
           n += 1
-          dark += 255 - (rr + gg + bb) // 3
+          if (rr + gg + bb) // 3 < INK:
+            ink += 1
           for k, (tr, tg, tb) in enumerate(targets):
             if abs(rr - tr) <= tol and abs(gg - tg) <= tol and abs(bb - tb) <= tol:
               hits[k] += 1
       if hits:
         out.append(letters[hits.most_common(1)[0][0] % 26])
       else:
-        out.append(SHADES[min(9, dark * 10 // (255 * n + 1))])
+        share = ink / n
+        out.append(next(ch for lim, ch in SHADE_STEPS if share <= lim))
     lines.append("".join(out).rstrip())
   legend = ", ".join(f"{letters[k]}=#{c}" for k, c in enumerate(colors or []))
   return lines, cell, legend
@@ -384,6 +394,8 @@ def main(argv=None):
       p.add_argument("--limit", type=int, default=400)
     if name == "colors":
       p.add_argument("--top", type=int, default=30)
+      p.add_argument("--merge", type=int, default=0,
+                     help="fold shades within this distance into one colour (anti-aliasing)")
   a = ap.parse_args(argv)
   w, h, rgb = load(a.file)
 
@@ -405,6 +417,19 @@ def main(argv=None):
       for c, n in counts.most_common(12):
         print(json.dumps({"color": hexc(*c), "pixels": n, "share": round(n / (w * h), 4)}))
       return
+    if a.merge:
+      # anti-aliased drawings have many shades of each colour: fold every shade
+      # into the most common colour within --merge of it
+      groups = []
+      for c, n in counts.most_common():
+        for g in groups:
+          if all(abs(c[i] - g[0][i]) <= a.merge for i in range(3)):
+            g[1] += n
+            break
+        else:
+          groups.append([c, n])
+      merged = Counter({bytes(g[0]): g[1] for g in groups})
+      counts = merged
     top = [c for c, _ in counts.most_common(a.top)]
     tops = set(top)
     for p in range(w * h):
