@@ -105,3 +105,15 @@ def test_formula_errors_flagged(tmp_path):
     ws.append(["a", "b", "ratio"]); ws.append([2, 0, "=A2/B2"]); ws.append([4, 2, "=A3/B3"]); w.save(p)
   got = _check(tmp_path, "f.xlsx", wb, {"sheets": {"calc": ["a", "b", "ratio"]}})
   assert "1 formula(s) recompute to an error" in got and "calc!C2" in got and "C3" not in got
+
+
+def test_write_workbook_keeps_other_sheets(tmp_path):
+  import asyncio, openpyxl
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  agent = serve.Agent(FakeSession(str(tmp_path)))
+  path = str(tmp_path / "w.xlsx")
+  asyncio.run(agent.run_tool("write_workbook", {"path": path, "sheets": {"Items": [["id"], [1]], "Register": [["req_id"], ["H1"]]}}))
+  asyncio.run(agent.run_tool("write_workbook", {"path": path, "sheets": {"Items": [["id"], [1], [2]]}}))
+  wb = openpyxl.load_workbook(path)
+  assert wb.sheetnames == ["Items", "Register"] and wb["Register"]["A2"].value == "H1" and wb["Items"].max_row == 3

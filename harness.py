@@ -511,11 +511,21 @@ try:
 except Exception:
     done = {}
 def templates(name):
+    # the deliverable's own name, or <stem>_TEMPLATE / <stem>-template / TEMPLATE_<stem> with its extension
+    stem, ext = os.path.splitext(name)
+    key = stem.lower().replace("-", "_")
+    exact, near = None, None
     for base, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in ("output", ".git", "node_modules") and not d.startswith(".")]
-        if name in files:
-            return os.path.join(base, name)
-    return None
+        for f in files:
+            fs, fe = os.path.splitext(f)
+            if f == name:
+                exact = exact or os.path.join(base, f)
+            elif fe.lower() == ext.lower() and "template" in fs.lower():
+                bare = fs.lower().replace("-", "_").replace("_template", "").replace("template_", "").strip("_")
+                if bare == key:
+                    near = near or os.path.join(base, f)
+    return exact or near
 made = []
 wanted = {it["path"] for it in items}
 for old_path, h in list(done.items()):
@@ -580,8 +590,9 @@ def rows_of(path):
             return [list(r) for r in csv.reader(fh)]
     import openpyxl
     wb = openpyxl.load_workbook(path, data_only=False)
+    named = [ws for ws in wb.worksheets if "register" in ws.title.lower()]
     best = []
-    for ws in wb.worksheets:
+    for ws in (named or wb.worksheets):
         rows = [[("" if c is None else str(c)) for c in r] for r in ws.iter_rows(values_only=True)]
         if len(rows) > len(best):
             best = rows
@@ -674,6 +685,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_WRITECHECK  read each deliverable back on write and report what its spec lacks
 #   PLE_DATAFIRST   build data deliverables before prose ones
 #   PLE_WEIGHTED    share build time by each file's described size, not equally
+#   PLE_REGSHEET    a register sheet inside a workbook is a register target
 #   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
 #                   turns when no values had been computed)
 def flag(name: str) -> bool:
@@ -1033,11 +1045,29 @@ class Pipeline:
     return None if "OK" in (result.get("output") or "") else f"{WORK}/facts.json"
 
   def register_files(self) -> list[str]:
-    """Where the constraint register goes: a deliverable or archive member named *register*."""
+    """Where the constraint register goes: a deliverable or archive member named
+    *register*, or a workbook whose specification has a register sheet (cf1
+    mv-conveyance: a 'Register' sheet inside the study workbook, missed, so the
+    register step never ran and 1 of 13 hard requirements was registered)."""
     out = [p for p in self.paths if "register" in os.path.basename(p).lower()]
     for box, names in self.includes.items():
       out += [f"{member_folder(box)}/{n}" for n in names if "register" in n.lower()]
+    if flag("PLE_REGSHEET"):
+      out += [i["path"] for i in self.skeleton_items()
+              if any("register" in str(sh).lower() for sh in (i.get("sheets") or {}))]
     return list(dict.fromkeys(out))
+
+  def register_target_text(self, targets: list[str]) -> str:
+    """The register targets as the register step is told them, naming the sheet."""
+    lines = []
+    for t in targets:
+      sheets = (self.spec_for(t).get("sheets") or {})
+      reg = [sh for sh in sheets if "register" in str(sh).lower()]
+      if reg and "register" not in os.path.basename(t).lower():
+        lines.append(f"{t} — the sheet '{reg[0]}' (columns {sheets[reg[0]]}); keep the workbook's other sheets")
+      else:
+        lines.append(t)
+    return "\n".join(lines)
 
   async def register_complete(self, answer: str) -> str | None:
     targets = self.register_files()
@@ -1492,7 +1522,7 @@ class Pipeline:
       await self.phase(
           "register", REGISTER,
           self.task() + section("RECONNAISSANCE BRIEF", self.brief)
-          + section("REGISTER FILE(S) TO WRITE", "\n".join(targets)),
+          + section("REGISTER FILE(S) TO WRITE", self.register_target_text(targets)),
           self.at(REGISTER_END), complete=self.register_complete,
       )
     # 2. build: in small timed work packages when the brief names the files

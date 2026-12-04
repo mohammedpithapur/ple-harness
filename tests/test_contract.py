@@ -220,3 +220,39 @@ def test_effort_weight(tmp_path):
 def test_wants_optimum():
   assert harness.wants_optimum("minimise the installed cost of the conductor package")
   assert not harness.wants_optimum("Prepare the government cost estimate for each item.")
+
+
+BOLD = """You are working in `/filesystem/t2`.
+## Deliverable format
+
+Write `output/submission.zip` containing `study.xlsx` at the zip root.
+
+**Items** — one row per item: `item_id`, `recommended_type`, `cable_size`.
+
+**Register** — the requirements you applied: `req_id`, `document`, `clause`, `requirement`, `value`.
+
+## How the package is judged
+"""
+
+
+def test_bold_sheets_and_register_sheet(tmp_path):
+  got = {d["path"]: d for d in contract.compile_contract(BOLD)}
+  assert got["study.xlsx"]["sheets"] == {"Items": ["item_id", "recommended_type", "cable_size"],
+                                         "Register": ["req_id", "document", "clause", "requirement", "value"]}
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  p = harness.Pipeline(FakeSession(str(tmp_path)))
+  p.apply_deliverables(contract.compile_contract(BOLD))
+  assert p.register_files() == ["/filesystem/t2/output/study.xlsx"]
+  assert "the sheet 'Register'" in p.register_target_text(p.register_files())
+
+
+def test_template_by_stem(tmp_path):
+  (tmp_path / "templates").mkdir()
+  (tmp_path / "templates" / "study_TEMPLATE.xlsx").write_bytes(b"T")
+  out = tmp_path / "output" / "study.xlsx"
+  script = tmp_path / "s.py"
+  script.write_text(harness.SKELETON)
+  subprocess.run([sys.executable, str(script), json.dumps([{"path": str(out)}]), str(tmp_path),
+                  str(tmp_path / "rec.json")], check=True, capture_output=True)
+  assert out.read_bytes() == b"T"

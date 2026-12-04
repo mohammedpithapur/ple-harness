@@ -100,6 +100,14 @@ def compile_contract(text: str) -> list[dict[str, Any]]:
         nxt_sheet = re.search(r"(?i)sheet\s*`", after)
         cols = _columns_from(after[: nxt_sheet.start() if nxt_sheet else len(after)])
         sheets.setdefault(sm.group(1), cols)
+      # '**Items** — one row per item: `item_id`, `type`, ...' (bold sheet name, then columns)
+      for bm in re.finditer(r"(?m)^\*\*([A-Za-z][\w \-]{0,30})\*\*\s*[—–:-]", chunk):
+        after = chunk[bm.end(): bm.end() + 1500]
+        nxt = re.search(r"(?m)^\*\*[A-Za-z]", after)
+        part = after[: nxt.start() if nxt else len(after)]
+        cols = re.findall(r"`([a-z][a-z0-9_]{1,40})`", part)
+        if len(cols) >= 2:
+          sheets.setdefault(bm.group(1).strip(), list(dict.fromkeys(cols)))
       if sheets:
         item["sheets"] = sheets
     elif ext == "csv":

@@ -233,9 +233,10 @@ TOOLS = [
     ),
     tool(
         "write_workbook",
-        "Create or overwrite an .xlsx workbook in one call: sheets maps each"
-        " sheet name to its rows (lists of cells, the first row being the"
-        " header). A text cell starting with '=' is written as a live formula.",
+        "Create an .xlsx workbook, or replace whole sheets of an existing one"
+        " (sheets not named are kept): sheets maps each sheet name to its rows"
+        " (lists of cells, the first row being the header). A text cell starting"
+        " with '=' is written as a live formula.",
         ["path", "sheets"],
         path={"type": "string"},
         sheets={"type": "object", "additionalProperties": {
@@ -1923,9 +1924,18 @@ class Agent:
         "import json, os, sys\n"
         "from openpyxl import Workbook\n"
         "path, sheets = sys.argv[1], json.load(open(sys.argv[2]))\n"
-        "wb = Workbook(); wb.remove(wb.active)\n"
+        "if os.path.exists(path):\n"
+        "  # replace only the sheets given; keep the others (a register sheet written\n"
+        "  # earlier must survive a later write of the data sheets)\n"
+        "  from openpyxl import load_workbook\n"
+        "  wb = load_workbook(path)\n"
+        "else:\n"
+        "  wb = Workbook(); wb.remove(wb.active)\n"
         "for name, rows in sheets.items():\n"
-        "  ws = wb.create_sheet(str(name)[:31])\n"
+        "  title = str(name)[:31]\n"
+        "  at = wb.sheetnames.index(title) if title in wb.sheetnames else None\n"
+        "  if at is not None: wb.remove(wb[title])\n"
+        "  ws = wb.create_sheet(title, at)\n"
         "  for r in rows or []: ws.append(list(r) if isinstance(r, (list, tuple)) else [r])\n"
         "os.makedirs(os.path.dirname(path) or '.', exist_ok=True)\n"
         "wb.save(path)\n"
