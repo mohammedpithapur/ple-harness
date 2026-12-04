@@ -673,6 +673,9 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_REGLINT   register precision linter in the gate
 #   PLE_WRITECHECK  read each deliverable back on write and report what its spec lacks
 #   PLE_DATAFIRST   build data deliverables before prose ones
+#   PLE_WEIGHTED    share build time by each file's described size, not equally
+#   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
+#                   turns when no values had been computed)
 def flag(name: str) -> bool:
   return os.environ.get(name, "1") != "0"
 
@@ -861,7 +864,7 @@ class Pipeline:
         for d in listed if isinstance(d.get("includes"), list) and not d.get("in")
     }
     for d in listed:
-      spec = {k: d[k] for k in ("sheets", "columns", "keys", "min_words") if d.get(k)}
+      spec = {k: d[k] for k in ("sheets", "columns", "keys", "min_words", "describe") if d.get(k)}
       if isinstance(d.get("in"), str) and d["in"].strip():
         # a member of an archive: checked inside it, written beside it
         box = archive_key(_resolve(d["in"], self.workdir()))
@@ -908,9 +911,10 @@ class Pipeline:
     )
     summaries.append(f"facts: {facts[:1500]}")
     todo = data_first(members) if flag("PLE_DATAFIRST") else list(members)
+    weights = {p: self.effort_weight(p) if flag("PLE_WEIGHTED") else 1.0 for p in todo}
     for n, path in enumerate(todo):
       left = end - time.monotonic()
-      share = left / max(1, len(todo) - n)
+      share = left * weights[path] / max(1e-9, sum(weights[p] for p in todo[n:]))
       spec = self.specs.get(next((f"{b}!{os.path.basename(path)}" for b in self.includes
                                   if os.path.basename(path) in self.includes[b]), ""), {})
 
@@ -930,7 +934,7 @@ class Pipeline:
           time.monotonic() + share, complete=done, milestone=0.5,
       )
       summaries.append(f"{os.path.basename(path)}: {answer[:600]}")
-      if path.lower().endswith(SCRIBE_EXT) and await done(""):
+      if flag("PLE_SCRIBE") and path.lower().endswith(SCRIBE_EXT) and await done(""):
         # the package ended without its file: write it from the record, now
         await self.scribe(path, spec, time.monotonic() + max(240.0, share * 0.3))
     return "\n".join(summaries)
@@ -965,6 +969,17 @@ class Pipeline:
         deadline, complete=done, only_tools=("write_file", "write_workbook", "edit_file"),
     )
 
+  def effort_weight(self, path: str) -> float:
+    """How much of the build time a file deserves: the length of its description in
+    the instruction (a nine-sheet workbook is described at length, a note briefly),
+    plus its sheets, floored per kind. cf1: an equal split gave a nine-worksheet
+    workbook 7 minutes."""
+    spec = self.spec_for(path)
+    words = spec.get("describe", 0) / 600
+    sheets = len(spec.get("sheets") or {})
+    floor = 0.6 if path.lower().endswith(PROSE_EXT) else 1.0
+    return max(floor, min(6.0, words + 0.5 * sheets))
+
   def expectations(self) -> dict[str, dict[str, Any]]:
     """Each deliverable's basename and the spec its file is checked against on write."""
     out: dict[str, dict[str, Any]] = {}
@@ -981,6 +996,8 @@ class Pipeline:
 
   async def scribe_missing(self, deadline: float) -> None:
     """Writes every missing text, table or workbook deliverable with the scribe."""
+    if not flag("PLE_SCRIBE"):
+      return
     await self.sync_archives()
     targets = []
     for path in self.member_files() + self.register_files() + list(self.paths):

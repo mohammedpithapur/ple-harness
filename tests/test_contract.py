@@ -203,3 +203,15 @@ def test_skeleton_prunes_untouched_strays(tmp_path):
 def test_data_first_order():
   got = harness.data_first(["/o/report.md", "/o/study.xlsx", "/o/notes.pdf", "/o/plan.dxf", "/o/register.csv"])
   assert got == ["/o/study.xlsx", "/o/plan.dxf", "/o/register.csv", "/o/report.md", "/o/notes.pdf"]
+
+
+def test_effort_weight(tmp_path):
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  p = harness.Pipeline(FakeSession(str(tmp_path)))
+  box = "/t/output/submission.zip"
+  p.includes = {box: ["big.xlsx", "plan.dxf", "note.md"]}
+  p.specs = {f"{box}!big.xlsx": {"describe": 1800, "sheets": {"a": [], "b": []}},
+             f"{box}!plan.dxf": {"describe": 150}, f"{box}!note.md": {"describe": 190}}
+  w = {n: p.effort_weight(f"/t/output/{n}") for n in ("big.xlsx", "plan.dxf", "note.md")}
+  assert w["big.xlsx"] == 4.0 and w["plan.dxf"] == 1.0 and w["note.md"] == 0.6

@@ -87,7 +87,7 @@ def compile_contract(text: str) -> list[dict[str, Any]]:
     end = min(nxt) if nxt else len(win)
     chunk = win[start:end]
     line = win[win.rfind("\n", 0, start) + 1: win.find("\n", start) if win.find("\n", start) > 0 else len(win)]
-    item: dict[str, Any] = {"path": n, "source": "contract"}
+    item: dict[str, Any] = {"path": n, "source": "contract", "describe": len(chunk)}
     if n.startswith("output/") and root:
       item["path"] = root.group(1).rstrip("/") + "/" + n
     if archive and not n.startswith("output/"):
