@@ -76,7 +76,11 @@ remember; use them first.
 - A script the grader executes scores zero if it crashes, so run the final version exactly as the grader will, \
 in a fresh directory, after every change. For IFC with ifcopenshell, create entities with \
 file.create_entity("IfcWall", ...) or file.createIfcWall(...) (not file.createEntity); enumeration values are \
-plain strings without dots (UnitType="LENGTHUNIT", Name="METRE", Prefix="MILLI"); validate the result.
+plain strings without dots (UnitType="LENGTHUNIT", Name="METRE", Prefix="MILLI"); validate the result. IFC attribute \
+names are exact: IfcExtrudedAreaSolid.SweptArea (not ProfileDef), IfcRelContainedInSpatialStructure.RelatedElements and \
+RelatingStructure, IfcAxis2Placement3D.Location; an element's geometry is element.Representation.Representations \
+(check Representation is not None). With ezdxf, an entity's values live under .dxf: text.dxf.text, layer.dxf.name, \
+line.dxf.start (TEXT and MTEXT differ: mtext.text or mtext.plain_text()).
 - Look for templates before writing any deliverable (a templates/ folder, files named *TEMPLATE* or *template*, \
 starter files in the output folder): start from a copy and keep its sheets, headers, formulas and layout; recon \
 lists every template in the brief.
@@ -100,7 +104,8 @@ exact path the task names. If the task names the same deliverable at more than o
 - You read text only. Get the content of drawings and binary files with code: pdftotext or pdfplumber for PDFs (with \
 -layout for tables and title blocks), openpyxl or the csv module for spreadsheets, python-docx, ezdxf for DXF, ifcopenshell \
 or a text parse of the STEP file for IFC, reportlab for PDF. Libraries common elsewhere may be missing (pandas, sympy and \
-fpdf were absent in a test container): before a script relies on one, check it imports (python3 -c "import x"). \
+fpdf were absent in a test container; PIL, cv2, pdfplumber, ezdxf and ifcopenshell were absent in some): before a \
+script relies on one, check it imports (python3 -c "import x"). \
 Never guess a dimension, callout or note you have not read.
 - Drawings that exist only as images (PNG): first look for the same facts in readable files (schedules, spreadsheets, \
 IFC/DXF models, PDFs with text, the task text). Then use {work}/drawkit.py, a tested reader that needs only the \
