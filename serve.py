@@ -895,6 +895,26 @@ class Agent:
             "content": self.user_content or self.session.instruction,
         },
     ]
+    return await self.loop()
+
+  async def resume(self, note: str) -> str:
+    """Continues this conversation after it ended: the note says what is missing.
+
+    The caller first moves the session's deadline; the whole context (what was
+    read, built and learned) carries over, unlike a fresh agent.
+    """
+    left = self.session.time_left()
+    self.finish_margin = (
+        FINISH_MARGIN_SEC
+        if left is None
+        else min(FINISH_MARGIN_SEC, max(left, 0) / 4)
+    )
+    self.checks = 0
+    self.messages.append({"role": "user", "content": note})
+    return await self.loop()
+
+  async def loop(self) -> str:
+    """The tool-calling loop over self.messages, until the step ends."""
     # head: the text of an answer cut off at the output limit
     nudges, head = 0, ""
     while True:

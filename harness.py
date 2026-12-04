@@ -386,6 +386,7 @@ class Pipeline:
     self.runs: dict[str, str] = {}  # deliverable path -> the grader's command
     self.includes: dict[str, list[str]] = {}  # archive/folder -> names required inside
     self.asked_checks = False
+    self.last: tuple[Any, Any] | None = None  # the latest phase's agent and session
     self.fatal = ""  # set when the model endpoint is permanently unusable
 
   def at(self, fraction: float) -> float:
@@ -434,6 +435,10 @@ class Pipeline:
         await self.log(f"{name}: incomplete ({gap[:200]}), no time to resume")
         break
       await self.log(f"{name}: incomplete ({gap[:200]}), resuming")
+      resumed = await self.resume_in_context(name, n, gap, deadline)
+      if resumed is not None:
+        answer = resumed or answer
+        continue
       answer = await self.attempt(
           f"{name}+{n + 1}", system,
           user + section(
@@ -447,11 +452,35 @@ class Pipeline:
       ) or answer
     return answer
 
+  async def resume_in_context(
+      self, name: str, n: int, gap: str, deadline: float
+  ) -> str | None:
+    """Continues the phase's own conversation; None if there is none to continue."""
+    agent, phase = self.last if self.last else (None, None)
+    if agent is None or not getattr(agent, "messages", None) or self.fatal:
+      return None
+    phase.deadline = min(deadline, self.end - FINAL_SEC)
+    await self.log(
+        f"{name}+{n + 1}: same conversation, {int((phase.deadline - time.monotonic()) / 60)} min"
+    )
+    try:
+      answer = await agent.resume(
+          f"This step is not finished: still missing {gap}. You have more time now."
+          " Do not survey again: you already know the files. Finish the missing"
+          " parts, then end with the output this step requires."
+      )
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.log(f"{name}+{n + 1}: failed: {type(exc).__name__}: {str(exc)[:200]}")
+      return phase.final_message or ""
+    await self.log(f"{name}+{n + 1}: done ({len(answer or '')} chars)")
+    return answer or ""
+
   async def attempt(
       self, name: str, system: str, user: str, deadline: float, read_only: bool,
       complete: Any = None, milestone: float | None = None,
   ) -> str:
     """One agent run of a phase; milestone = share of its time by which complete() should pass."""
+    self.last = None  # never resume another phase's conversation
     if self.fatal:
       await self.log(f"{name}: skipped, model unavailable ({self.fatal})")
       return ""
@@ -470,6 +499,7 @@ class Pipeline:
         milestone=(time.monotonic() + (deadline - time.monotonic()) * milestone)
         if milestone else None,
     )
+    self.last = (agent, phase)
     try:
       answer = await agent.run()
     except Exception as exc:  # pylint: disable=broad-except

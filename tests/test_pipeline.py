@@ -461,3 +461,44 @@ def test_build_gets_a_time_check_when_nothing_is_written_yet():
   asyncio.run(p.phase("build", pipeline.BUILD, "task", time.monotonic() + 200,
                       complete=p.files_complete, milestone=0.01))
   assert seen["note"] and os.path.exists(memo)
+
+
+def test_incomplete_phase_resumes_in_the_same_conversation():
+  """After the step ends with a file missing, the follow-up keeps the context."""
+  root = tempfile.mkdtemp()
+  pipeline.WORK = f"{root}/work"
+  memo = f"{root}/out/memo.txt"
+  lengths = []
+
+  class Quitter:
+    async def create(self, **kwargs):
+      msgs = kwargs["messages"]
+      lengths.append(len(msgs))
+      text = str(msgs[-1].get("content"))
+      if "You have more time now" in text:
+        out = [chunk(calls=[call("write_file", {"path": memo, "content": "ok"})], finish="tool_calls")]
+      elif msgs[-1]["role"] == "tool" and os.path.exists(memo):
+        out = [chunk("written", finish="stop")]
+      else:
+        out = [chunk("I will write it later.", finish="stop")]
+
+      async def gen():
+        for c in out:
+          yield c
+      return gen()
+
+  serve.client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=Quitter()))
+  orig = serve.MAX_CHECKS
+  serve.MAX_CHECKS = 0  # no in-turn nudges: force the end-of-step resume
+  try:
+    p = pipeline.Pipeline(FakeSession(root, budget=3600))
+    p.paths = [memo]
+    asyncio.run(p.phase("build", pipeline.BUILD, "task", time.monotonic() + 600,
+                        complete=p.files_complete))
+  finally:
+    serve.MAX_CHECKS = orig
+  log = "\n".join(p.session.logs)
+  assert "build+1: same conversation" in log, log
+  assert os.path.exists(memo)
+  # the resumed call carried the earlier turns, not a fresh 2-message start
+  assert max(lengths) > 3, lengths
