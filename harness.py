@@ -433,6 +433,21 @@ def _resolve(path: str, workdir: str) -> str:
   return os.path.normpath(os.path.join(workdir or "/", path)) + ("/" if path.endswith("/") else "")
 
 
+ARCHIVE_EXT = (".zip",)
+
+
+def archive_key(path: str) -> str:
+  """An archive's path without a trailing slash (models write both)."""
+  stripped = path.rstrip("/")
+  return stripped if stripped.lower().endswith(ARCHIVE_EXT) else path
+
+
+def member_folder(box: str) -> str:
+  """Where an archive's or folder's members are written."""
+  box = archive_key(box)
+  return os.path.dirname(box) if box.lower().endswith(ARCHIVE_EXT) else box.rstrip("/")
+
+
 def paths_in(text: str, workdir: str = "/") -> list[str]:
   """Fallback deliverable paths: absolute file paths in the text, and relative
   ones written in backticks (`output/solution.py`), resolved against workdir."""
@@ -659,14 +674,15 @@ class Pipeline:
   def apply_deliverables(self, listed: list[dict[str, Any]]) -> None:
     """Paths, archive members, specs and run commands from the brief's JSON."""
     self.includes = {
-        d["path"]: [n for n in d["includes"] if isinstance(n, str) and n.strip()]
+        archive_key(d["path"]): [os.path.basename(n.strip().rstrip("/")) for n in d["includes"]
+                                 if isinstance(n, str) and n.strip()]
         for d in listed if isinstance(d.get("includes"), list) and not d.get("in")
     }
     for d in listed:
       spec = {k: d[k] for k in ("sheets", "columns", "keys", "min_words") if d.get(k)}
       if isinstance(d.get("in"), str) and d["in"].strip():
         # a member of an archive: checked inside it, written beside it
-        box = _resolve(d["in"], self.workdir())
+        box = archive_key(_resolve(d["in"], self.workdir()))
         name = os.path.basename(d["path"].rstrip("/"))
         self.includes.setdefault(box, [])
         if name not in self.includes[box]:
@@ -675,7 +691,8 @@ class Pipeline:
           self.specs[f"{box}!{name}"] = spec
       elif spec:
         self.specs[d["path"]] = spec
-    listed = [d for d in listed if not (isinstance(d.get("in"), str) and d["in"].strip())]
+    listed = [{**d, "path": archive_key(d["path"])} for d in listed
+              if not (isinstance(d.get("in"), str) and d["in"].strip())]
     self.runs = {
         d["path"]: d["run"] for d in listed
         if isinstance(d.get("run"), str) and d["run"].strip()
@@ -691,8 +708,7 @@ class Pipeline:
     """Files the model must write beside each archive (its members), register excluded."""
     out = []
     for box, names in self.includes.items():
-      folder = box.rstrip("/") if box.endswith("/") else os.path.dirname(box)
-      out += [f"{folder}/{n}" for n in names]
+      out += [f"{member_folder(box)}/{n}" for n in names]
     reg = set(self.register_files())
     return [m for m in dict.fromkeys(out) if m not in reg]
 
@@ -738,8 +754,7 @@ class Pipeline:
     """Where the constraint register goes: a deliverable or archive member named *register*."""
     out = [p for p in self.paths if "register" in os.path.basename(p).lower()]
     for box, names in self.includes.items():
-      folder = box.rstrip("/") if box.endswith("/") else os.path.dirname(box)
-      out += [f"{folder}/{n}" for n in names if "register" in n.lower()]
+      out += [f"{member_folder(box)}/{n}" for n in names if "register" in n.lower()]
     return list(dict.fromkeys(out))
 
   async def register_complete(self, answer: str) -> str | None:

@@ -674,3 +674,15 @@ def test_register_step_and_harness_packed_archive():
   names = sorted(zipfile.ZipFile(f"{root}/out/submission.zip").namelist())
   assert names == ["constraint_register.csv", "memo.txt"], (names, log)
   assert "packed" in log
+
+
+def test_archive_written_with_a_trailing_slash_is_still_an_archive():
+  root = tempfile.mkdtemp()
+  p = pipeline.Pipeline(FakeSession(root))
+  brief = '```json\n' + json.dumps([
+      {"path": "/w/output/submission.zip/", "format": "zip", "includes": ["constraint_register.xlsx"]},
+      {"path": "calc.pdf", "in": "/w/output/submission.zip/"}]) + '\n```'
+  p.apply_deliverables(pipeline.deliverables(brief, "/w"))
+  assert p.paths == ["/w/output/submission.zip"]
+  assert p.register_files() == ["/w/output/constraint_register.xlsx"]
+  assert sorted(p.member_files()) == ["/w/output/calc.pdf"]
