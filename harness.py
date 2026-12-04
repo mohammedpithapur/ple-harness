@@ -664,6 +664,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 # A/B switches (env "0" turns a feature off) so every idea is tested, not assumed:
 #   PLE_CONTRACT  contract compiler + skeleton at minute zero
 #   PLE_REGLINT   register precision linter in the gate
+#   PLE_WRITECHECK  read each deliverable back on write and report what its spec lacks
 def flag(name: str) -> bool:
   return os.environ.get(name, "1") != "0"
 
@@ -806,6 +807,8 @@ class Pipeline:
         milestone=(time.monotonic() + (deadline - time.monotonic()) * milestone)
         if milestone else None,
     )
+    if flag("PLE_WRITECHECK"):
+      agent.expect = self.expectations()
     self.last = (agent, phase)
     try:
       answer = await agent.run()
@@ -943,6 +946,13 @@ class Pipeline:
         + section("THE FILE TO WRITE", f"{path}\nspecification: {json.dumps(spec) if spec else 'see the brief'}"),
         deadline, complete=done, only_tools=("write_file", "write_workbook", "edit_file"),
     )
+
+  def expectations(self) -> dict[str, dict[str, Any]]:
+    """Each deliverable's basename and the spec its file is checked against on write."""
+    out: dict[str, dict[str, Any]] = {}
+    for item in self.skeleton_items():
+      out[os.path.basename(item["path"])] = {k: v for k, v in item.items() if k != "path"}
+    return out
 
   def spec_for(self, path: str) -> dict[str, Any]:
     name = os.path.basename(path)

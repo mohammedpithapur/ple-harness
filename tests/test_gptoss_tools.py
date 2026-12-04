@@ -48,3 +48,44 @@ def test_patch_trailing_whitespace_and_errors():
     assert False
   except ValueError:
     pass
+
+
+def _check(tmp_path, name, content, spec):
+  import json, subprocess
+  p = tmp_path / name
+  if callable(content):
+    content(p)
+  else:
+    p.write_text(content)
+  out = subprocess.run([sys.executable, "-c", serve.WRITE_CHECK, str(p), json.dumps(spec)],
+                       capture_output=True, text=True).stdout
+  return out.split("CHECK ", 1)[1].strip()
+
+
+def test_write_check(tmp_path):
+  import openpyxl
+  def wb(p):
+    w = openpyxl.Workbook(); ws = w.active; ws.title = "front_sheet"
+    ws.append(["parameter", "value"]); w.save(p)
+  got = _check(tmp_path, "c.xlsx", wb, {"sheets": {"front_sheet": ["parameter", "value", "unit"], "cost_ledger": ["line"]}})
+  assert "missing sheet 'cost_ledger'" in got and "lacks columns ['unit']" in got and "no data rows" in got
+  assert _check(tmp_path, "a.csv", "a,b\n1,2\n", {"columns": ["a", "b"]}) == "OK"
+  assert "no data rows" in _check(tmp_path, "b.csv", "a,b\n", {"columns": ["a", "b"]})
+  assert "cannot be read back" in _check(tmp_path, "x.json", "{bad", {})
+  assert "cannot be read back" in _check(tmp_path, "s.py", "def (:\n", {})
+  assert "40 words" in _check(tmp_path, "n.md", "word " * 40, {"min_words": 200})
+
+
+def test_check_reaches_the_model(tmp_path):
+  import asyncio
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  agent = serve.Agent(FakeSession(str(tmp_path)))
+  agent.expect = {"sched.csv": {"columns": ["id", "size"]}}
+  out = asyncio.run(agent.run_tool("write_file", {"path": str(tmp_path / "sched.csv"), "content": "id\n"}))
+  assert "[check sched.csv:" in out and "lacks columns ['size']" in out and "no data rows" in out
+  out = asyncio.run(agent.run_tool("write_file", {"path": str(tmp_path / "other.txt"), "content": "x"}))
+  assert "[check" not in out  # only deliverables are checked
+  patch = f"*** Begin Patch\n*** Update File: {tmp_path / 'sched.csv'}\n@@\n-id\n+id,size\n+C1,4\n*** End Patch"
+  out = asyncio.run(agent.run_tool("apply_patch", {"input": patch}))
+  assert "[check sched.csv: OK]" in out

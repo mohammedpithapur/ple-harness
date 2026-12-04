@@ -840,6 +840,60 @@ class StreamCut(openai.OpenAIError):  # pylint: disable=g-bad-exception-name
 
 
 
+# Checks a deliverable right after it is written (SWE-agent's lesson: a guardrail at
+# edit time beats finding the defect hours later). argv: path, spec JSON.
+WRITE_CHECK = r"""
+import csv, json, os, sys
+path, spec = sys.argv[1], json.loads(sys.argv[2] or "{}")
+ext = os.path.splitext(path)[1].lower()
+norm = lambda v: "".join(ch for ch in str(v).lower() if ch.isalnum())
+out = []
+try:
+    if ext in (".xlsx", ".xlsm"):
+        import openpyxl
+        wb = openpyxl.load_workbook(path)
+        want = spec.get("sheets") or {}
+        have = {norm(n): n for n in wb.sheetnames}
+        for sheet, cols in want.items():
+            name = have.get(norm(sheet))
+            if not name:
+                out.append(f"missing sheet '{sheet}' (has {wb.sheetnames})")
+                continue
+            rows = [r for r in wb[name].iter_rows(values_only=True) if any(c not in (None, "") for c in r)]
+            head = {norm(c) for c in (rows[0] if rows else []) if c is not None}
+            miss = [c for c in cols if norm(c) not in head]
+            if miss:
+                out.append(f"sheet '{sheet}' lacks columns {miss}")
+            if len(rows) < 2:
+                out.append(f"sheet '{sheet}' has no data rows")
+    elif ext == ".csv":
+        with open(path, newline="", encoding="utf-8", errors="replace") as fh:
+            rows = [r for r in csv.reader(fh) if any(c.strip() for c in r)]
+        cols = spec.get("columns") or []
+        head = {norm(c) for c in (rows[0] if rows else [])}
+        miss = [c for c in cols if norm(c) not in head]
+        if miss:
+            out.append(f"lacks columns {miss}")
+        if len(rows) < 2:
+            out.append("no data rows")
+    elif ext == ".json":
+        json.load(open(path))
+    elif ext == ".py":
+        import py_compile
+        py_compile.compile(path, doraise=True)
+    elif ext == ".md":
+        words = len(open(path, encoding="utf-8", errors="replace").read().split())
+        if spec.get("min_words") and words < spec["min_words"]:
+            out.append(f"{words} words, the task asks for at least {spec['min_words']}")
+    elif ext == ".ifc":
+        import ifcopenshell
+        ifcopenshell.open(path)
+except Exception as exc:
+    out.append(f"cannot be read back: {type(exc).__name__}: {str(exc)[:200]}")
+print("CHECK " + ("OK" if not out else "; ".join(out)))
+"""
+
+
 def tool_alias(name: str, args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
   """Maps gpt-oss's trained built-in tool names onto this harness's tools."""
   base = name.split(".")[-1] if name.startswith(("functions.", "container.")) else name
@@ -968,6 +1022,7 @@ class Agent:
     self.system_template = system or SYSTEM
     self.user_content = user
     self.read_only = read_only
+    self.expect: dict[str, dict[str, Any]] = {}  # deliverable basename -> spec (sheets/columns/...)
     self.tools = [
         t for t in TOOLS
         if (not read_only or t["function"]["name"] in ("bash", "read_file"))
@@ -1802,11 +1857,12 @@ class Agent:
           "edit_file": self.edit_file,
           "apply_patch": self.apply_patch,
       }.get(name)
-      return (
-          clip(await handler(**args))
-          if handler
-          else f"error: there is no tool named {name}"
-      )
+      if not handler:
+        return f"error: there is no tool named {name}"
+      result = clip(await handler(**args))
+      if name in ("write_file", "write_workbook", "edit_file", "apply_patch") and self.expect:
+        result += await self.check_written(name, args)
+      return result
     except taskbridge.TaskError as exc:
       return f"error: {exc}"
     except (
@@ -1917,6 +1973,28 @@ class Agent:
         self.path(path), content, append=bool(append)
     )
     return f"{path} now holds {size} bytes"
+
+  async def check_written(self, name: str, args: dict[str, Any]) -> str:
+    """Reads a just-written deliverable back and reports what its spec still lacks."""
+    paths = [str(args.get("path") or "")]
+    if name == "apply_patch":
+      paths = re.findall(r"\*\*\* (?:Add|Update) File:\s*(\S+)", str(args.get("input") or ""))
+    notes = []
+    for p in paths:
+      spec = self.expect.get(posixpath.basename(p))
+      if spec is None or (name == "write_file" and args.get("append")):
+        continue
+      try:
+        out = await self.session.exec(
+            f"python3 -c {shlex.quote(WRITE_CHECK)} {shlex.quote(self.path(p))}"
+            f" {shlex.quote(json.dumps(spec))}", 60)
+      except Exception:  # pylint: disable=broad-except
+        continue
+      text = (out.get("output") or "")
+      if "CHECK " in text:
+        verdict = text.rsplit("CHECK ", 1)[1].strip()
+        notes.append(f"\n[check {posixpath.basename(p)}: {verdict}]")
+    return "".join(notes)
 
   async def apply_patch(self, input: str = "", **extra: Any) -> str:  # pylint: disable=redefined-builtin
     """Applies a '*** Begin Patch' patch (Add / Update / Delete File)."""
