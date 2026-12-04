@@ -42,7 +42,7 @@ DEFAULT_BUDGET_SEC = 6 * 3600
 # the start (the work stops earlier whenever the model finishes sooner)
 RESUME_GRACE_SEC = 300
 RESUME_TRIES = int(os.environ.get("RESUME_TRIES", "1"))  # re-entries when a phase stops early
-RECON_END = float(os.environ.get("RECON_END", "0.10"))
+RECON_END = float(os.environ.get("RECON_END", "0.15"))
 BUILD_END = float(os.environ.get("BUILD_END", "0.55"))
 # a verify or fix round needs at least this many seconds to be worth starting
 MIN_ROUND_SEC = int(os.environ.get("MIN_ROUND_SEC", "600"))
@@ -90,8 +90,10 @@ RECON = COMMON + """
 
 THIS STEP: RECONNAISSANCE. Do not create or change any project file (you may write notes in {work}). Read the task, \
 then survey every file: list the folder tree, open documents, spreadsheets, emails and drawings (use python3 \
-libraries or the task's own tools for binary formats). Then reply, without calling a tool, with a brief in exactly \
-these sections:
+libraries or the task's own tools for binary formats). Stop surveying by about two thirds of your time: the brief \
+is the only thing the next step receives, so a survey without a brief is lost. Tools you build (a file reader, a \
+drawing decoder) stay in {work} for the next step: name them in the brief. Then reply, without calling a tool, with \
+a brief in exactly these sections:
 
 ## Deliverables
 A JSON array in a ```json block: [{{"path": "<exact absolute path>", "format": "<format>", "contents": "<what it \
@@ -523,7 +525,7 @@ class Pipeline:
       assumed = path not in self.runs
       script = (
           f"test -s {shlex.quote(path)} || exit 0; D=$(mktemp -d) &&"
-          f" cp {shlex.quote(path)} \"$D/\" && cd \"$D\" &&"
+          f" cp {shlex.quote(path)} \"$D/\" && cd \"$D\" && mkdir -p output &&"
           f" timeout {CHECKS_SEC} sh -c {shlex.quote(cmd)} > out.txt 2>&1;"
           " echo \"EXIT=$?\"; tail -n 15 out.txt; rm -rf \"$D\""
       )

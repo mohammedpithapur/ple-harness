@@ -48,7 +48,7 @@ committed `submission.yaml`: `make_dev_entry.sh` (a local copy pointed at anothe
 
 ## Settings (`env:` in `submission.yaml`)
 
-`RECON_END` (0.10), `BUILD_END` (0.55), `MAX_ROUNDS` (3), `MIN_ROUND_SEC` (600), `OPTIMISE` (1),
+`RECON_END` (0.15), `BUILD_END` (0.55), `MAX_ROUNDS` (3), `MIN_ROUND_SEC` (600), `OPTIMISE` (1),
 `REASONING_EFFORT`, `COMPACT_AT_TOKENS`, `MAX_OUTPUT_TOKENS`.
 
 ## Tests
