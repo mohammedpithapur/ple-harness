@@ -256,3 +256,21 @@ def test_template_by_stem(tmp_path):
   subprocess.run([sys.executable, str(script), json.dumps([{"path": str(out)}]), str(tmp_path),
                   str(tmp_path / "rec.json")], check=True, capture_output=True)
   assert out.read_bytes() == b"T"
+
+
+def test_bulleted_sheets():
+  text = """You are working in `/filesystem/t3`.
+## What you must deliver
+
+**1. `lateral.xlsx`** — two worksheets.
+
+* `DeckZones`: one row per deck zone —
+  `zone_id, deck_code, area_sf`.
+* `ChordSchedule`: one row per chord line — `chord_id, section_code,
+  cost_usd`.
+
+Write `output/submission.zip` with it.
+"""
+  got = {d["path"]: d for d in contract.compile_contract(text)}
+  assert got["lateral.xlsx"]["sheets"] == {"DeckZones": ["zone_id", "deck_code", "area_sf"],
+                                            "ChordSchedule": ["chord_id", "section_code", "cost_usd"]}

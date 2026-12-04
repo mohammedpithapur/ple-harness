@@ -108,6 +108,17 @@ def compile_contract(text: str) -> list[dict[str, Any]]:
         cols = re.findall(r"`([a-z][a-z0-9_]{1,40})`", part)
         if len(cols) >= 2:
           sheets.setdefault(bm.group(1).strip(), list(dict.fromkeys(cols)))
+      # '* `DeckZones`: one row per zone — `zone_id, deck_code, ...`' (bulleted sheet, one
+      # backticked column list that may wrap across lines)
+      bullets = list(re.finditer(r"(?m)^\s*[*-]\s*`([A-Za-z][\w]{0,30})`\s*:", chunk))
+      for i, bm in enumerate(bullets):
+        end_b = bullets[i + 1].start() if i + 1 < len(bullets) else min(len(chunk), bm.end() + 1500)
+        part = chunk[bm.end(): end_b]
+        for grp in re.findall(r"`([^`]{3,600})`", part, re.S):
+          cols = [" ".join(c.split()) for c in grp.split(",")]
+          if len(cols) >= 2 and all(re.fullmatch(r"[A-Za-z_][\w]{0,60}", c) for c in cols):
+            sheets.setdefault(bm.group(1), cols)
+            break
       if sheets:
         item["sheets"] = sheets
     elif ext == "csv":
