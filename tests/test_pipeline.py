@@ -425,8 +425,9 @@ def test_gate_checks_required_entries_inside_zip():
   p.paths = [z]
   p.includes = {z: ["calcs.xlsx", "memo.pdf"]}
   problems = asyncio.run(p.gate())
-  assert any("memo.pdf" in x for x in problems), problems
-  assert not any("'calcs.xlsx'" in x for x in problems), problems
+  assert any("memo.pdf" in x and "[MISSING]" in x for x in problems), problems
+  # present, but inside a folder of the zip: some graders read only the root
+  assert any("'calcs.xlsx'" in x and "zip root" in x for x in problems), problems
 
 
 def test_build_gets_a_time_check_when_nothing_is_written_yet():
@@ -514,7 +515,7 @@ def test_missing_archive_is_packed_from_the_files_beside_it():
   open(f"{out}/method_note.md", "w").write("note")
   open(f"{out}/sequence.csv", "w").write("a,b")
   p.paths = [f"{out}/submission.zip"]
-  asyncio.run(p.pack_missing_archives())
+  asyncio.run(p.sync_archives())
   names = sorted(zipfile.ZipFile(f"{out}/submission.zip").namelist())
   assert names == ["method_note.md", "sequence.csv"], names
   assert any("packed 2 file(s)" in l for l in p.session.logs)
@@ -531,3 +532,129 @@ def test_missing_deliverable_note_names_recent_scripts():
   p.paths = [f"{root}/out/submission.zip"]
   gap = asyncio.run(p.files_complete(""))
   assert "finalize.py" in gap and "run it now" in gap and "drawkit.py" not in gap, gap
+
+
+def test_gate_checks_sheets_columns_and_csv_headers_inside_zip():
+  import zipfile
+  try:
+    import openpyxl
+  except ImportError:
+    return
+  root = tempfile.mkdtemp()
+  z = f"{root}/out/submission.zip"
+  os.makedirs(os.path.dirname(z))
+  wb = openpyxl.Workbook()
+  ws = wb.active
+  ws.title = "Register"
+  ws.append(["Req ID", "Document", "Clause"])  # no 'value' column
+  ws.append(["H1", "ASCE 7-22", "26.10"])
+  buf = f"{root}/reg.xlsx"
+  wb.save(buf)
+  with zipfile.ZipFile(z, "w") as f:
+    f.write(buf, "constraint_register.xlsx")
+    f.writestr("schedule.csv", "circuit,size\n")  # header only
+  p = pipeline.Pipeline(FakeSession(root))
+  p.paths = [z]
+  p.includes = {z: ["constraint_register.xlsx", "schedule.csv"]}
+  p.specs = {f"{z}!constraint_register.xlsx": {"sheets": {"register": ["req_id", "document", "clause", "value"]}},
+             f"{z}!schedule.csv": {"columns": ["Circuit", "Size"]}}
+  problems = asyncio.run(p.gate())
+  assert any("lacks column(s) ['value']" in x for x in problems), problems
+  assert any("schedule.csv has a header but no data rows" in x for x in problems), problems
+
+
+def test_archive_is_packed_from_members_and_repacked_when_they_change():
+  import zipfile
+  root = tempfile.mkdtemp()
+  out = f"{root}/out"
+  os.makedirs(out)
+  p = pipeline.Pipeline(FakeSession(root))
+  z = f"{out}/submission.zip"
+  p.paths = [z]
+  p.includes = {z: ["a.csv", "b.md"]}
+  open(f"{out}/a.csv", "w").write("x,y\n1,2\n")
+  asyncio.run(p.sync_archives())
+  assert zipfile.ZipFile(z).namelist() == ["a.csv"]
+  time.sleep(1.1)
+  open(f"{out}/b.md", "w").write("memo")
+  asyncio.run(p.sync_archives())
+  assert sorted(zipfile.ZipFile(z).namelist()) == ["a.csv", "b.md"]
+  # a zip holding something not in the folder is never rebuilt over
+  with zipfile.ZipFile(z, "w") as f:
+    f.writestr("extra.pdf", "%PDF")
+  time.sleep(1.1)
+  open(f"{out}/a.csv", "w").write("x,y\n3,4\n")
+  asyncio.run(p.sync_archives())
+  assert zipfile.ZipFile(z).namelist() == ["extra.pdf"]
+
+
+def test_brief_members_become_includes_and_register_target():
+  brief = """## Deliverables
+```json
+[{"path": "/w/output/submission.zip", "format": "zip"},
+ {"path": "constraint_register.xlsx", "in": "/w/output/submission.zip",
+  "sheets": {"Register": ["req_id", "document", "clause"]}},
+ {"path": "calc.pdf", "in": "/w/output/submission.zip"}]
+```
+"""
+  root = tempfile.mkdtemp()
+  p = pipeline.Pipeline(FakeSession(root))
+  listed = pipeline.deliverables(brief, "/w")
+  assert len(listed) == 3
+  p.brief = brief
+  p.apply_deliverables(listed)
+  z = "/w/output/submission.zip"
+  assert p.paths == [z]
+  assert p.includes[z] == ["constraint_register.xlsx", "calc.pdf"]
+  assert p.specs[f"{z}!constraint_register.xlsx"]["sheets"]["Register"][0] == "req_id"
+  assert p.register_files() == ["/w/output/constraint_register.xlsx"]
+
+
+class ZipScript(Script):
+  """A task whose deliverable is submission.zip with a register and a memo inside."""
+
+  def answer(self, messages):
+    system = messages[0]["content"]
+    system = system if isinstance(system, str) else system[0]["text"]
+    out = f"{self.root}/out"
+    zip_path = f"{out}/submission.zip"
+    acted = messages[-1]["role"] == "tool"
+    if "RECONNAISSANCE" in system:
+      self.seen.append("RECON")
+      return [chunk("## Deliverables\n```json\n" + json.dumps([
+          {"path": zip_path, "format": "zip"},
+          {"path": "constraint_register.csv", "in": zip_path, "columns": ["req_id", "document", "clause"]},
+          {"path": "memo.txt", "in": zip_path}])
+          + "\n```\n## Constraint register\nH1 deflection L/360 (ASCE 7 26.10)", finish="stop")]
+    if "CONSTRAINT REGISTER DELIVERABLE" in system:
+      self.seen.append("REGISTER")
+      if not acted:
+        return [chunk(calls=[call("write_file", {
+            "path": f"{out}/constraint_register.csv",
+            "content": "req_id,document,clause\nH1,ASCE 7,26.10\n"})], finish="tool_calls")]
+      return [chunk("Wrote the register, 1 row.", finish="stop")]
+    if "BUILD THE" in system and not acted:
+      self.seen.append("BUILD")
+      return [chunk(calls=[call("write_file", {"path": f"{out}/memo.txt", "content": "W12x30 ok"})],
+                    finish="tool_calls")]
+    if "INDEPENDENT" in system:
+      self.seen.append("VERIFY")
+      return [chunk("PASS", finish="stop")]
+    return [chunk("Done.", finish="stop")]
+
+
+def test_register_step_and_harness_packed_archive():
+  import zipfile
+  root = tempfile.mkdtemp()
+  pipeline.WORK = f"{root}/work"
+  os.makedirs(f"{root}/out")
+  script = ZipScript(root)
+  serve.client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=FakeCompletions(script)))
+  pipeline.MIN_ROUND_SEC = 5
+  session = FakeSession(root)
+  asyncio.run(pipeline.solve(session))
+  log = "\n".join(session.logs)
+  assert script.seen.index("REGISTER") < script.seen.index("BUILD"), script.seen
+  names = sorted(zipfile.ZipFile(f"{root}/out/submission.zip").namelist())
+  assert names == ["constraint_register.csv", "memo.txt"], (names, log)
+  assert "packed" in log

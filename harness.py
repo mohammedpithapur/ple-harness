@@ -41,10 +41,11 @@ import taskbridge
 DEFAULT_BUDGET_SEC = 6 * 3600
 # fractions of the whole task time at which each phase must end, counted from
 # the start (the work stops earlier whenever the model finishes sooner)
+REGISTER_END = float(os.environ.get("REGISTER_END", "0.27"))
 RESUME_GRACE_SEC = 300
 RESUME_TRIES = int(os.environ.get("RESUME_TRIES", "1"))  # re-entries when a phase stops early
 RECON_END = float(os.environ.get("RECON_END", "0.15"))
-BUILD_END = float(os.environ.get("BUILD_END", "0.55"))
+BUILD_END = float(os.environ.get("BUILD_END", "0.60"))
 # a verify or fix round needs at least this many seconds to be worth starting
 MIN_ROUND_SEC = int(os.environ.get("MIN_ROUND_SEC", "600"))
 MAX_ROUNDS = int(os.environ.get("MAX_ROUNDS", "3"))
@@ -75,6 +76,14 @@ file.create_entity("IfcWall", ...) or file.createIfcWall(...) (not file.createEn
 plain strings without dots (UnitType="LENGTHUNIT", Name="METRE", Prefix="MILLI"); validate the result.
 - If the task gives a starter file, template or required schema (a stub script, a form, a JSON layout), keep its \
 interface exactly: the same file name, function names and signatures, field names and output format.
+- Graders read the submission exactly as the task's submittal specification says: exact file names; archive members \
+at the archive's root (a member inside a folder of the zip may not be read); the named sheets, column headers and \
+keys; no placeholder text (TBD, TODO, n/a) in a required cell; real formulas where the task asks for live \
+formulas (openpyxl: cell.value = "=B2*C2"). Write each member of an archive as a file in the archive's own folder: \
+the harness packs the archive from them after every step.
+- The constraint register is scored: every requirement you apply must appear in it with the document as the task \
+names it, the exact clause, what it requires and its value with units. A hard requirement missing from the register \
+can void the credit for the design itself, however good the design is.
 - Keep a running notes file, {work}/notes.md: append each fact you establish (a dimension and its source, a \
 library that exists or not, a tool you built, a decision) as you go. Read it first at the start of every step and \
 never repeat work it records; a step can be cut off at any moment, and the notes are what survives.
@@ -108,12 +117,18 @@ is the only thing the next step receives, so a survey without a brief is lost. T
 drawing decoder) stay in {work} for the next step: name them in the brief. Then reply, without calling a tool, with \
 a brief in exactly these sections:
 
+## Submittal specification (verbatim)
+Copy, word for word from the task text, every sentence that specifies a deliverable: file names, archive members, \
+formats, sheet names, column headers, keys, lengths, units, and every published rule for how the submission is \
+checked or matched (for example how a constraint register is matched). Graders apply these literally.
 ## Deliverables
-A JSON array in a ```json block: [{{"path": "<exact absolute path>", "format": "<format>", "contents": "<what it \
-must contain>", "includes": ["<only for an archive or folder: each file name the task requires inside it>"], \
-"run": "<only for a file the grader executes: the exact command, as the task states it>"}}]. Use \
-the exact paths, names and formats the task requires; list every path the task names, including the same file \
-named at two paths, and a folder path ending in /.
+A JSON array in a ```json block. One item per deliverable file: {{"path": "<exact absolute path>", "format": \
+"<format>", "contents": "<what it must contain>", "includes": ["<archive or folder only: each member file name>"], \
+"run": "<only for a file the grader executes: the exact command, as the task states it>"}}; and one item per member \
+of an archive: {{"path": "<member file name>", "in": "<absolute path of the archive>", "format": "<format>"}}. Add to \
+any item what the specification names: "sheets": {{"<sheet>": ["<column>", ...]}} for a workbook, "columns": [...] for \
+a CSV, "keys": [...] for JSON, "min_words": N for text. Use the exact names the task requires; list every path the \
+task names, including the same file named at two paths, and a folder path ending in /.
 ## Governing documents
 Which file governs each topic, which are superseded or conflicting, and the reason.
 ## Constraint register
@@ -181,6 +196,18 @@ disk scores zero. Do not survey or analyse further: read {work}/notes.md, the br
 structure (every required file inside an archive), with values marked provisional where they are not settled. \
 Your first tool calls write files. Reopen each to check it. Then reply with what you wrote and what is provisional."""
 
+REGISTER = COMMON + """
+
+THIS STEP: WRITE THE CONSTRAINT REGISTER DELIVERABLE NOW, before any design work. The task's submittal \
+specification names its file, sheet and columns; use exactly those. Read the governing documents and the task text, \
+and write one row per requirement that applies to the scope: an ID, the document as the task names it, the exact \
+clause or section number, what the requirement requires (state the limit, not just the topic), its value and unit, \
+and what it applies to, in the columns the specification names. Be thorough: the grader matches rows against its \
+own list of requirements, and a hard requirement missing from the register can void the design's credit; rows that \
+are relevant but not asked for do not hurt, while wrong citations do. Cite only clauses you have read. Write the \
+file in its exact path (an archive member goes into the archive's folder; the harness packs it), reopen it to check \
+it, note in {work}/notes.md what you registered, then reply with the file path and the number of rows."""
+
 FIX = COMMON + """
 
 THIS STEP: FIX. An independent checker found the defects listed after the task, the brief and the last summary. \
@@ -216,10 +243,68 @@ WORK SUMMARY:
 # other paths the brief names for the same file, then checks that each file
 # exists, is not empty and opens as its format. Prints one JSON list of problems.
 GATE = r"""
-import json, os, shutil, sys, zipfile
+import io, json, os, shutil, sys, zipfile
 paths = json.loads(sys.argv[1])
 includes = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
+specs = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
 problems = []
+
+def norm(v):
+    return "".join(ch for ch in str(v).lower() if ch.isalnum())
+
+def header_gap(rows, cols):
+    want = {norm(c): c for c in cols}
+    best = max(rows, key=lambda r: len({norm(c) for c in r if c is not None} & set(want)), default=())
+    got = {norm(c) for c in best if c is not None}
+    return [c for k, c in want.items() if k not in got], rows.index(best) if best in rows else 0
+
+def check_content(label, ext, data, spec):
+    # sheets, columns, keys and length as the submittal specification names them
+    out = []
+    if not spec:
+        return out
+    try:
+        if ext in (".xlsx", ".xlsm") and spec.get("sheets"):
+            try:
+                import openpyxl
+            except Exception:
+                return out
+            wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True)
+            have = {norm(n): n for n in wb.sheetnames}
+            for sheet, cols in spec["sheets"].items():
+                name = have.get(norm(sheet))
+                if name is None:
+                    out.append(f"[FORMAT] {label} lacks sheet {sheet!r}; it has {wb.sheetnames}")
+                    continue
+                rows = [r for r in wb[name].iter_rows(max_row=400, values_only=True)
+                        if any(c not in (None, "") for c in r)]
+                if cols:
+                    miss, head = header_gap(rows[:15], cols)
+                    if miss:
+                        out.append(f"[FORMAT] {label} sheet {sheet!r} lacks column(s) {miss}")
+                    elif len(rows) <= head + 1:
+                        out.append(f"[MISSING] {label} sheet {sheet!r} has a header but no data rows")
+        elif ext == ".csv" and spec.get("columns"):
+            import csv
+            rows = [r for r in csv.reader(io.StringIO(data.decode("utf-8", "replace"))) if any(r)]
+            miss, head = header_gap(rows[:15], spec["columns"])
+            if miss:
+                out.append(f"[FORMAT] {label} lacks column(s) {miss}")
+            elif len(rows) <= head + 1:
+                out.append(f"[MISSING] {label} has a header but no data rows")
+        elif ext == ".json" and spec.get("keys"):
+            obj = json.loads(data)
+            if isinstance(obj, dict):
+                miss = [k for k in spec["keys"] if k not in obj]
+                if miss:
+                    out.append(f"[FORMAT] {label} lacks key(s) {miss}")
+        if ext in (".md", ".txt") and spec.get("min_words"):
+            n = len(data.decode("utf-8", "replace").split())
+            if n < int(spec["min_words"]):
+                out.append(f"[MISSING] {label} has {n} words, below the {spec['min_words']} required")
+    except Exception as e:
+        out.append(f"[FORMAT] {label} could not be read: {type(e).__name__}: {e}")
+    return out
 files = [p for p in paths if not p.endswith("/")]
 for p in files:
     if not os.path.isfile(p) or os.path.getsize(p) == 0:
@@ -268,12 +353,24 @@ for p in paths:
     except Exception as e:
         problems.append(f"[FORMAT] {p} does not open as {ext or 'its format'}: {e}")
         continue
+    problems.extend(check_content(p, ext, open(p, "rb").read(), specs.get(p)))
     if includes.get(p) and ext in (".zip",):
-        names = [n.lower().rstrip("/") for n in zipfile.ZipFile(p).namelist()]
+        z = zipfile.ZipFile(p)
+        raw = [n for n in z.namelist() if not n.endswith("/")]
+        names = [n.lower() for n in raw]
         for need in includes[p]:
             key = need.lower().strip("/")
-            if not any(n == key or n.endswith("/" + key) for n in names):
+            if key in names:
+                member = raw[names.index(key)]
+            elif any(n.endswith("/" + key) for n in names):
+                member = raw[[n.endswith("/" + key) for n in names].index(True)]
+                problems.append(f"[FORMAT] {p}: {need!r} is inside a folder of the zip ({member}); "
+                                "graders may read only the zip root: put it at the root")
+            else:
                 problems.append(f"[MISSING] {p} lacks required entry {need!r}; it holds: {sorted(names)[:30]}")
+                continue
+            problems.extend(check_content(f"{p}!{need}", os.path.splitext(key)[1], z.read(member),
+                                          specs.get(f"{p}!{need}")))
 for p, needs in includes.items():
     if p.endswith("/") and os.path.isdir(p):
         found = set()
@@ -362,10 +459,11 @@ def deliverables(brief: str, workdir: str = "/") -> list[dict[str, Any]]:
     for item in value if isinstance(value, list) else []:
       if not isinstance(item, dict):
         continue
+      member = isinstance(item.get("in"), str) and item["in"].strip()
       path = next((item[k] for k in ("path", "file", "filepath", "location", "name")
-                   if isinstance(item.get(k), str) and "/" in item[k]), None)
+                   if isinstance(item.get(k), str) and ("/" in item[k] or member)), None)
       if path:
-        found.append({**item, "path": _resolve(path, workdir)})
+        found.append({**item, "path": path if member else _resolve(path, workdir)})
     if found:
       return found
   return []
@@ -398,6 +496,7 @@ class Pipeline:
     self.paths: list[str] = []
     self.runs: dict[str, str] = {}  # deliverable path -> the grader's command
     self.includes: dict[str, list[str]] = {}  # archive/folder -> names required inside
+    self.specs: dict[str, dict] = {}  # path or "zip!member" -> sheets/columns/keys/min_words
     self.asked_checks = False
     self.last: tuple[Any, Any] | None = None  # the latest phase's agent and session
     self.fatal = ""  # set when the model endpoint is permanently unusable
@@ -486,6 +585,7 @@ class Pipeline:
       await self.log(f"{name}+{n + 1}: failed: {type(exc).__name__}: {str(exc)[:200]}")
       return phase.final_message or ""
     await self.log(f"{name}+{n + 1}: done ({len(answer or '')} chars)")
+    await self.sync_archives()
     return answer or ""
 
   async def attempt(
@@ -524,6 +624,7 @@ class Pipeline:
         self.fatal = f"HTTP {code}"
       answer = phase.final_message
     await self.log(f"{name}: done ({len(answer or '')} chars)")
+    await self.sync_archives()
     return answer or ""
 
   async def brief_complete(self, answer: str) -> str | None:
@@ -537,11 +638,73 @@ class Pipeline:
       return "the '## Constraint register' with IDs H1, H2, ... and S1, S2, ..."
     return None
 
+  def apply_deliverables(self, listed: list[dict[str, Any]]) -> None:
+    """Paths, archive members, specs and run commands from the brief's JSON."""
+    self.includes = {
+        d["path"]: [n for n in d["includes"] if isinstance(n, str) and n.strip()]
+        for d in listed if isinstance(d.get("includes"), list) and not d.get("in")
+    }
+    for d in listed:
+      spec = {k: d[k] for k in ("sheets", "columns", "keys", "min_words") if d.get(k)}
+      if isinstance(d.get("in"), str) and d["in"].strip():
+        # a member of an archive: checked inside it, written beside it
+        box = _resolve(d["in"], self.workdir())
+        name = os.path.basename(d["path"].rstrip("/"))
+        self.includes.setdefault(box, [])
+        if name not in self.includes[box]:
+          self.includes[box].append(name)
+        if spec:
+          self.specs[f"{box}!{name}"] = spec
+      elif spec:
+        self.specs[d["path"]] = spec
+    listed = [d for d in listed if not (isinstance(d.get("in"), str) and d["in"].strip())]
+    self.runs = {
+        d["path"]: d["run"] for d in listed
+        if isinstance(d.get("run"), str) and d["run"].strip()
+    }
+    self.paths = (
+        [d["path"] for d in listed]
+        or paths_in(self.brief, self.workdir())
+        or [p for p in paths_in(self.session.instruction, self.workdir())
+            if re.search(r"output|deliver|submission|solution|report|result", p, re.I)]
+    )
+
+  def register_files(self) -> list[str]:
+    """Where the constraint register goes: a deliverable or archive member named *register*."""
+    out = [p for p in self.paths if "register" in os.path.basename(p).lower()]
+    for box, names in self.includes.items():
+      folder = box.rstrip("/") if box.endswith("/") else os.path.dirname(box)
+      out += [f"{folder}/{n}" for n in names if "register" in n.lower()]
+    return list(dict.fromkeys(out))
+
+  async def register_complete(self, answer: str) -> str | None:
+    targets = self.register_files()
+    if not targets:
+      return None
+    try:
+      result = await self.session.exec(
+          "for f in " + " ".join(shlex.quote(t) for t in targets)
+          + '; do test -s "$f" || echo "MISSING $f"; done', 30
+      )
+    except Exception:  # pylint: disable=broad-except
+      return None
+    gone = [l.split(" ", 1)[1] for l in (result.get("output") or "").splitlines()
+            if l.startswith("MISSING ")]
+    return ("the register file(s) " + ", ".join(gone) + " do not exist yet") if gone else None
+
   async def files_complete(self, answer: str) -> str | None:
     gone = await self.missing()
     if not gone:
       return None
+    await self.sync_archives()
+    gone = await self.missing()
+    if not gone:
+      return None
     gap = "these deliverables do not exist yet or are empty: " + ", ".join(gone)
+    for box in gone:
+      if self.includes.get(box):
+        gap += (f" (write its member files {', '.join(self.includes[box])} into"
+                f" {os.path.dirname(box)}/; the harness zips them)")
     scripts = await self.recent_scripts()
     if scripts:
       # run 8: wind-diaphragm wrote finalize.py ("write all 5 deliverables, zip")
@@ -608,7 +771,7 @@ class Pipeline:
     command = (
         f"mkdir -p {WORK} && cat > {WORK}/gate.py <<'PLE_GATE'\n{GATE}\nPLE_GATE\n"
         f"python3 {WORK}/gate.py {shlex.quote(json.dumps(self.paths))}"
-        f" {shlex.quote(json.dumps(self.includes))}"
+        f" {shlex.quote(json.dumps(self.includes))} {shlex.quote(json.dumps(self.specs))}"
     )
     try:
       result = await self.session.exec(command, 300)
@@ -658,36 +821,57 @@ class Pipeline:
         )
     return problems
 
-  async def pack_missing_archives(self) -> None:
-    """Zips the files written in an archive's folder during this task, if the archive is missing."""
+  async def sync_archives(self) -> None:
+    """Packs each archive deliverable from the member files beside it.
+
+    The model writes members (named in the brief or, failing that, any file
+    written during this task) into the archive's folder; the harness zips them
+    at the zip root after every step, so delivery never depends on the model
+    remembering to pack. An existing archive is only rebuilt when every file it
+    holds is also in the folder and a member is newer, so nothing is ever lost.
+    """
+    started = time.time() - (time.monotonic() - self.start) - 5  # clock slack
     for path in self.paths:
       if not path.endswith(".zip"):
         continue
       script = (
-          "import os, sys, time, zipfile\n"
-          "p, start, need = sys.argv[1], float(sys.argv[2]), sys.argv[3:]\n"
-          "if os.path.isfile(p) and os.path.getsize(p) > 0: sys.exit(0)\n"
+          "import json, os, sys, zipfile\n"
+          "p, start, names = sys.argv[1], float(sys.argv[2]), json.loads(sys.argv[3])\n"
           "d = os.path.dirname(p)\n"
-          "files = []\n"
-          "for root, _, fs in os.walk(d):\n"
-          "  for f in fs:\n"
-          "    q = os.path.join(root, f)\n"
-          "    if q != p and not f.startswith('.') and os.path.getmtime(q) >= start: files.append(q)\n"
+          "if not os.path.isdir(d): sys.exit(0)\n"
+          "if names:\n"
+          "  files = [os.path.join(d, n) for n in names if os.path.isfile(os.path.join(d, n))]\n"
+          "else:\n"
+          "  files = [os.path.join(d, f) for f in os.listdir(d)\n"
+          "           if os.path.isfile(os.path.join(d, f)) and not f.startswith('.')\n"
+          "           and os.path.join(d, f) != p and os.path.getmtime(os.path.join(d, f)) >= start]\n"
           "if not files: sys.exit(0)\n"
-          "with zipfile.ZipFile(p, 'w', zipfile.ZIP_DEFLATED) as z:\n"
-          "  for q in sorted(files): z.write(q, os.path.relpath(q, d))\n"
+          "old = []\n"
+          "if os.path.isfile(p) and os.path.getsize(p) > 0:\n"
+          "  try:\n"
+          "    old = [n for n in zipfile.ZipFile(p).namelist() if not n.endswith('/')]\n"
+          "  except Exception:\n"
+          "    old = []\n"
+          "  have = {os.path.basename(f) for f in files}\n"
+          "  if old and not all(os.path.basename(n) in have for n in old): sys.exit(0)\n"
+          "  if max(os.path.getmtime(f) for f in files) <= os.path.getmtime(p): sys.exit(0)\n"
+          "tmp = p + '.tmp'\n"
+          "with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as z:\n"
+          "  for f in sorted(files): z.write(f, os.path.basename(f))\n"
+          "os.replace(tmp, p)\n"
           "print('PACKED', len(files))\n"
       )
-      started = time.time() - (time.monotonic() - self.start) - 5  # clock slack
+      names = self.includes.get(path, [])
       try:
         result = await self.session.exec(
-            f"python3 -c {shlex.quote(script)} {shlex.quote(path)} {started:.0f}", 120
+            f"python3 -c {shlex.quote(script)} {shlex.quote(path)} {started:.0f}"
+            f" {shlex.quote(json.dumps(names))}", 120
         )
       except Exception:  # pylint: disable=broad-except
         continue
       out = result.get("output") or ""
       if "PACKED" in out:
-        await self.log(f"packed {out.split('PACKED', 1)[1].split()[0]} file(s) into missing {path}")
+        await self.log(f"packed {out.split('PACKED', 1)[1].split()[0]} file(s) into {path}")
 
   async def run_checks(self) -> list[str] | None:
     """Reruns the verifier's checks.py; returns its FAIL lines, or None if absent."""
@@ -822,22 +1006,19 @@ class Pipeline:
     if self.fatal:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
     await self.keep("brief.md", self.brief)
-    listed = deliverables(self.brief, self.workdir())
-    self.includes = {
-        d["path"]: [n for n in d["includes"] if isinstance(n, str) and n.strip()]
-        for d in listed if isinstance(d.get("includes"), list)
-    }
-    self.runs = {
-        d["path"]: d["run"] for d in listed
-        if isinstance(d.get("run"), str) and d["run"].strip()
-    }
-    self.paths = (
-        [d["path"] for d in listed]
-        or paths_in(self.brief, self.workdir())
-        or [p for p in paths_in(self.session.instruction, self.workdir())
-            if re.search(r"output|deliver|submission|solution|report|result", p, re.I)]
-    )
+    self.apply_deliverables(deliverables(self.brief, self.workdir()))
     await self.log(f"deliverables: {self.paths}")
+    # 1b. the constraint register first: graders couple the design's credit to it,
+    # and it is reading work, which the model does readily
+    targets = self.register_files()
+    if targets:
+      await self.log(f"register: {targets}")
+      await self.phase(
+          "register", REGISTER,
+          self.task() + section("RECONNAISSANCE BRIEF", self.brief)
+          + section("REGISTER FILE(S) TO WRITE", "\n".join(targets)),
+          self.at(REGISTER_END), complete=self.register_complete,
+      )
     # 2. build
     self.summary = await self.phase(
         "build", BUILD, self.task() + section("RECONNAISSANCE BRIEF", self.brief),
@@ -898,9 +1079,8 @@ class Pipeline:
             self.end - FINAL_SEC,
         ) or self.summary
         await self.gate()
-    # 7. last resort: a required archive that was never made, next to the files
-    # that were meant to go in it, is packed so the work is not lost
-    await self.pack_missing_archives()
+    # 7. last resort: pack archives from the files beside them once more
+    await self.sync_archives()
     # 7. final message
     return await self.final()
 
