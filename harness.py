@@ -1170,7 +1170,23 @@ class Pipeline:
         f"[MISSING] {p} is still the empty starting file the harness wrote: fill it with the real content"
         for p in await self.untouched()
     ]
-    return problems + stale + await self.lint_register() + await self.dry_runs()
+    return problems + stale + await self.placeholders() + await self.lint_register() + await self.dry_runs()
+
+  async def placeholders(self) -> list[str]:
+    """Placeholder text left in any deliverable (TBD, TODO, n/a, [insert ...])."""
+    found = []
+    for item in self.skeleton_items():
+      p = item["path"]
+      try:
+        out = await self.session.exec(
+            f"test -s {shlex.quote(p)} && python3 -c {shlex.quote(serve.WRITE_CHECK)}"
+            f" {shlex.quote(p)} '{{}}'", 60)
+      except Exception:  # pylint: disable=broad-except
+        continue
+      text = out.get("output") or ""
+      if "placeholder" in text:
+        found.append(f"[CHECK] {p}: " + text.rsplit("CHECK ", 1)[1].strip())
+    return found
 
   async def lint_register(self) -> list[str]:
     """Rows that would lower register precision: several clauses or values in one

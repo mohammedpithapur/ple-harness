@@ -89,3 +89,10 @@ def test_check_reaches_the_model(tmp_path):
   patch = f"*** Begin Patch\n*** Update File: {tmp_path / 'sched.csv'}\n@@\n-id\n+id,size\n+C1,4\n*** End Patch"
   out = asyncio.run(agent.run_tool("apply_patch", {"input": patch}))
   assert "[check sched.csv: OK]" in out
+
+
+def test_placeholders_flagged(tmp_path):
+  got = _check(tmp_path, "r.csv", "id,value\nH1,TBD\nH2,4.5\nH3,n/a\n", {"columns": ["id", "value"]})
+  assert "2 placeholder" in got
+  assert "placeholder" in _check(tmp_path, "d.md", "# Basis\nSoil resistivity: [insert value]\n", {})
+  assert _check(tmp_path, "ok.md", "# Basis\nThe tabulated value governs.\n", {}) == "OK"
