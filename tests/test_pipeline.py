@@ -686,3 +686,45 @@ def test_archive_written_with_a_trailing_slash_is_still_an_archive():
   assert p.paths == ["/w/output/submission.zip"]
   assert p.register_files() == ["/w/output/constraint_register.xlsx"]
   assert sorted(p.member_files()) == ["/w/output/calc.pdf"]
+
+
+def test_scribe_cannot_read_and_writes_the_workbook():
+  try:
+    import openpyxl
+  except ImportError:
+    return
+  root = tempfile.mkdtemp()
+  pipeline.WORK = f"{root}/work"
+  os.makedirs(pipeline.WORK)
+  open(f"{pipeline.WORK}/notes.md", "w").write("- span 6 m, H1 deflection L/360 (ASCE 7 26.10)\n")
+  target = f"{root}/out/constraint_register.xlsx"
+  replies = []
+
+  class Reader:
+    async def create(self, **kwargs):
+      msgs = kwargs["messages"]
+      tools = {t["function"]["name"] for t in kwargs.get("tools", [])}
+      replies.append(sorted(tools))
+      last = msgs[-1]
+      if last["role"] == "tool" and "not available in this step" in str(last.get("content")):
+        out = [chunk(calls=[call("write_workbook", {"path": target, "sheets": {
+            "Register": [["req_id", "document", "clause"], ["H1", "ASCE 7", "26.10"]]}})],
+            finish="tool_calls")]
+      elif last["role"] == "tool":
+        out = [chunk("wrote the register", finish="stop")]
+      else:  # first try: it wants to read more
+        out = [chunk(calls=[call("read_file", {"path": "/etc/hosts"})], finish="tool_calls")]
+
+      async def gen():
+        for c in out:
+          yield c
+      return gen()
+
+  os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"]
+  serve.client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=Reader()))
+  p = pipeline.Pipeline(FakeSession(root, budget=3600))
+  p.brief = "brief"
+  asyncio.run(p.scribe(target, {"sheets": {"Register": ["req_id"]}}, time.monotonic() + 600))
+  assert replies[0] == ["edit_file", "write_file", "write_workbook"], replies[0]
+  wb = openpyxl.load_workbook(target)
+  assert wb["Register"]["C2"].value == "26.10"

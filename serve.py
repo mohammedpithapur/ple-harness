@@ -232,6 +232,16 @@ TOOLS = [
         path={"type": "string"},
     ),
     tool(
+        "write_workbook",
+        "Create or overwrite an .xlsx workbook in one call: sheets maps each"
+        " sheet name to its rows (lists of cells, the first row being the"
+        " header). A text cell starting with '=' is written as a live formula.",
+        ["path", "sheets"],
+        path={"type": "string"},
+        sheets={"type": "object", "additionalProperties": {
+            "type": "array", "items": {"type": "array", "items": {}}}},
+    ),
+    tool(
         "write_file",
         "Create or overwrite a file in the task container; parent directories"
         " are created.",
@@ -827,6 +837,7 @@ class Agent:
       system: str | None = None,
       user: str | None = None,
       read_only: bool = False,
+      only_tools: tuple[str, ...] | None = None,
       check: Any = None,
       trace: str | None = None,
       milestone: float | None = None,
@@ -847,8 +858,10 @@ class Agent:
     self.read_only = read_only
     self.tools = [
         t for t in TOOLS
-        if not read_only or t["function"]["name"] in ("bash", "read_file")
+        if (not read_only or t["function"]["name"] in ("bash", "read_file"))
+        and (only_tools is None or t["function"]["name"] in only_tools)
     ]
+    self.only_tools = only_tools
     self.mcp: dict[str, tuple[MCPServer, dict[str, Any]]] = {}
     self.messages: list[dict[str, Any]] = []
     self.prompt_tokens = 0
@@ -1659,10 +1672,14 @@ class Agent:
         return clip(await server.call(t["name"], args))
       if name == "mcp_find":
         return self.find_mcp(str(args.get("query", "")))
+      if self.only_tools is not None and name not in self.only_tools:
+        return (f"error: {name} is not available in this step; only"
+                f" {', '.join(self.only_tools)}: write the deliverable now")
       handler = {
           "bash": self.bash,
           "read_file": self.read_file,
           "write_file": self.write_file,
+          "write_workbook": self.write_workbook,
           "edit_file": self.edit_file,
       }.get(name)
       return (
@@ -1680,6 +1697,32 @@ class Agent:
         RuntimeError,
     ) as exc:
       return f"error: {type(exc).__name__}: {exc}"
+
+  async def write_workbook(self, path: str, sheets: Any) -> str:
+    """Writes an .xlsx in the container with openpyxl ('=' cells are formulas)."""
+    if isinstance(sheets, str):
+      sheets = json.loads(sheets)
+    if not isinstance(sheets, dict) or not sheets:
+      return "error: sheets must map sheet names to lists of rows"
+    script = (
+        "import json, os, sys\n"
+        "from openpyxl import Workbook\n"
+        "path, sheets = sys.argv[1], json.load(open(sys.argv[2]))\n"
+        "wb = Workbook(); wb.remove(wb.active)\n"
+        "for name, rows in sheets.items():\n"
+        "  ws = wb.create_sheet(str(name)[:31])\n"
+        "  for r in rows or []: ws.append(list(r) if isinstance(r, (list, tuple)) else [r])\n"
+        "os.makedirs(os.path.dirname(path) or '.', exist_ok=True)\n"
+        "wb.save(path)\n"
+        "print('wrote', path, {k: len(v or []) for k, v in sheets.items()})\n"
+    )
+    target = self.path(path)
+    data = shlex.quote(json.dumps(sheets))
+    out = await self.bash(
+        f"T=$(mktemp) && printf '%s' {data} > $T && python3 -c {shlex.quote(script)}"
+        f" {shlex.quote(target)} $T; rm -f $T", 120
+    )
+    return out
 
   def path(self, path: str) -> str:
     """Resolves `path` relative to `self.session.workdir` if not absolute.

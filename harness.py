@@ -41,6 +41,7 @@ import taskbridge
 DEFAULT_BUDGET_SEC = 6 * 3600
 # fractions of the whole task time at which each phase must end, counted from
 # the start (the work stops earlier whenever the model finishes sooner)
+SCRIBE_EXT = (".md", ".txt", ".csv", ".json", ".xlsx", ".xlsm")
 PACKAGES = os.environ.get("PLE_PACKAGES", "1") != "0"  # build file by file when members are known
 REGISTER_END = float(os.environ.get("REGISTER_END", "0.27"))
 RESUME_GRACE_SEC = 300
@@ -75,6 +76,9 @@ remember; use them first.
 in a fresh directory, after every change. For IFC with ifcopenshell, create entities with \
 file.create_entity("IfcWall", ...) or file.createIfcWall(...) (not file.createEntity); enumeration values are \
 plain strings without dots (UnitType="LENGTHUNIT", Name="METRE", Prefix="MILLI"); validate the result.
+- Look for templates before writing any deliverable (a templates/ folder, files named *TEMPLATE* or *template*, \
+starter files in the output folder): start from a copy and keep its sheets, headers, formulas and layout; recon \
+lists every template in the brief.
 - If the task gives a starter file, template or required schema (a stub script, a form, a JSON layout), keep its \
 interface exactly: the same file name, function names and signatures, field names and output format.
 - Graders read the submission exactly as the task's submittal specification says: exact file names; archive members \
@@ -225,6 +229,15 @@ own list of requirements, and a hard requirement missing from the register can v
 are relevant but not asked for do not hurt, while wrong citations do. Cite only clauses you have read. Write the \
 file in its exact path (an archive member goes into the archive's folder; the harness packs it), reopen it to check \
 it, note in {work}/notes.md what you registered, then reply with the file path and the number of rows."""
+
+SCRIBE = COMMON + """
+
+THIS STEP: WRITE ONE FILE FROM WHAT IS ALREADY KNOWN. Earlier steps read the project and recorded what they found; \
+it is all below (notes, facts, brief). In this step you cannot read or run anything: your only tools write files \
+(write_workbook for .xlsx, write_file for text, CSV, JSON and Markdown). Write the file named below now, complete in \
+structure, with the specification's exact sheets, columns, keys and sections, filled with the values from the notes \
+and facts; where a value is unknown, use the best engineering estimate and say so in a notes column or section, \
+never a placeholder. Then reply with one line saying what you wrote."""
 
 FIX = COMMON + """
 
@@ -558,6 +571,7 @@ class Pipeline:
   async def phase(
       self, name: str, system: str, user: str, deadline: float,
       read_only: bool = False, complete: Any = None, milestone: float | None = None,
+      only_tools: tuple[str, ...] | None = None,
   ) -> str:
     """Runs one phase in a fresh context until `deadline` and returns its answer.
 
@@ -566,7 +580,7 @@ class Pipeline:
     message) is sent back to finish, from the current state of the files.
     """
     answer = await self.attempt(
-        name, system, user, deadline, read_only, complete, milestone
+        name, system, user, deadline, read_only, complete, milestone, only_tools
     )
     for n in range(RESUME_TRIES):
       if complete is None or self.fatal:
@@ -593,7 +607,7 @@ class Pipeline:
           ) + f"\nContinue this step: first read {WORK}/notes.md and the files you already made"
           " (do not survey again what the notes record), finish the step, then"
           " end with the output this step requires.",
-          deadline, read_only, complete,
+          deadline, read_only, complete, None, only_tools,
       ) or answer
     return answer
 
@@ -624,6 +638,7 @@ class Pipeline:
   async def attempt(
       self, name: str, system: str, user: str, deadline: float, read_only: bool,
       complete: Any = None, milestone: float | None = None,
+      only_tools: tuple[str, ...] | None = None,
   ) -> str:
     """One agent run of a phase; milestone = share of its time by which complete() should pass."""
     self.last = None  # never resume another phase's conversation
@@ -641,6 +656,7 @@ class Pipeline:
     prompt = system.replace("{work}", WORK)
     agent = serve.Agent(
         phase, system=prompt, user=user, read_only=read_only, check=complete,
+        only_tools=only_tools,
         trace=f"{WORK}/transcript.log|{name}",
         milestone=(time.monotonic() + (deadline - time.monotonic()) * milestone)
         if milestone else None,
@@ -744,7 +760,67 @@ class Pipeline:
           time.monotonic() + share, complete=done, milestone=0.5,
       )
       summaries.append(f"{os.path.basename(path)}: {answer[:600]}")
+      if path.lower().endswith(SCRIBE_EXT) and await done(""):
+        # the package ended without its file: write it from the record, now
+        await self.scribe(path, spec, time.monotonic() + max(240.0, share * 0.3))
     return "\n".join(summaries)
+
+  async def scribe(self, path: str, spec: dict[str, Any], deadline: float) -> str:
+    """Writes one missing file with write-only tools, from the notes and facts.
+
+    Run 8 and the Super/Ultra runs: told not to survey, the model kept reading
+    project files for the whole step. Here it cannot: it has the record of what
+    was learned and only tools that write.
+    """
+    try:
+      result = await self.session.exec(
+          f"for f in {WORK}/notes.md {WORK}/facts.json; do test -s $f &&"
+          ' { echo "### $f"; head -c 30000 $f; echo; }; done', 30
+      )
+      record = (result.get("output") or "")[:60000]
+    except Exception:  # pylint: disable=broad-except
+      record = ""
+
+    async def done(answer: str) -> str | None:
+      result = await self.session.exec(f"test -s {shlex.quote(path)} && echo OK", 30)
+      return None if "OK" in (result.get("output") or "") else f"the file {path}"
+
+    return await self.phase(
+        f"scribe:{os.path.basename(path)}", SCRIBE,
+        self.task() + section("BRIEF", self.brief)
+        + section("WHAT EARLIER STEPS RECORDED", record or "(nothing recorded)")
+        + section("THE FILE TO WRITE", f"{path}\nspecification: {json.dumps(spec) if spec else 'see the brief'}"),
+        deadline, complete=done, only_tools=("write_file", "write_workbook", "edit_file"),
+    )
+
+  def spec_for(self, path: str) -> dict[str, Any]:
+    name = os.path.basename(path)
+    for box, names in self.includes.items():
+      if name in names and f"{box}!{name}" in self.specs:
+        return self.specs[f"{box}!{name}"]
+    return self.specs.get(path, {})
+
+  async def scribe_missing(self, deadline: float) -> None:
+    """Writes every missing text, table or workbook deliverable with the scribe."""
+    await self.sync_archives()
+    targets = []
+    for path in self.member_files() + self.register_files() + list(self.paths):
+      if path.lower().endswith(SCRIBE_EXT):
+        targets.append(path)
+    targets = list(dict.fromkeys(targets))
+    if not targets:
+      return
+    result = await self.session.exec(
+        "for f in " + " ".join(shlex.quote(t) for t in targets)
+        + '; do test -s "$f" || echo "MISSING $f"; done', 30
+    )
+    gone = [l.split(" ", 1)[1] for l in (result.get("output") or "").splitlines()
+            if l.startswith("MISSING ")]
+    for n, path in enumerate(gone):
+      share = (deadline - time.monotonic()) / max(1, len(gone) - n)
+      if share < 150:
+        break
+      await self.scribe(path, self.spec_for(path), time.monotonic() + share)
 
   async def facts_complete(self, answer: str) -> str | None:
     result = await self.session.exec(f"test -s {WORK}/facts.json && echo OK", 30)
@@ -1109,6 +1185,7 @@ class Pipeline:
           "build", BUILD, self.task() + section("RECONNAISSANCE BRIEF", self.brief),
           self.at(BUILD_END), complete=self.files_complete, milestone=0.30,
       )
+    await self.scribe_missing(time.monotonic() + (self.left() - FINAL_SEC) * 0.25)
     gone = await self.missing()
     if gone and self.left() > MIN_ROUND_SEC:
       # the build ended early or ran out of time: finish it before checking
