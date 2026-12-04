@@ -40,6 +40,7 @@ import taskbridge
 DEFAULT_BUDGET_SEC = 6 * 3600
 # fractions of the whole task time at which each phase must end, counted from
 # the start (the work stops earlier whenever the model finishes sooner)
+RESUME_GRACE_SEC = 300
 RESUME_TRIES = int(os.environ.get("RESUME_TRIES", "2"))  # re-entries when a phase stops early
 RECON_END = float(os.environ.get("RECON_END", "0.10"))
 BUILD_END = float(os.environ.get("BUILD_END", "0.55"))
@@ -262,24 +263,57 @@ def section(title: str, text: str) -> str:
   return f"\n\n=== {title} ===\n{text.strip() or '(none)'}"
 
 
-def paths_in(text: str) -> list[str]:
-  """Fallback deliverable paths: absolute file paths with an extension in the task text."""
-  found = re.findall(r"(/(?:filesystem|app|workspace|output|home)/[\w./-]+\.[A-Za-z0-9]{1,5})\b", text or "")
+def _resolve(path: str, workdir: str) -> str:
+  path = path.strip().strip("`'\"")
+  if path.startswith("/"):
+    return path
+  return os.path.normpath(os.path.join(workdir or "/", path)) + ("/" if path.endswith("/") else "")
+
+
+def paths_in(text: str, workdir: str = "/") -> list[str]:
+  """Fallback deliverable paths: absolute file paths in the text, and relative
+  ones written in backticks (`output/solution.py`), resolved against workdir."""
+  found = re.findall(
+      r"(/(?:filesystem|app|workspace|output|home|data|mnt)/[\w./-]+\.[A-Za-z0-9]{1,5})\b",
+      text or "")
+  found += [
+      _resolve(m, workdir) for m in re.findall(
+          r"`((?:\./)?[\w.-]+(?:/[\w.-]+)*/[\w.-]+\.[A-Za-z0-9]{1,5})`", text or "")
+  ]
   return list(dict.fromkeys(found))
 
 
-def deliverables(brief: str) -> list[dict[str, Any]]:
-  """The deliverables the brief lists in its JSON block, if it parses."""
-  for block in re.findall(r"```(?:json)?\s*(\[.*?\])\s*```", brief, re.S):
+def _json_values(text: str):
+  """Every JSON array or object in text: fenced blocks first, then bare ones."""
+  for block in re.findall(r"```[\w-]*\s*(.*?)```", text, re.S):
     try:
-      items = json.loads(block)
+      yield json.loads(block)
+    except json.JSONDecodeError:
+      pass
+  decoder = json.JSONDecoder()
+  for m in re.finditer(r"[\[{]", text):
+    try:
+      value, _ = decoder.raw_decode(text, m.start())
     except json.JSONDecodeError:
       continue
-    found = [
-        i for i in items
-        if isinstance(i, dict) and isinstance(i.get("path"), str)
-        and i["path"].startswith("/")
-    ]
+    if isinstance(value, (list, dict)) and value:
+      yield value
+
+
+def deliverables(brief: str, workdir: str = "/") -> list[dict[str, Any]]:
+  """The deliverables the brief lists as JSON, read leniently: fenced or bare,
+  a list or {"deliverables": [...]}, "path" or "file", absolute or relative."""
+  for value in _json_values(brief or ""):
+    if isinstance(value, dict):
+      value = next((v for v in value.values() if isinstance(v, list)), [value])
+    found = []
+    for item in value if isinstance(value, list) else []:
+      if not isinstance(item, dict):
+        continue
+      path = next((item[k] for k in ("path", "file", "filepath", "location", "name")
+                   if isinstance(item.get(k), str) and "/" in item[k]), None)
+      if path:
+        found.append({**item, "path": _resolve(path, workdir)})
     if found:
       return found
   return []
@@ -344,6 +378,8 @@ class Pipeline:
       gap = await complete(answer)
       if not gap:
         break
+      # a resumed step may run a little past its own share of the time
+      deadline = max(deadline, time.monotonic() + RESUME_GRACE_SEC)
       if min(deadline, self.end - FINAL_SEC) - time.monotonic() < 180:
         await self.log(f"{name}: incomplete ({gap[:200]}), no time to resume")
         break
@@ -391,7 +427,7 @@ class Pipeline:
     return answer or ""
 
   async def brief_complete(self, answer: str) -> str | None:
-    if not deliverables(answer):
+    if not deliverables(answer, self.workdir()):
       return ("the '## Deliverables' section with its ```json list of every deliverable's exact path,"
               " format and contents")
     if "H1" not in answer:
@@ -411,6 +447,18 @@ class Pipeline:
         return None
       return f"{WORK}/checks.py, run and read, then the verdict"
     return "the verdict: the single word PASS, or a numbered list of tagged defects"
+
+  async def keep(self, name: str, text: str) -> None:
+    """Saves a phase output in the scratch folder, for debugging a run."""
+    try:
+      await self.session.exec(
+          f"mkdir -p {WORK} && cat > {WORK}/{name} <<'PLE_KEEP_EOF'\n{text}\nPLE_KEEP_EOF", 30
+      )
+    except Exception:  # pylint: disable=broad-except
+      pass
+
+  def workdir(self) -> str:
+    return getattr(self.session, "workdir", None) or "/"
 
   def task(self) -> str:
     return section("TASK", self.session.instruction)
@@ -588,12 +636,16 @@ class Pipeline:
     )
     if self.fatal:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
+    await self.keep("brief.md", self.brief)
+    listed = deliverables(self.brief, self.workdir())
     self.runs = {
-        d["path"]: d["run"] for d in deliverables(self.brief)
+        d["path"]: d["run"] for d in listed
         if isinstance(d.get("run"), str) and d["run"].strip()
     }
-    self.paths = [d["path"] for d in deliverables(self.brief)] or paths_in(
-        self.session.instruction
+    self.paths = (
+        [d["path"] for d in listed]
+        or paths_in(self.brief, self.workdir())
+        or paths_in(self.session.instruction, self.workdir())
     )
     await self.log(f"deliverables: {self.paths}")
     # 2. build

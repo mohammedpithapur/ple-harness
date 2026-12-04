@@ -345,3 +345,16 @@ def test_gate_runs_executed_deliverables_like_the_grader():
   problems = asyncio.run(p.gate())
   assert any("solution.py crashes" in x and "Entity" in x for x in problems), problems
   assert not any("ok.py" in x for x in problems), problems
+
+
+def test_deliverables_parser_is_lenient():
+  wd = "/app/files/job"
+  assert pipeline.deliverables(
+      'Deliverables:\n[{"path": "output/solution.py", "format": "py", "run": "python3 solution.py"}]', wd
+  )[0]["path"] == "/app/files/job/output/solution.py"
+  assert pipeline.deliverables(
+      '```json\n{"deliverables": [{"file": "/filesystem/x/output/submission.zip"}]}\n```', wd
+  )[0]["path"] == "/filesystem/x/output/submission.zip"
+  assert pipeline.deliverables("no json here", wd) == []
+  assert pipeline.paths_in("Write `output/solution.py` (see `docs`).", wd) == [
+      "/app/files/job/output/solution.py"]
