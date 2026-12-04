@@ -489,5 +489,7 @@ def main(argv=None):
 if __name__ == "__main__":
   try:
     main()
+  except BrokenPipeError:  # output cut short by `| head`: not an error
+    os._exit(0)
   except (ValueError, OSError) as exc:
     sys.exit(f"drawkit: {exc}")
