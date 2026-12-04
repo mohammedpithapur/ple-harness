@@ -305,6 +305,15 @@ class Pipeline:
       await self.session.log(f"[pipeline] {text}")
     except Exception:  # pylint: disable=broad-except
       pass
+    try:
+      # a live copy in the container, so a running task's progress can be read
+      # with `docker exec <task> cat /tmp/ple_work/pipeline.log`
+      line = shlex.quote(time.strftime("%H:%M:%S ", time.gmtime()) + text[:400])
+      await self.session.exec(
+          f"mkdir -p {WORK} && printf '%s\\n' {line} >> {WORK}/pipeline.log", 30
+      )
+    except Exception:  # pylint: disable=broad-except
+      pass
 
   async def phase(
       self, name: str, system: str, user: str, deadline: float,
