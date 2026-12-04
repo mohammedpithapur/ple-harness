@@ -648,7 +648,8 @@ class Pipeline:
     self.paths = (
         [d["path"] for d in listed]
         or paths_in(self.brief, self.workdir())
-        or paths_in(self.session.instruction, self.workdir())
+        or [p for p in paths_in(self.session.instruction, self.workdir())
+            if re.search(r"output|deliver|submission|solution|report|result", p, re.I)]
     )
     await self.log(f"deliverables: {self.paths}")
     # 2. build
