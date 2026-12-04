@@ -510,7 +510,14 @@ class Pipeline:
   async def dry_runs(self) -> list[str]:
     """Runs each executed deliverable as the grader would: a copy, in a fresh directory."""
     problems = []
-    for path, cmd in self.runs.items():
+    runs = dict(self.runs)
+    for path in self.paths:
+      # a Python deliverable with no stated command: try the plain way a grader
+      # most often runs it, and say that the command was assumed
+      if path.endswith(".py") and path not in runs:
+        runs[path] = f"python3 {os.path.basename(path)}"
+    for path, cmd in runs.items():
+      assumed = path not in self.runs
       script = (
           f"test -s {shlex.quote(path)} || exit 0; D=$(mktemp -d) &&"
           f" cp {shlex.quote(path)} \"$D/\" && cd \"$D\" &&"
@@ -526,8 +533,11 @@ class Pipeline:
       if m and m.group(1) != "0":
         tail = " | ".join(out.split(m.group(0), 1)[1].strip().splitlines()[-6:])
         problems.append(
-            f"[HARD] {path} crashes when run as the grader runs it ({cmd},"
-            f" exit {m.group(1)}): {tail[:600]}"
+            (f"[CHECK] {path} crashes when run as `{cmd}` from a fresh directory (an"
+             " assumed command: fix it if the grader runs it this way)"
+             if assumed else
+             f"[HARD] {path} crashes when run as the grader runs it ({cmd}),")
+            + f" exit {m.group(1)}: {tail[:600]}"
         )
     return problems
 

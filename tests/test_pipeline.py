@@ -360,3 +360,14 @@ def test_deliverables_parser_is_lenient():
   assert pipeline.deliverables("no json here", wd) == []
   assert pipeline.paths_in("Write `output/solution.py` (see `docs`).", wd) == [
       "/app/files/job/output/solution.py"]
+
+
+def test_gate_assumes_plain_python_run_for_py_deliverables():
+  root = tempfile.mkdtemp()
+  bad = f"{root}/out/solution.py"
+  os.makedirs(os.path.dirname(bad))
+  open(bad, "w").write("raise RuntimeError('boom')\n")
+  p = pipeline.Pipeline(FakeSession(root))
+  p.paths = [bad]
+  problems = asyncio.run(p.gate())
+  assert any(x.startswith("[CHECK]") and "assumed" in x and "boom" in x for x in problems), problems
