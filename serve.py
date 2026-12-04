@@ -276,6 +276,8 @@ TOOLS = [
         replace_all={"type": "boolean"},
     ),
 ]
+if os.environ.get("PLE_APPLY_PATCH", "1") == "0":
+  TOOLS = [t for t in TOOLS if t["function"]["name"] != "apply_patch"]
 MCP_TOOLS = [
     tool(
         "mcp_find",

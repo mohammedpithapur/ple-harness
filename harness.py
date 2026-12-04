@@ -661,6 +661,13 @@ except OSError:
 
 FATAL_STATUS = (401, 403, 404, 410)
 
+# A/B switches (env "0" turns a feature off) so every idea is tested, not assumed:
+#   PLE_CONTRACT  contract compiler + skeleton at minute zero
+#   PLE_REGLINT   register precision linter in the gate
+def flag(name: str) -> bool:
+  return os.environ.get(name, "1") != "0"
+
+
 
 class Pipeline:
   """Runs the phases on one task and returns the final message."""
@@ -1159,7 +1166,7 @@ class Pipeline:
     """Rows that would lower register precision: several clauses or values in one
     row, missing source, placeholders, duplicates (see REGISTER_LINT)."""
     targets = [t for t in self.register_files() if t.lower().endswith((".csv", ".xlsx", ".xlsm"))]
-    if not targets:
+    if not targets or not flag("PLE_REGLINT"):
       return []
     command = (
         f"cat > {WORK}/reglint.py <<'PLE_LINT'\n{REGISTER_LINT}\nPLE_LINT\n"
@@ -1387,7 +1394,7 @@ class Pipeline:
     # and a starting file for each, packed, before the model does anything
     # only paths the instruction pins down (absolute, or members of an absolute
     # archive); a relative path waits for recon to name its folder
-    compiled = contract.compile_contract(self.session.instruction)
+    compiled = contract.compile_contract(self.session.instruction) if flag("PLE_CONTRACT") else []
     self.contract = [
         d for d in compiled
         if d["path"].startswith("/") or (d.get("in") or "").startswith("/")
@@ -1406,7 +1413,8 @@ class Pipeline:
     await self.keep("brief.md", self.brief)
     self.apply_deliverables(contract.merge(self.contract, deliverables(self.brief, self.workdir())))
     await self.log(f"deliverables: {self.paths}")
-    await self.write_skeleton()
+    if flag("PLE_CONTRACT"):
+      await self.write_skeleton()
     # 1b. the constraint register first: graders couple the design's credit to it,
     # and it is reading work, which the model does readily
     targets = self.register_files()
