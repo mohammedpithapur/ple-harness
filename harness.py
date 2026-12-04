@@ -338,6 +338,7 @@ class Pipeline:
     self.summary = ""
     self.paths: list[str] = []
     self.runs: dict[str, str] = {}  # deliverable path -> the grader's command
+    self.asked_checks = False
     self.fatal = ""  # set when the model endpoint is permanently unusable
 
   def at(self, fraction: float) -> float:
@@ -414,7 +415,8 @@ class Pipeline:
     phase = PhaseSession(self.session, deadline)
     prompt = system.replace("{work}", WORK)
     agent = serve.Agent(
-        phase, system=prompt, user=user, read_only=read_only, check=complete
+        phase, system=prompt, user=user, read_only=read_only, check=complete,
+        trace=f"{WORK}/transcript.log|{name}",
     )
     try:
       answer = await agent.run()
@@ -449,8 +451,9 @@ class Pipeline:
   async def verdict_complete(self, answer: str) -> str | None:
     a = (answer or "").strip()
     if a == "PASS" or re.search(r"^\s*\d+[.)]\s", a, re.M) or re.search(r"\[(HARD|MISSING|FORMAT|QUALITY)\]", a):
-      if a == "PASS" or (await self.run_checks()) is not None:
+      if a == "PASS" or self.asked_checks or (await self.run_checks()) is not None:
         return None
+      self.asked_checks = True  # ask once per verify round, then accept the verdict
       return f"{WORK}/checks.py, run and read, then the verdict"
     return "the verdict: the single word PASS, or a numbered list of tagged defects"
 
@@ -594,6 +597,7 @@ class Pipeline:
             f"CURRENT OUTPUT OF {WORK}/checks.py (FAIL lines)",
             "\n".join(before) or "no FAIL",
         )
+      self.asked_checks = False
       verdict = await self.phase(
           f"verify{n}", VERIFY, context,
           time.monotonic() + remaining * 0.4, read_only=True,

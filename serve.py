@@ -33,7 +33,9 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import sys
+import time
 import types
 from typing import Any
 
@@ -808,8 +810,11 @@ class Agent:
       user: str | None = None,
       read_only: bool = False,
       check: Any = None,
+      trace: str | None = None,
   ):
     self.session = session
+    # "path|label": a running transcript of this agent's turns in the container
+    self.trace = trace
     # check(answer) -> None when the step is done, else what is still missing;
     # an answer that ends the turn early is sent back, in the same context
     self.check = check
@@ -892,6 +897,7 @@ class Agent:
       text = visible(head + reply.text)
       if text:
         self.session.final_message = text
+      await self.trace_turn(reply, arguments)
       if not reply.calls:
         if visible(reply.text) and reply.finish == "length":
           # cut off at the output limit: ask for the rest, and reset the
@@ -955,6 +961,28 @@ class Agent:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
       if self.prompt_tokens > self.compact_at():
         await self.compact()
+
+  async def trace_turn(self, reply: Any, arguments: list[Any]) -> None:
+    """Appends one turn (text and tool calls, shortened) to the trace file."""
+    if not self.trace:
+      return
+    path, _, label = self.trace.partition("|")
+    parts = []
+    said = " ".join(visible(reply.text or "").split())
+    if said:
+      parts.append(f"SAYS: {said[:600]}")
+    for call, args in zip(reply.calls.values(), arguments):
+      shown = args if isinstance(args, str) else json.dumps(args)[:400]
+      parts.append(f"CALLS {call['name']}: {shown}")
+    if not parts:
+      parts.append("(empty turn)")
+    line = f"{time.strftime('%H:%M:%S', time.gmtime())} [{label}] " + " || ".join(parts)
+    try:
+      await self.session.exec(
+          f"printf '%s\\n' {shlex.quote(line[:1500])} >> {shlex.quote(path)}", 20
+      )
+    except Exception:  # pylint: disable=broad-except
+      pass
 
   async def finish(self, why: str) -> str:
     """Prompts the model for a final summary without tools when time is up.
