@@ -683,6 +683,14 @@ def flag(name: str) -> bool:
 PROSE_EXT = (".md", ".pdf", ".docx", ".txt")
 
 
+def wants_optimum(instruction: str) -> bool:
+  """Only a task that states an objective earns an optimise step. The old trigger
+  matched 'cost' in the brief, so a cost estimate (cf1 mv-conveyance) spent 18 min
+  'optimising' a number it was meant to report."""
+  return bool(re.search(r"(?i)\b(minimi[sz]e|maximi[sz]e|optimi[sz]e|least[- ]cost|lowest[- ](installed )?cost)",
+                        instruction or ""))
+
+
 def data_first(paths: list[str]) -> list[str]:
   """Data deliverables (workbooks, tables, drawings, models, scripts) before the
   prose that reports their numbers; otherwise the task's own order. Seen in cf1:
@@ -1517,7 +1525,7 @@ class Pipeline:
     # 5. optimise only a passing design, with a snapshot to fall back on
     if (
         OPTIMISE and passed and self.left() > 2 * MIN_ROUND_SEC
-        and re.search(r"(?i)minimi|maximi|cost|optimi|objective", self.brief)
+        and wants_optimum(self.session.instruction)
         and await self.snapshot("pass")
     ):
       before = self.summary

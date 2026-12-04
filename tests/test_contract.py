@@ -215,3 +215,8 @@ def test_effort_weight(tmp_path):
              f"{box}!plan.dxf": {"describe": 150}, f"{box}!note.md": {"describe": 190}}
   w = {n: p.effort_weight(f"/t/output/{n}") for n in ("big.xlsx", "plan.dxf", "note.md")}
   assert w["big.xlsx"] == 4.0 and w["plan.dxf"] == 1.0 and w["note.md"] == 0.6
+
+
+def test_wants_optimum():
+  assert harness.wants_optimum("minimise the installed cost of the conductor package")
+  assert not harness.wants_optimum("Prepare the government cost estimate for each item.")
