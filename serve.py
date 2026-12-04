@@ -829,8 +829,12 @@ class Agent:
       read_only: bool = False,
       check: Any = None,
       trace: str | None = None,
+      milestone: float | None = None,
   ):
     self.session = session
+    # monotonic time by which check() should pass (a first complete version);
+    # if it does not, one time-check note is added to the next tool result
+    self.milestone = milestone
     # "path|label": a running transcript of this agent's turns in the container
     self.trace = trace
     # check(answer) -> None when the step is done, else what is still missing;
@@ -977,6 +981,19 @@ class Agent:
       left = self.session.time_left()
       if left is not None:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
+      if (self.milestone is not None and self.check is not None
+          and time.monotonic() >= self.milestone):
+        self.milestone = None  # once per agent
+        try:
+          gap = await self.check("")
+        except Exception:  # pylint: disable=broad-except
+          gap = None
+        if gap:
+          self.messages[-1]["content"] += (
+              f"\n[Time check: a complete first version of every deliverable should"
+              f" exist by now, but {gap}. Write a complete, valid version now, even"
+              " if rough, then improve it.]"
+          )
       if self.prompt_tokens > self.compact_at():
         await self.compact()
 

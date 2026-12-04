@@ -109,7 +109,8 @@ a brief in exactly these sections:
 
 ## Deliverables
 A JSON array in a ```json block: [{{"path": "<exact absolute path>", "format": "<format>", "contents": "<what it \
-must contain>", "run": "<only for a file the grader executes: the exact command, as the task states it>"}}]. Use \
+must contain>", "includes": ["<only for an archive or folder: each file name the task requires inside it>"], \
+"run": "<only for a file the grader executes: the exact command, as the task states it>"}}]. Use \
 the exact paths, names and formats the task requires; list every path the task names, including the same file \
 named at two paths, and a folder path ending in /.
 ## Governing documents
@@ -131,7 +132,9 @@ THIS STEP: BUILD THE DELIVERABLES. A reconnaissance brief follows the task; use 
 prove it wrong. Write every deliverable early in its exact path and format, then improve it. Produce office and \
 binary formats (docx, xlsx, pdf, ifc, zip, ...) with code so they are real files of that format, and reopen each one \
 to check it. For memos and reports, write as the engineer of record: state the question, the governing basis, \
-inputs, assumptions, method, calculations with results, the decision or disposition, limitations and references.
+inputs, assumptions, method, calculations with results, the decision or disposition, limitations and references, \
+and end with a compliance table: requirement ID (H1, H2, ...), how it is met, computed value vs limit, PASS/FAIL, \
+source.
 
 When done, reply without calling a tool with: each deliverable's path and what it holds, the key results, and a \
 table of every HARD constraint from the register with the computed value, the limit, and PASS or FAIL."""
@@ -186,8 +189,8 @@ calling a tool with the same summary as before, noting the objective before and 
 FINAL = """Write the final message for this engineering task: it is read together with the deliverables, and some \
 graders score it. Start with the direct answer to what the task asks (the decision, disposition or design). Then \
 give each deliverable's path and what it contains, the key results with their governing basis (code clause or \
-document), the assumptions made, and any limitation or open item. Be concise and factual; use only the facts \
-below.
+document), the assumptions made, and any limitation or open item. End with a short compliance table: requirement \
+ID, value vs limit, PASS/FAIL, source. Be concise and factual; use only the facts below.
 
 TASK:
 {task}
@@ -202,6 +205,7 @@ WORK SUMMARY:
 GATE = r"""
 import json, os, shutil, sys, zipfile
 paths = json.loads(sys.argv[1])
+includes = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
 problems = []
 files = [p for p in paths if not p.endswith("/")]
 for p in files:
@@ -250,6 +254,23 @@ for p in paths:
                     raise ValueError(f"{len(bad)} IFC schema violation(s), first: {bad[0][:300]}")
     except Exception as e:
         problems.append(f"[FORMAT] {p} does not open as {ext or 'its format'}: {e}")
+        continue
+    if includes.get(p) and ext in (".zip",):
+        names = [n.lower().rstrip("/") for n in zipfile.ZipFile(p).namelist()]
+        for need in includes[p]:
+            key = need.lower().strip("/")
+            if not any(n == key or n.endswith("/" + key) for n in names):
+                problems.append(f"[MISSING] {p} lacks required entry {need!r}; it holds: {sorted(names)[:30]}")
+for p, needs in includes.items():
+    if p.endswith("/") and os.path.isdir(p):
+        found = set()
+        for root, dirs, fs in os.walk(p):
+            for f in fs + dirs:
+                rel = os.path.relpath(os.path.join(root, f), p).lower()
+                found.add(rel); found.add(f.lower())
+        for need in needs:
+            if need.lower().strip("/") not in found:
+                problems.append(f"[MISSING] folder {p} lacks required entry {need!r}")
 print("GATE" + json.dumps(problems))
 """
 
@@ -363,6 +384,7 @@ class Pipeline:
     self.summary = ""
     self.paths: list[str] = []
     self.runs: dict[str, str] = {}  # deliverable path -> the grader's command
+    self.includes: dict[str, list[str]] = {}  # archive/folder -> names required inside
     self.asked_checks = False
     self.fatal = ""  # set when the model endpoint is permanently unusable
 
@@ -389,7 +411,7 @@ class Pipeline:
 
   async def phase(
       self, name: str, system: str, user: str, deadline: float,
-      read_only: bool = False, complete: Any = None,
+      read_only: bool = False, complete: Any = None, milestone: float | None = None,
   ) -> str:
     """Runs one phase in a fresh context until `deadline` and returns its answer.
 
@@ -397,7 +419,9 @@ class Pipeline:
     is still missing. A model that ends its turn early (a short "Let me now..."
     message) is sent back to finish, from the current state of the files.
     """
-    answer = await self.attempt(name, system, user, deadline, read_only, complete)
+    answer = await self.attempt(
+        name, system, user, deadline, read_only, complete, milestone
+    )
     for n in range(RESUME_TRIES):
       if complete is None or self.fatal:
         break
@@ -425,9 +449,9 @@ class Pipeline:
 
   async def attempt(
       self, name: str, system: str, user: str, deadline: float, read_only: bool,
-      complete: Any = None,
+      complete: Any = None, milestone: float | None = None,
   ) -> str:
-    """One agent run of a phase."""
+    """One agent run of a phase; milestone = share of its time by which complete() should pass."""
     if self.fatal:
       await self.log(f"{name}: skipped, model unavailable ({self.fatal})")
       return ""
@@ -443,6 +467,8 @@ class Pipeline:
     agent = serve.Agent(
         phase, system=prompt, user=user, read_only=read_only, check=complete,
         trace=f"{WORK}/transcript.log|{name}",
+        milestone=(time.monotonic() + (deadline - time.monotonic()) * milestone)
+        if milestone else None,
     )
     try:
       answer = await agent.run()
@@ -521,6 +547,7 @@ class Pipeline:
     command = (
         f"mkdir -p {WORK} && cat > {WORK}/gate.py <<'PLE_GATE'\n{GATE}\nPLE_GATE\n"
         f"python3 {WORK}/gate.py {shlex.quote(json.dumps(self.paths))}"
+        f" {shlex.quote(json.dumps(self.includes))}"
     )
     try:
       result = await self.session.exec(command, 300)
@@ -704,6 +731,10 @@ class Pipeline:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
     await self.keep("brief.md", self.brief)
     listed = deliverables(self.brief, self.workdir())
+    self.includes = {
+        d["path"]: [n for n in d["includes"] if isinstance(n, str) and n.strip()]
+        for d in listed if isinstance(d.get("includes"), list)
+    }
     self.runs = {
         d["path"]: d["run"] for d in listed
         if isinstance(d.get("run"), str) and d["run"].strip()
@@ -718,7 +749,7 @@ class Pipeline:
     # 2. build
     self.summary = await self.phase(
         "build", BUILD, self.task() + section("RECONNAISSANCE BRIEF", self.brief),
-        self.at(BUILD_END), complete=self.files_complete,
+        self.at(BUILD_END), complete=self.files_complete, milestone=0.35,
     )
     gone = await self.missing()
     if gone and self.left() > MIN_ROUND_SEC:

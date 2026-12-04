@@ -21,6 +21,12 @@ line work in `shapes`/`lines`; keep --tol small for pale fills next to white.
 
 Coordinates are pixels, origin top-left, x right, y down. Convert to real units
 with a known dimension or the scale bar: metres_per_px = known_m / measured_px.
+From Python (faster for many shapes): sys.path.insert(0, "/tmp/ple_work"); import drawkit;
+w, h, rgb = drawkit.load(path) (rgb: bytes, 3 per pixel, row-major);
+px = drawkit.mask(w, h, rgb, ["111111"], tol, (x0, y0, x1, y1)) (set of y*w+x);
+drawkit.components(px, w, min_px) -> [(x0, y0, x1, y1, pixels)];
+drawkit.segments(px, w, minlen) -> [{"dir", "x0", "y0", "x1", "y1", "length_px", "thickness_px"}].
+
 Output is JSON lines where useful, so other scripts can read it. Decoded images
 are cached next to this file (in .drawkit_cache/) to make repeated calls fast.
 """

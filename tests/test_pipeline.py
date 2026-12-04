@@ -412,3 +412,52 @@ def test_rate_limit_waits_instead_of_failing_the_phase():
   assert "rate limited (429)" in log, log
   assert "recon: failed" not in log, log
   assert os.path.exists(f"{root}/out/memo.txt")
+
+
+def test_gate_checks_required_entries_inside_zip():
+  import zipfile
+  root = tempfile.mkdtemp()
+  z = f"{root}/out/submission.zip"
+  os.makedirs(os.path.dirname(z))
+  with zipfile.ZipFile(z, "w") as f:
+    f.writestr("submission/calcs.xlsx", "x")
+  p = pipeline.Pipeline(FakeSession(root))
+  p.paths = [z]
+  p.includes = {z: ["calcs.xlsx", "memo.pdf"]}
+  problems = asyncio.run(p.gate())
+  assert any("memo.pdf" in x for x in problems), problems
+  assert not any("'calcs.xlsx'" in x for x in problems), problems
+
+
+def test_build_gets_a_time_check_when_nothing_is_written_yet():
+  root = tempfile.mkdtemp()
+  pipeline.WORK = f"{root}/work"
+  memo = f"{root}/out/memo.txt"
+  seen = {"note": False}
+
+  class Dawdler:
+    async def create(self, **kwargs):
+      msgs = kwargs["messages"]
+      last = msgs[-1]
+      text = str(last.get("content"))
+      if "Time check" in text:
+        seen["note"] = True
+        chunks = [chunk(calls=[call("write_file", {"path": memo, "content": "rough"})],
+                        finish="tool_calls")]
+      elif os.path.exists(memo) or len(msgs) > 40:
+        chunks = [chunk("Done.", finish="stop")]
+      else:
+        chunks = [chunk(calls=[call("bash", {"command": "sleep 0.2; echo surveying"})],
+                        finish="tool_calls")]
+
+      async def gen():
+        for c in chunks:
+          yield c
+      return gen()
+
+  serve.client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=Dawdler()))
+  p = pipeline.Pipeline(FakeSession(root, budget=600))
+  p.paths = [memo]
+  asyncio.run(p.phase("build", pipeline.BUILD, "task", time.monotonic() + 200,
+                      complete=p.files_complete, milestone=0.01))
+  assert seen["note"] and os.path.exists(memo)
