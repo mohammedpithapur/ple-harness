@@ -672,8 +672,19 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_CONTRACT  contract compiler + skeleton at minute zero
 #   PLE_REGLINT   register precision linter in the gate
 #   PLE_WRITECHECK  read each deliverable back on write and report what its spec lacks
+#   PLE_DATAFIRST   build data deliverables before prose ones
 def flag(name: str) -> bool:
   return os.environ.get(name, "1") != "0"
+
+
+PROSE_EXT = (".md", ".pdf", ".docx", ".txt")
+
+
+def data_first(paths: list[str]) -> list[str]:
+  """Data deliverables (workbooks, tables, drawings, models, scripts) before the
+  prose that reports their numbers; otherwise the task's own order. Seen in cf1:
+  a report package started first and had to gather every number itself."""
+  return sorted(paths, key=lambda p: p.lower().endswith(PROSE_EXT))
 
 
 
@@ -896,7 +907,7 @@ class Pipeline:
         time.monotonic() + window * 0.25, complete=self.facts_complete,
     )
     summaries.append(f"facts: {facts[:1500]}")
-    todo = list(members)
+    todo = data_first(members) if flag("PLE_DATAFIRST") else list(members)
     for n, path in enumerate(todo):
       left = end - time.monotonic()
       share = left / max(1, len(todo) - n)

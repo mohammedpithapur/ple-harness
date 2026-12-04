@@ -198,3 +198,8 @@ def test_skeleton_prunes_untouched_strays(tmp_path):
   out = run([{"path": str(b)}])
   assert not a.exists() and b.exists() and "removed" in out
   assert list(json.loads(rec.read_text())) == [str(b)]
+
+
+def test_data_first_order():
+  got = harness.data_first(["/o/report.md", "/o/study.xlsx", "/o/notes.pdf", "/o/plan.dxf", "/o/register.csv"])
+  assert got == ["/o/study.xlsx", "/o/plan.dxf", "/o/register.csv", "/o/report.md", "/o/notes.pdf"]
