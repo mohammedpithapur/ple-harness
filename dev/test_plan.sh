@@ -18,6 +18,8 @@ bash "$H/dev/make_dev_entry.sh" "$HOME/ple-dev-single" "" single 10800
 cd "$HOME/ple" && source "$HOME/.local/bin/env"
 for spec in "run8:$HOME/ple-dev" "strong:$HOME/ple-dev-strong" "single:$HOME/ple-dev-single"; do
   name=${spec%%:*}; entry=${spec#*:}
+  # killed runs leave docker networks behind; the default pools hold ~30
+  docker network prune -f >/dev/null 2>&1
   echo "$(date -u +%H:%M) starting $name" >> "$HOME/plan.log"
   uv run python eval/run.py "$entry" --env-file "$HOME/secrets/local.env" \
     --trials 5 --tasks "$TASKS" > "$HOME/$name.log" 2>&1
