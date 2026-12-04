@@ -387,7 +387,8 @@ def main(argv=None):
       p.add_argument("y", type=int)
     if name in ("shapes", "lines", "ascii"):
       p.add_argument("--box", type=int, nargs=4, metavar=("X0", "Y0", "X1", "Y1"))
-      p.add_argument("--tol", type=int, default=12)
+      p.add_argument("--tol", "--merge", type=int, default=12, dest="tol",
+                     help="colour tolerance per channel (anti-aliased lines: 40-80)")
     if name in ("shapes", "lines"):
       p.add_argument("--color", required=True, action="append",
                      help="hex colour, e.g. 1f77b4 (repeat to combine colours)")
