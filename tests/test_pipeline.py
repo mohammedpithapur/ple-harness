@@ -633,6 +633,21 @@ class ZipScript(Script):
             "path": f"{out}/constraint_register.csv",
             "content": "req_id,document,clause\nH1,ASCE 7,26.10\n"})], finish="tool_calls")]
       return [chunk("Wrote the register, 1 row.", finish="stop")]
+    if "EXTRACT THE FACTS" in system:
+      self.seen.append("FACTS")
+      if not acted:
+        return [chunk(calls=[call("write_file", {"path": f"{pipeline.WORK}/facts.json",
+                                                 "content": '{"span_m": 6}'})], finish="tool_calls")]
+      return [chunk("facts.json holds the span.", finish="stop")]
+    if "WRITE ONE DELIVERABLE FILE" in system:
+      user = messages[1]["content"]
+      user = user if isinstance(user, str) else " ".join(p.get("text", "") for p in user)
+      target = user.split("=== YOUR ONE FILE ===\n", 1)[1].splitlines()[0].strip()
+      self.seen.append("BUILD")
+      if not acted:
+        return [chunk(calls=[call("write_file", {"path": target, "content": "W12x30 ok"})],
+                      finish="tool_calls")]
+      return [chunk(f"wrote {target}", finish="stop")]
     if "BUILD THE" in system and not acted:
       self.seen.append("BUILD")
       return [chunk(calls=[call("write_file", {"path": f"{out}/memo.txt", "content": "W12x30 ok"})],
@@ -654,7 +669,8 @@ def test_register_step_and_harness_packed_archive():
   session = FakeSession(root)
   asyncio.run(pipeline.solve(session))
   log = "\n".join(session.logs)
-  assert script.seen.index("REGISTER") < script.seen.index("BUILD"), script.seen
+  assert script.seen.index("REGISTER") < script.seen.index("FACTS") < script.seen.index("BUILD"), script.seen
+  assert "package:memo.txt: start" in log, log
   names = sorted(zipfile.ZipFile(f"{root}/out/submission.zip").namelist())
   assert names == ["constraint_register.csv", "memo.txt"], (names, log)
   assert "packed" in log

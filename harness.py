@@ -41,6 +41,7 @@ import taskbridge
 DEFAULT_BUDGET_SEC = 6 * 3600
 # fractions of the whole task time at which each phase must end, counted from
 # the start (the work stops earlier whenever the model finishes sooner)
+PACKAGES = os.environ.get("PLE_PACKAGES", "1") != "0"  # build file by file when members are known
 REGISTER_END = float(os.environ.get("REGISTER_END", "0.27"))
 RESUME_GRACE_SEC = 300
 RESUME_TRIES = int(os.environ.get("RESUME_TRIES", "1"))  # re-entries when a phase stops early
@@ -195,6 +196,23 @@ disk scores zero. Do not survey or analyse further: read {work}/notes.md, the br
 {work}, and write each missing deliverable from what is already known, in its exact path and format, complete in \
 structure (every required file inside an archive), with values marked provisional where they are not settled. \
 Your first tool calls write files. Reopen each to check it. Then reply with what you wrote and what is provisional."""
+
+FACTS = COMMON + """
+
+THIS STEP: EXTRACT THE FACTS. Later steps each write one deliverable file in a short time; they will read only \
+what you record now. Using the brief and the project files (and drawkit for drawings), write {work}/facts.json: \
+every input value the deliverables need (dimensions, loads, ratings, quantities, prices, criteria), each with its \
+units and source (file, sheet or drawing, clause), and the results of the main calculations with the method used. \
+Write it early and extend it; also append the key points to {work}/notes.md. Do not write deliverables in this \
+step. Reply with a short summary of what facts.json holds and what is still uncertain."""
+
+PACKAGE = COMMON + """
+
+THIS STEP: WRITE ONE DELIVERABLE FILE, the one named below, in a short time. Read {work}/facts.json and \
+{work}/notes.md first; do not survey the project again, open a project file only to read one specific value you \
+lack. Write the file in its exact path and format with every required sheet, column or section, filled with real \
+values (no placeholders), consistent with the files already written. Reopen it to check it, record what you did in \
+{work}/notes.md, and reply with what the file holds. The harness packs it into the archive."""
 
 REGISTER = COMMON + """
 
@@ -669,6 +687,53 @@ class Pipeline:
             if re.search(r"output|deliver|submission|solution|report|result", p, re.I)]
     )
 
+  def member_files(self) -> list[str]:
+    """Files the model must write beside each archive (its members), register excluded."""
+    out = []
+    for box, names in self.includes.items():
+      folder = box.rstrip("/") if box.endswith("/") else os.path.dirname(box)
+      out += [f"{folder}/{n}" for n in names]
+    reg = set(self.register_files())
+    return [m for m in dict.fromkeys(out) if m not in reg]
+
+  async def build_packages(self, members: list[str]) -> str:
+    """Build as a manager would: first the shared facts, then one file at a time,
+    each a short step with its own deadline that ends with that file on disk."""
+    end = self.at(BUILD_END)
+    window = max(0.0, end - time.monotonic())
+    summaries = []
+    facts = await self.phase(
+        "facts", FACTS,
+        self.task() + section("RECONNAISSANCE BRIEF", self.brief)
+        + section("FILES TO PRODUCE LATER", "\n".join(members)),
+        time.monotonic() + window * 0.25, complete=self.facts_complete,
+    )
+    summaries.append(f"facts: {facts[:1500]}")
+    todo = list(members)
+    for n, path in enumerate(todo):
+      left = end - time.monotonic()
+      share = left / max(1, len(todo) - n)
+      spec = self.specs.get(next((f"{b}!{os.path.basename(path)}" for b in self.includes
+                                  if os.path.basename(path) in self.includes[b]), ""), {})
+
+      async def done(answer: str, path: str = path) -> str | None:
+        result = await self.session.exec(f"test -s {shlex.quote(path)} && echo OK", 30)
+        return None if "OK" in (result.get("output") or "") else f"the file {path} does not exist yet"
+
+      answer = await self.phase(
+          f"package:{os.path.basename(path)}", PACKAGE,
+          self.task() + section("RECONNAISSANCE BRIEF", self.brief)
+          + section("YOUR ONE FILE", f"{path}\nspecification: {json.dumps(spec) if spec else 'see the submittal specification in the brief'}")
+          + section("ALREADY DONE", "\n".join(summaries[-6:])),
+          time.monotonic() + share, complete=done, milestone=0.5,
+      )
+      summaries.append(f"{os.path.basename(path)}: {answer[:600]}")
+    return "\n".join(summaries)
+
+  async def facts_complete(self, answer: str) -> str | None:
+    result = await self.session.exec(f"test -s {WORK}/facts.json && echo OK", 30)
+    return None if "OK" in (result.get("output") or "") else f"{WORK}/facts.json"
+
   def register_files(self) -> list[str]:
     """Where the constraint register goes: a deliverable or archive member named *register*."""
     out = [p for p in self.paths if "register" in os.path.basename(p).lower()]
@@ -1019,11 +1084,16 @@ class Pipeline:
           + section("REGISTER FILE(S) TO WRITE", "\n".join(targets)),
           self.at(REGISTER_END), complete=self.register_complete,
       )
-    # 2. build
-    self.summary = await self.phase(
-        "build", BUILD, self.task() + section("RECONNAISSANCE BRIEF", self.brief),
-        self.at(BUILD_END), complete=self.files_complete, milestone=0.30,
-    )
+    # 2. build: in small timed work packages when the brief names the files
+    # to produce, else as one step
+    members = self.member_files()
+    if members and PACKAGES:
+      self.summary = await self.build_packages(members)
+    else:
+      self.summary = await self.phase(
+          "build", BUILD, self.task() + section("RECONNAISSANCE BRIEF", self.brief),
+          self.at(BUILD_END), complete=self.files_complete, milestone=0.30,
+      )
     gone = await self.missing()
     if gone and self.left() > MIN_ROUND_SEC:
       # the build ended early or ran out of time: finish it before checking
