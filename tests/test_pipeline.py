@@ -94,7 +94,7 @@ class Script:
     if phase == "RECONNAISSANCE":
       return [chunk("## Deliverables\n```json\n" + json.dumps(
           [{"path": memo, "format": "txt", "contents": "calc"}])
-          + "\n```\n## Objective\nMinimise steel weight.", finish="stop")]
+          + "\n```\n## Constraint register\nH1 deflection L/360\n## Objective\nMinimise steel weight.", finish="stop")]
     if phase in ("BUILD THE", "FIX.", "OPTIMISE.") and not acted:
       text = {"BUILD THE": "W12x26 ok", "FIX.": "W12x30 ok, deflection fixed",
               "OPTIMISE.": "W12x14 (breaks deflection)"}[phase]
@@ -293,3 +293,40 @@ def test_verify_stops_when_fixes_make_no_progress():
   assert "no progress on 1 objective failure" in log, log
   # two verify rounds, then it stops instead of using all MAX_ROUNDS
   assert script.seen.count("INDEPENDENT") == 2, script.seen
+
+
+def test_phase_that_stops_early_is_resumed():
+  """Nemotron sometimes ends its turn with 'Let me now write it.' and no file."""
+  root = tempfile.mkdtemp()
+  pipeline.WORK = f"{root}/work"
+  script = Script(root)
+  orig = script.answer
+  lazy = {"done": False}
+
+  def answer(messages):
+    system = messages[0]["content"]
+    system = system if isinstance(system, str) else system[0]["text"]
+    user = messages[1]["content"]
+    user = user if isinstance(user, str) else " ".join(
+        p.get("text", "") for p in user)
+    if "BUILD THE" in system and "STOPPED EARLY" not in user and not lazy["done"]:
+      lazy["done"] = True
+      script.seen.append("BUILD-LAZY")
+      return [chunk("Let me now write the memo.", finish="stop")]
+    return orig(messages)
+  script.answer = answer
+  serve.client = types.SimpleNamespace(
+      chat=types.SimpleNamespace(completions=FakeCompletions(script)))
+  pipeline.MIN_ROUND_SEC = 5
+  session = FakeSession(root)
+  asyncio.run(pipeline.solve(session))
+  log = "\n".join(session.logs)
+  assert "build: incomplete" in log and "resuming" in log, log
+  assert os.path.exists(f"{root}/out/memo.txt")
+
+
+def test_paths_in_task_text_fallback():
+  text = ("Write `/filesystem/job/output/submission.zip` and a memo at "
+          "/filesystem/job/output/memo.docx. See /filesystem/job/input/ for data.")
+  assert pipeline.paths_in(text) == [
+      "/filesystem/job/output/submission.zip", "/filesystem/job/output/memo.docx"]

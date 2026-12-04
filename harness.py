@@ -40,6 +40,7 @@ import taskbridge
 DEFAULT_BUDGET_SEC = 6 * 3600
 # fractions of the whole task time at which each phase must end, counted from
 # the start (the work stops earlier whenever the model finishes sooner)
+RESUME_TRIES = int(os.environ.get("RESUME_TRIES", "2"))  # re-entries when a phase stops early
 RECON_END = float(os.environ.get("RECON_END", "0.10"))
 BUILD_END = float(os.environ.get("BUILD_END", "0.55"))
 # a verify or fix round needs at least this many seconds to be worth starting
@@ -257,6 +258,12 @@ def section(title: str, text: str) -> str:
   return f"\n\n=== {title} ===\n{text.strip() or '(none)'}"
 
 
+def paths_in(text: str) -> list[str]:
+  """Fallback deliverable paths: absolute file paths with an extension in the task text."""
+  found = re.findall(r"(/(?:filesystem|app|workspace|output|home)/[\w./-]+\.[A-Za-z0-9]{1,5})\b", text or "")
+  return list(dict.fromkeys(found))
+
+
 def deliverables(brief: str) -> list[dict[str, Any]]:
   """The deliverables the brief lists in its JSON block, if it parses."""
   for block in re.findall(r"```(?:json)?\s*(\[.*?\])\s*```", brief, re.S):
@@ -317,9 +324,41 @@ class Pipeline:
 
   async def phase(
       self, name: str, system: str, user: str, deadline: float,
-      read_only: bool = False,
+      read_only: bool = False, complete: Any = None,
   ) -> str:
-    """Runs one phase in a fresh context until `deadline` and returns its answer."""
+    """Runs one phase in a fresh context until `deadline` and returns its answer.
+
+    `complete(answer)` (async) returns None when the phase did its job, or what
+    is still missing. A model that ends its turn early (a short "Let me now..."
+    message) is sent back to finish, from the current state of the files.
+    """
+    answer = await self.attempt(name, system, user, deadline, read_only)
+    for n in range(RESUME_TRIES):
+      if complete is None or self.fatal:
+        break
+      gap = await complete(answer)
+      if not gap:
+        break
+      if min(deadline, self.end - FINAL_SEC) - time.monotonic() < 180:
+        await self.log(f"{name}: incomplete ({gap[:200]}), no time to resume")
+        break
+      await self.log(f"{name}: incomplete ({gap[:200]}), resuming")
+      answer = await self.attempt(
+          f"{name}+{n + 1}", system,
+          user + section(
+              "YOUR PREVIOUS ATTEMPT AT THIS STEP STOPPED EARLY",
+              f"Its last message was:\n{(answer or '(empty)')[:2000]}\n\n"
+              f"Still missing: {gap}",
+          ) + "\nContinue this step from the current state of the files: finish it, then"
+          " end with the output this step requires.",
+          deadline, read_only,
+      ) or answer
+    return answer
+
+  async def attempt(
+      self, name: str, system: str, user: str, deadline: float, read_only: bool,
+  ) -> str:
+    """One agent run of a phase."""
     if self.fatal:
       await self.log(f"{name}: skipped, model unavailable ({self.fatal})")
       return ""
@@ -345,6 +384,28 @@ class Pipeline:
       answer = phase.final_message
     await self.log(f"{name}: done ({len(answer or '')} chars)")
     return answer or ""
+
+  async def brief_complete(self, answer: str) -> str | None:
+    if not deliverables(answer):
+      return ("the '## Deliverables' section with its ```json list of every deliverable's exact path,"
+              " format and contents")
+    if "H1" not in answer:
+      return "the '## Constraint register' with IDs H1, H2, ... and S1, S2, ..."
+    return None
+
+  async def files_complete(self, answer: str) -> str | None:
+    gone = await self.missing()
+    if gone:
+      return "these deliverables do not exist yet or are empty: " + ", ".join(gone)
+    return None
+
+  async def verdict_complete(self, answer: str) -> str | None:
+    a = (answer or "").strip()
+    if a == "PASS" or re.search(r"^\s*\d+[.)]\s", a, re.M) or re.search(r"\[(HARD|MISSING|FORMAT|QUALITY)\]", a):
+      if a == "PASS" or (await self.run_checks()) is not None:
+        return None
+      return f"{WORK}/checks.py, run and read, then the verdict"
+    return "the verdict: the single word PASS, or a numbered list of tagged defects"
 
   def task(self) -> str:
     return section("TASK", self.session.instruction)
@@ -442,10 +503,12 @@ class Pipeline:
       verdict = await self.phase(
           f"verify{n}", VERIFY, context,
           time.monotonic() + remaining * 0.4, read_only=True,
+          complete=self.verdict_complete,
       )
       defects = verdict.strip()
-      fails = await self.run_checks() or []
-      await self.log(f"checks: {len(fails)} FAIL")
+      ran = await self.run_checks()
+      fails = ran or []
+      await self.log("checks: no checks.py" if ran is None else f"checks: {len(fails)} FAIL")
       if fails:
         # the script outranks a verifier that said PASS despite failing checks
         extra = "\n".join(f"[HARD] checks.py: {f}" for f in fails)
@@ -482,6 +545,7 @@ class Pipeline:
           + section("DEFECTS", defects),
           end if n == rounds - 1 else time.monotonic()
           + (end - time.monotonic()) * 0.6,
+          complete=self.files_complete,
       )
       self.summary = fixed or self.summary
     return False
@@ -489,16 +553,19 @@ class Pipeline:
   async def run(self) -> str:
     # 1. recon
     self.brief = await self.phase(
-        "recon", RECON, self.task(), self.at(RECON_END), read_only=True
+        "recon", RECON, self.task(), self.at(RECON_END), read_only=True,
+        complete=self.brief_complete,
     )
     if self.fatal:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
-    self.paths = [d["path"] for d in deliverables(self.brief)]
+    self.paths = [d["path"] for d in deliverables(self.brief)] or paths_in(
+        self.session.instruction
+    )
     await self.log(f"deliverables: {self.paths}")
     # 2. build
     self.summary = await self.phase(
         "build", BUILD, self.task() + section("RECONNAISSANCE BRIEF", self.brief),
-        self.at(BUILD_END),
+        self.at(BUILD_END), complete=self.files_complete,
     )
     gone = await self.missing()
     if gone and self.left() > MIN_ROUND_SEC:
@@ -510,6 +577,7 @@ class Pipeline:
           + section("DEFECTS", "\n".join(
               f"[MISSING] deliverable not found or empty: {p}" for p in gone)),
           time.monotonic() + (self.left() - FINAL_SEC) * 0.4,
+          complete=self.files_complete,
       ) or self.summary
     # 3-4. verify and fix, keeping time for optimisation
     reserve = 0.35 if OPTIMISE else 0.0
