@@ -430,7 +430,10 @@ class Pipeline:
     return answer or ""
 
   async def brief_complete(self, answer: str) -> str | None:
-    if not deliverables(answer, self.workdir()):
+    if not deliverables(answer, self.workdir()) and not [
+        p for p in paths_in(answer, self.workdir())
+        if re.search(r"output|deliver|submission|solution|report|result", p, re.I)
+    ]:
       return ("the '## Deliverables' section with its ```json list of every deliverable's exact path,"
               " format and contents")
     if "H1" not in answer:
