@@ -27,6 +27,7 @@ single broken hard constraint (G = 0) costs most of the score.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -79,8 +80,14 @@ delivered.
 exact path the task names. If the task names the same deliverable at more than one path, write it at every one.
 - You read text only. Get the content of drawings and binary files with code: pdftotext or pdfplumber for PDFs (with \
 -layout for tables and title blocks), openpyxl/pandas for spreadsheets, python-docx, ezdxf for DXF, ifcopenshell or a \
-text parse of the STEP file for IFC; if a drawing is a scan, render it and OCR it when a tool for that exists. Never \
-guess a dimension, callout or note you have not read.
+text parse of the STEP file for IFC. Never guess a dimension, callout or note you have not read.
+- Drawings that exist only as images (PNG): first look for the same facts in readable files (schedules, spreadsheets, \
+IFC/DXF models, PDFs with text, the task text). Then use {work}/drawkit.py, a tested reader that needs only the \
+Python standard library: `python3 {work}/drawkit.py info|colors|shapes|lines|ascii|pixel FILE.png` (--help for \
+options). Generated drawings use one flat colour per layer, so `colors` then `shapes --color HEX` and \
+`lines --color HEX` turn a sheet into coordinates in pixels; `ascii --box x0 y0 x1 y1` shows a region; `info` \
+also prints text embedded in the file. Convert pixels to real units with the scale bar or a known dimension, and \
+check the conversion against a second known dimension. Do not write your own image decoder.
 - The container has no internet and you cannot install packages: first check which tools and python3 libraries exist \
 (python3 -c "import x"), then work with those.
 - When the task gives its own tools (documents, spreadsheets, email, CAD, trackers), use them for what lives in those \
@@ -319,6 +326,13 @@ def deliverables(brief: str, workdir: str = "/") -> list[dict[str, Any]]:
     if found:
       return found
   return []
+
+
+try:
+  with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "drawkit.py")) as _f:
+    DRAWKIT = _f.read()
+except OSError:
+  DRAWKIT = ""
 
 
 FATAL_STATUS = (401, 403, 404, 410)
@@ -650,7 +664,27 @@ class Pipeline:
       self.summary = fixed or self.summary
     return False
 
+  async def install_tools(self) -> None:
+    """Writes drawkit.py (standard library only) into the scratch folder."""
+    try:
+      if not DRAWKIT:
+        raise OSError("drawkit.py missing from the harness")
+      code = base64.b64encode(DRAWKIT.encode()).decode()
+      parts = [code[i:i + 6000] for i in range(0, len(code), 6000)]
+      await self.session.exec(f"mkdir -p {WORK} && : > {WORK}/drawkit.b64", 30)
+      for part in parts:
+        await self.session.exec(f"printf '%s' {part} >> {WORK}/drawkit.b64", 30)
+      result = await self.session.exec(
+          f"base64 -d {WORK}/drawkit.b64 > {WORK}/drawkit.py && rm {WORK}/drawkit.b64"
+          f" && python3 {WORK}/drawkit.py --help >/dev/null && echo DRAWKIT-OK", 60
+      )
+      ok = "DRAWKIT-OK" in (result.get("output") or "")
+      await self.log("tools: drawkit installed" if ok else "tools: drawkit not installed")
+    except Exception:  # pylint: disable=broad-except
+      await self.log("tools: drawkit not installed")
+
   async def run(self) -> str:
+    await self.install_tools()
     # 1. recon
     self.brief = await self.phase(
         "recon", RECON, self.task(), self.at(RECON_END), read_only=True,

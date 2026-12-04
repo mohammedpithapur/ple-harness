@@ -26,6 +26,10 @@ check only ~41% of the time. This harness spends its effort closing that gap.
    Failures get one fix phase.
 7. **Final message**: concise, factual summary (some graders read it; 15 of 29 dev tasks ignore it).
 
+Drawings that exist only as images are a known weak spot for a text-only model. Each task starts by
+installing `drawkit.py` in the scratch folder; prompts send the model to readable sources first, then to
+drawkit, which turns a generated sheet (flat colour per layer) into JSON shapes and line segments in pixels.
+
 All phases are generic engineering practice — no task detection or task-specific branching.
 
 ## Files
@@ -35,6 +39,7 @@ All phases are generic engineering practice — no task detection or task-specif
 | `harness.py` | The phase pipeline (entrypoint) |
 | `serve.py` | Reference agent loop: tools, MCP, streaming, retries, compaction, deadlines |
 | `taskbridge.py` | Official PLE serve protocol (unmodified) |
+| `drawkit.py` | Standard-library reader for PNG drawings (colours, shapes, lines, ASCII view, text chunks), written into each task's scratch folder at start |
 | `tests/` | Offline tests with a scripted model and fake container |
 
 `PLE_MODE=single` runs the unmodified reference agent loop instead, as the ablation baseline.

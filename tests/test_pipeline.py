@@ -146,6 +146,9 @@ def test_pipeline_end_to_end():
   assert "OPTIMISE." in script.seen
   assert answer.startswith("Final")
   assert session.final_message == answer
+  # the drawing toolkit was installed in the container and runs
+  assert any("drawkit installed" in l for l in session.logs), session.logs
+  assert open(f"{pipeline.WORK}/drawkit.py").read() == pipeline.DRAWKIT
 
 
 def test_pipeline_survives_model_failure():
