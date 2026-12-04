@@ -41,7 +41,7 @@ DEFAULT_BUDGET_SEC = 6 * 3600
 # fractions of the whole task time at which each phase must end, counted from
 # the start (the work stops earlier whenever the model finishes sooner)
 RESUME_GRACE_SEC = 300
-RESUME_TRIES = int(os.environ.get("RESUME_TRIES", "2"))  # re-entries when a phase stops early
+RESUME_TRIES = int(os.environ.get("RESUME_TRIES", "1"))  # re-entries when a phase stops early
 RECON_END = float(os.environ.get("RECON_END", "0.10"))
 BUILD_END = float(os.environ.get("BUILD_END", "0.55"))
 # a verify or fix round needs at least this many seconds to be worth starting
@@ -371,7 +371,7 @@ class Pipeline:
     is still missing. A model that ends its turn early (a short "Let me now..."
     message) is sent back to finish, from the current state of the files.
     """
-    answer = await self.attempt(name, system, user, deadline, read_only)
+    answer = await self.attempt(name, system, user, deadline, read_only, complete)
     for n in range(RESUME_TRIES):
       if complete is None or self.fatal:
         break
@@ -392,12 +392,13 @@ class Pipeline:
               f"Still missing: {gap}",
           ) + "\nContinue this step from the current state of the files: finish it, then"
           " end with the output this step requires.",
-          deadline, read_only,
+          deadline, read_only, complete,
       ) or answer
     return answer
 
   async def attempt(
       self, name: str, system: str, user: str, deadline: float, read_only: bool,
+      complete: Any = None,
   ) -> str:
     """One agent run of a phase."""
     if self.fatal:
@@ -412,7 +413,9 @@ class Pipeline:
     )
     phase = PhaseSession(self.session, deadline)
     prompt = system.replace("{work}", WORK)
-    agent = serve.Agent(phase, system=prompt, user=user, read_only=read_only)
+    agent = serve.Agent(
+        phase, system=prompt, user=user, read_only=read_only, check=complete
+    )
     try:
       answer = await agent.run()
     except Exception as exc:  # pylint: disable=broad-except

@@ -321,7 +321,9 @@ def test_phase_that_stops_early_is_resumed():
   session = FakeSession(root)
   asyncio.run(pipeline.solve(session))
   log = "\n".join(session.logs)
-  assert "build: incomplete" in log and "resuming" in log, log
+  # the early stop was caught inside the same context: no fresh resume needed
+  assert "BUILD-LAZY" in script.seen
+  assert "build: incomplete" not in log, log
   assert os.path.exists(f"{root}/out/memo.txt")
 
 

@@ -66,6 +66,7 @@ DIRECT_MCP_CHARS = 40_000
 MAX_TOOLS = 128
 KEEP_RECENT_RESULTS = 12
 FINISH_MARGIN_SEC = 180
+MAX_CHECKS = int(os.environ.get("MAX_CHECKS", "4"))  # in-context "not finished" nudges
 RETRY_WAITS = (5, 15, 30, 60, 120, 180, 300)  # free tiers rate-limit for minutes
 # How endpoints word an error saying the conversation no longer fits (xAI's:
 # "maximum prompt length is N but the request contains M tokens"). OpenAI's
@@ -806,8 +807,13 @@ class Agent:
       system: str | None = None,
       user: str | None = None,
       read_only: bool = False,
+      check: Any = None,
   ):
     self.session = session
+    # check(answer) -> None when the step is done, else what is still missing;
+    # an answer that ends the turn early is sent back, in the same context
+    self.check = check
+    self.checks = 0
     # a phase of the pipeline gives its own prompts; None keeps the defaults
     self.system_template = system or SYSTEM
     self.user_content = user
@@ -901,6 +907,24 @@ class Agent:
           })
           continue
         if visible(reply.text) or nudges >= 2:
+          gap = None
+          if self.check is not None and self.checks < MAX_CHECKS:
+            try:
+              gap = await self.check(text or "")
+            except Exception:  # pylint: disable=broad-except
+              gap = None
+          if gap:
+            self.checks += 1
+            nudges = 0
+            self.messages.append({
+                "role": "user",
+                "content": (
+                    f"This step is not finished: still missing {gap}. Keep"
+                    " working with your tools until it is done, then end with"
+                    " the output this step requires."
+                ),
+            })
+            continue
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
         self.messages.append({
