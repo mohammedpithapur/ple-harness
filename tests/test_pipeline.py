@@ -518,3 +518,16 @@ def test_missing_archive_is_packed_from_the_files_beside_it():
   names = sorted(zipfile.ZipFile(f"{out}/submission.zip").namelist())
   assert names == ["method_note.md", "sequence.csv"], names
   assert any("packed 2 file(s)" in l for l in p.session.logs)
+
+
+def test_missing_deliverable_note_names_recent_scripts():
+  root = tempfile.mkdtemp()
+  pipeline.WORK = f"{root}/work"
+  os.makedirs(pipeline.WORK)
+  for name in ("drawkit.py", "build.py", "finalize.py"):
+    open(f"{pipeline.WORK}/{name}", "w").write("print(1)\n")
+    time.sleep(0.02)
+  p = pipeline.Pipeline(FakeSession(root))
+  p.paths = [f"{root}/out/submission.zip"]
+  gap = asyncio.run(p.files_complete(""))
+  assert "finalize.py" in gap and "run it now" in gap and "drawkit.py" not in gap, gap

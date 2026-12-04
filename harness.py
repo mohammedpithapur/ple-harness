@@ -132,7 +132,9 @@ BUILD = COMMON + """
 THIS STEP: BUILD THE DELIVERABLES. A reconnaissance brief follows the task; use it, and correct it where the files \
 prove it wrong. Within the first fifth of your time, write every deliverable in its exact path and format, complete \
 in structure even where values are provisional (an archive packed with every required file), then improve it in \
-place; a deliverable that is not on disk when time runs out scores zero. Produce office and \
+place; a deliverable that is not on disk when time runs out scores zero. Write each deliverable as soon as its \
+content is known rather than in one final script; when a script writes deliverables, run it right after writing it \
+and fix what fails; run anything slow in the background (nohup ... &) and poll it. Produce office and \
 binary formats (docx, xlsx, pdf, ifc, zip, ...) with code so they are real files of that format, and reopen each one \
 to check it. For memos and reports, write as the engineer of record: state the question, the governing basis, \
 inputs, assumptions, method, calculations with results, the decision or disposition, limitations and references, \
@@ -537,9 +539,27 @@ class Pipeline:
 
   async def files_complete(self, answer: str) -> str | None:
     gone = await self.missing()
-    if gone:
-      return "these deliverables do not exist yet or are empty: " + ", ".join(gone)
-    return None
+    if not gone:
+      return None
+    gap = "these deliverables do not exist yet or are empty: " + ", ".join(gone)
+    scripts = await self.recent_scripts()
+    if scripts:
+      # run 8: wind-diaphragm wrote finalize.py ("write all 5 deliverables, zip")
+      # and never ran it; name the candidates so the next call can run one
+      gap += (f". Your latest scripts in {WORK}: {', '.join(scripts)}; if one of them"
+              " writes the deliverables, run it now and fix what fails")
+    return gap
+
+  async def recent_scripts(self) -> list[str]:
+    """The newest scripts the agent wrote in the scratch folder (not the harness's own)."""
+    try:
+      result = await self.session.exec(
+          f"cd {WORK} 2>/dev/null && ls -t *.py *.sh 2>/dev/null"
+          " | grep -v -x -E 'drawkit.py|checks.py|gate.py' | head -3", 30
+      )
+    except Exception:  # pylint: disable=broad-except
+      return []
+    return [l.strip() for l in (result.get("output") or "").splitlines() if l.strip()][:3]
 
   async def verdict_complete(self, answer: str) -> str | None:
     a = (answer or "").strip()
