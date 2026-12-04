@@ -35,6 +35,7 @@ import shlex
 import time
 from typing import Any
 
+import contract
 import serve
 import taskbridge
 
@@ -495,6 +496,72 @@ def _json_values(text: str):
       yield value
 
 
+SKELETON = r"""
+import hashlib, json, os, shutil, sys
+items, root, record = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+try:
+    done = json.load(open(record))
+except Exception:
+    done = {}
+def templates(name):
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in ("output", ".git", "node_modules") and not d.startswith(".")]
+        if name in files:
+            return os.path.join(base, name)
+    return None
+made = []
+for it in items:
+    p, ext = it["path"], it["path"].rsplit(".", 1)[-1].lower()
+    if os.path.exists(p) and os.path.getsize(p) > 0:
+        continue
+    os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+    try:
+        t = templates(os.path.basename(p))
+        if t:
+            shutil.copyfile(t, p); how = "template"
+        elif ext == "csv":
+            cols = it.get("columns") or []
+            open(p, "w").write(",".join(cols) + "\n" if cols else ""); how = "header"
+            if not cols: os.remove(p); continue
+        elif ext in ("xlsx", "xlsm"):
+            import openpyxl
+            wb = openpyxl.Workbook(); first = True
+            for sheet, cols in (it.get("sheets") or {"Sheet1": it.get("columns") or []}).items():
+                ws = wb.active if first else wb.create_sheet()
+                ws.title = str(sheet)[:31]; first = False
+                if cols: ws.append(list(cols))
+            wb.save(p); how = "sheets"
+        elif ext == "md":
+            open(p, "w").write("# " + os.path.basename(p)[:-3].replace("_", " ") + "\n"); how = "title"
+        elif ext in ("json", "geojson"):
+            open(p, "w").write("{}\n"); how = "empty"
+        elif ext == "dxf":
+            try:
+                import ezdxf
+                ezdxf.new("R2010").saveas(p)
+            except Exception:
+                open(p, "w").write("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n")
+            how = "empty drawing"
+        else:
+            continue
+        done[p] = hashlib.sha256(open(p, "rb").read()).hexdigest(); made.append(f"{p} ({how})")
+    except Exception as exc:
+        made.append(f"{p} failed: {type(exc).__name__}")
+json.dump(done, open(record, "w"))
+print("SKELETON " + json.dumps(made))
+"""
+
+UNTOUCHED = r"""
+import hashlib, json, os, sys
+try:
+    done = json.load(open(sys.argv[1]))
+except Exception:
+    done = {}
+left = [p for p, h in done.items() if os.path.isfile(p) and hashlib.sha256(open(p, "rb").read()).hexdigest() == h]
+print("UNTOUCHED " + json.dumps(left))
+"""
+
+
 def deliverables(brief: str, workdir: str = "/") -> list[dict[str, Any]]:
   """The deliverables the brief lists as JSON, read leniently: fenced or bare,
   a list or {"deliverables": [...]}, "path" or "file", absolute or relative."""
@@ -546,6 +613,7 @@ class Pipeline:
     self.asked_checks = False
     self.last: tuple[Any, Any] | None = None  # the latest phase's agent and session
     self.fatal = ""  # set when the model endpoint is permanently unusable
+    self.contract: list[dict[str, Any]] = []  # deliverables read from the instruction by code
 
   def at(self, fraction: float) -> float:
     return self.start + self.total * fraction
@@ -750,7 +818,11 @@ class Pipeline:
 
       async def done(answer: str, path: str = path) -> str | None:
         result = await self.session.exec(f"test -s {shlex.quote(path)} && echo OK", 30)
-        return None if "OK" in (result.get("output") or "") else f"the file {path} does not exist yet"
+        if "OK" not in (result.get("output") or ""):
+          return f"the file {path} does not exist yet"
+        if path in await self.untouched():
+          return f"the file {path} is still the empty starting file: fill it with the real content"
+        return None
 
       answer = await self.phase(
           f"package:{os.path.basename(path)}", PACKAGE,
@@ -783,7 +855,9 @@ class Pipeline:
 
     async def done(answer: str) -> str | None:
       result = await self.session.exec(f"test -s {shlex.quote(path)} && echo OK", 30)
-      return None if "OK" in (result.get("output") or "") else f"the file {path}"
+      if "OK" not in (result.get("output") or "") or path in await self.untouched():
+        return f"the file {path}"
+      return None
 
     return await self.phase(
         f"scribe:{os.path.basename(path)}", SCRIBE,
@@ -816,6 +890,8 @@ class Pipeline:
     )
     gone = [l.split(" ", 1)[1] for l in (result.get("output") or "").splitlines()
             if l.startswith("MISSING ")]
+    stale = set(await self.untouched())
+    gone += [t for t in targets if t in stale and t not in gone]
     for n, path in enumerate(gone):
       share = (deadline - time.monotonic()) / max(1, len(gone) - n)
       if share < 150:
@@ -846,7 +922,10 @@ class Pipeline:
       return None
     gone = [l.split(" ", 1)[1] for l in (result.get("output") or "").splitlines()
             if l.startswith("MISSING ")]
-    return ("the register file(s) " + ", ".join(gone) + " do not exist yet") if gone else None
+    stale = set(await self.untouched())
+    gone += [t for t in targets if t in stale and t not in gone]
+    return ("the register file(s) " + ", ".join(gone)
+            + " do not exist yet or are still the empty starting file") if gone else None
 
   async def files_complete(self, answer: str) -> str | None:
     gone = await self.missing()
@@ -856,7 +935,9 @@ class Pipeline:
     gone = await self.missing()
     if not gone:
       return None
-    gap = "these deliverables do not exist yet or are empty: " + ", ".join(gone)
+    gap = ("these deliverables do not exist yet, are empty, or are still the empty starting"
+           " file the harness wrote (with the right sheets and headers: open it and fill it): "
+           + ", ".join(gone))
     for box in gone:
       if self.includes.get(box):
         gap += (f" (write its member files {', '.join(self.includes[box])} into"
@@ -918,7 +999,62 @@ class Pipeline:
         return []
       if "yes" not in (result.get("output") or ""):
         gone.append(path)
+    # a file still identical to the harness's starting skeleton is not delivered;
+    # nor is an archive whose members are still skeletons
+    stale = set(await self.untouched())
+    if stale:
+      for path in self.paths:
+        box = archive_key(path)
+        inside = {f"{member_folder(box)}/{n}" for n in self.includes.get(box, [])}
+        if path not in gone and (path in stale or inside & stale):
+          gone.append(path)
     return gone
+
+  def skeleton_items(self) -> list[dict[str, Any]]:
+    """Every file the deliverables name, with the sheets/columns to start it with."""
+    items = []
+    for box, names in self.includes.items():
+      for n in names:
+        spec = self.specs.get(f"{box}!{n}", {})
+        items.append({"path": f"{member_folder(box)}/{n}", **spec})
+    for p in self.paths:
+      if not p.lower().endswith(ARCHIVE_EXT) and not p.endswith("/"):
+        items.append({"path": p, **self.specs.get(p, {})})
+    return items
+
+  async def write_skeleton(self) -> None:
+    """Writes a starting file for every named deliverable that does not exist yet
+    (the task's own template when it ships one, else the named sheets and headers),
+    then packs the archives, so a valid package exists from the first minute and
+    every later step edits a file instead of having to create one."""
+    items = self.skeleton_items()
+    if not items:
+      return
+    command = (
+        f"mkdir -p {WORK} && cat > {WORK}/skeleton.py <<'PLE_SKEL'\n{SKELETON}\nPLE_SKEL\n"
+        f"python3 {WORK}/skeleton.py {shlex.quote(json.dumps(items))}"
+        f" {shlex.quote(self.workdir())} {WORK}/skeleton.json"
+    )
+    try:
+      result = await self.session.exec(command, 120)
+      out = result.get("output") or ""
+      made = json.loads(out.rsplit("SKELETON", 1)[1].strip()) if "SKELETON" in out else []
+      await self.log(f"skeleton: {made}")
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.log(f"skeleton: failed ({type(exc).__name__})")
+    await self.sync_archives()
+
+  async def untouched(self) -> list[str]:
+    """Deliverables still byte-identical to the skeleton the harness wrote."""
+    command = (
+        f"cat > {WORK}/untouched.py <<'PLE_UNT'\n{UNTOUCHED}\nPLE_UNT\n"
+        f"python3 {WORK}/untouched.py {WORK}/skeleton.json"
+    )
+    try:
+      out = (await self.session.exec(command, 60)).get("output") or ""
+      return json.loads(out.rsplit("UNTOUCHED", 1)[1].strip()) if "UNTOUCHED" in out else []
+    except Exception:  # pylint: disable=broad-except
+      return []
 
   async def gate(self) -> list[str]:
     """Deterministic pre-finish check of the deliverables (see GATE)."""
@@ -941,7 +1077,11 @@ class Pipeline:
       problems = json.loads(out.rsplit("GATE", 1)[1].strip())
     except json.JSONDecodeError:
       problems = []
-    return problems + await self.dry_runs()
+    stale = [
+        f"[MISSING] {p} is still the empty starting file the harness wrote: fill it with the real content"
+        for p in await self.untouched()
+    ]
+    return problems + stale + await self.dry_runs()
 
   async def dry_runs(self) -> list[str]:
     """Runs each executed deliverable as the grader would: a copy, in a fresh directory."""
@@ -1154,6 +1294,16 @@ class Pipeline:
 
   async def run(self) -> str:
     await self.install_tools()
+    # 0. contract first: the deliverables the instruction names, read by code,
+    # and a starting file for each, packed, before the model does anything
+    self.contract = [
+        d if d.get("in") else {**d, "path": _resolve(d["path"], self.workdir())}
+        for d in contract.compile_contract(self.session.instruction)
+    ]
+    if self.contract:
+      self.apply_deliverables(self.contract)
+      await self.log(f"contract: {self.paths} includes {self.includes}")
+      await self.write_skeleton()
     # 1. recon
     self.brief = await self.phase(
         "recon", RECON, self.task(), self.at(RECON_END), read_only=True,
@@ -1162,8 +1312,9 @@ class Pipeline:
     if self.fatal:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
     await self.keep("brief.md", self.brief)
-    self.apply_deliverables(deliverables(self.brief, self.workdir()))
+    self.apply_deliverables(contract.merge(self.contract, deliverables(self.brief, self.workdir())))
     await self.log(f"deliverables: {self.paths}")
+    await self.write_skeleton()
     # 1b. the constraint register first: graders couple the design's credit to it,
     # and it is reading work, which the model does readily
     targets = self.register_files()

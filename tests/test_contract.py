@@ -1,0 +1,163 @@
+"""Contract compiler and skeleton writer, on synthetic instructions."""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import contract  # noqa: E402
+import harness  # noqa: E402
+
+SPEC = """You are working in `/filesystem/demo`. Read `project/specs/load_table.csv` first.
+
+## Deliverables
+
+Three files.
+
+### 1. `pump_schedule.csv`
+
+One row per pump. Columns, exactly these names:
+
+```
+pump_id, flow_lps, head_m, motor_kw
+```
+
+### 2. `calc.xlsx`
+
+Sheet `inputs`:
+
+```
+parameter, value, unit
+```
+
+Sheet `results`:
+
+```
+item, value
+```
+
+### 3. `method_note.md`
+
+Prose, at least **150 words**.
+
+## How this is graded
+
+Things the grader does with `pump_schedule.csv`.
+
+# Part 2 — Benchmark submission requirements
+
+Write `output/submission.zip` containing the files above and `constraint_register.xlsx`, at the top level.
+
+## Scoring
+"""
+
+TABLE = """## What to deliver
+
+| file | columns |
+|---|---|
+| `sequence.csv` | `activity_id`, `zone`, `duration_days` |
+| `notes.md` | prose |
+
+Write everything into `output/submission.zip`.
+"""
+
+
+def test_files_columns_sheets_words():
+  got = {d["path"]: d for d in contract.compile_contract(SPEC)}
+  assert got["output/submission.zip"]["includes"] == [
+      "pump_schedule.csv", "calc.xlsx", "method_note.md", "constraint_register.xlsx"]
+  assert got["pump_schedule.csv"]["columns"] == ["pump_id", "flow_lps", "head_m", "motor_kw"]
+  assert got["calc.xlsx"]["sheets"] == {"inputs": ["parameter", "value", "unit"], "results": ["item", "value"]}
+  assert got["method_note.md"]["min_words"] == 150
+  assert "load_table.csv" not in json.dumps(list(got))  # an input, not a deliverable
+
+
+def test_table_rows():
+  got = {d["path"]: d for d in contract.compile_contract(TABLE)}
+  assert got["sequence.csv"]["columns"] == ["activity_id", "zone", "duration_days"]
+  assert got["output/submission.zip"]["includes"] == ["sequence.csv", "notes.md"]
+
+
+def test_top_level_output_files():
+  got = [d["path"] for d in contract.compile_contract(
+      "## Expected output\nOne script at `output/solution.py` writing `output/model.ifc`.\n")]
+  assert got == ["output/solution.py", "output/model.ifc"]
+
+
+def test_merge_prefers_recon_and_unites_members():
+  c = contract.compile_contract(SPEC)
+  recon = [{"path": "/w/output/submission.zip", "includes": ["extra.pdf"]},
+           {"path": "calc.xlsx", "in": "output/submission.zip", "sheets": {"inputs": ["a"]}}]
+  m = {d["path"].rsplit("/", 1)[-1]: d for d in contract.merge(c, recon)}
+  assert "extra.pdf" in m["submission.zip"]["includes"] and "pump_schedule.csv" in m["submission.zip"]["includes"]
+  assert m["calc.xlsx"]["sheets"] == {"inputs": ["a"], "results": ["item", "value"]}
+
+
+def test_skeleton_writes_and_tracks(tmp_path):
+  (tmp_path / "templates").mkdir()
+  (tmp_path / "templates" / "calc.xlsx").write_bytes(b"TEMPLATE")
+  out = tmp_path / "output"
+  items = [{"path": str(out / "pump_schedule.csv"), "columns": ["a", "b"]},
+           {"path": str(out / "calc.xlsx")},
+           {"path": str(out / "reg.xlsx"), "sheets": {"Register": ["req_id", "clause"]}},
+           {"path": str(out / "note.md")},
+           {"path": str(out / "plan.dxf")}]
+  script = tmp_path / "s.py"
+  script.write_text(harness.SKELETON)
+  rec = tmp_path / "skel.json"
+  res = subprocess.run([sys.executable, str(script), json.dumps(items), str(tmp_path), str(rec)],
+                       capture_output=True, text=True, check=True)
+  assert "SKELETON" in res.stdout
+  assert (out / "pump_schedule.csv").read_text() == "a,b\n"
+  assert (out / "calc.xlsx").read_bytes() == b"TEMPLATE"  # the task's template wins
+  import openpyxl
+  ws = openpyxl.load_workbook(out / "reg.xlsx")["Register"]
+  assert [c.value for c in ws[1]] == ["req_id", "clause"]
+  assert (out / "plan.dxf").stat().st_size > 0
+  done = json.loads(rec.read_text())
+  assert len(done) == 5
+  # an edited file is no longer untouched
+  (out / "note.md").write_text("# note\nreal content\n")
+  u = tmp_path / "u.py"
+  u.write_text(harness.UNTOUCHED)
+  left = subprocess.run([sys.executable, str(u), str(rec)], capture_output=True, text=True).stdout
+  left = json.loads(left.split("UNTOUCHED", 1)[1])
+  assert str(out / "note.md") not in left and str(out / "pump_schedule.csv") in left
+  # a second run never overwrites an existing file
+  subprocess.run([sys.executable, str(script), json.dumps(items), str(tmp_path), str(rec)], check=True,
+                 capture_output=True)
+  assert (out / "note.md").read_text().startswith("# note\nreal")
+
+
+def test_pipeline_contract_first(tmp_path, monkeypatch):
+  """Before any model call: skeleton members exist, the zip is packed at its root,
+  and untouched skeletons still count as missing (and show in the gate)."""
+  import asyncio
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "work"))
+  root = tmp_path / "task"
+  root.mkdir()
+  s = FakeSession(str(root))
+  s.instruction = SPEC
+  p = harness.Pipeline(s)
+
+  async def go():
+    p.contract = [d if d.get("in") else {**d, "path": harness._resolve(d["path"], p.workdir())}
+                  for d in contract.compile_contract(s.instruction)]
+    p.apply_deliverables(p.contract)
+    await p.write_skeleton()
+    z = root / "output" / "submission.zip"
+    assert z.exists()
+    assert sorted(zipfile.ZipFile(z).namelist()) == sorted(
+        ["pump_schedule.csv", "calc.xlsx", "method_note.md", "constraint_register.xlsx"])
+    assert str(z) in await p.missing()
+    (root / "output" / "method_note.md").write_text("# Method\n" + "word " * 200)
+    assert str(z) in await p.missing()  # other members are still skeletons
+    problems = await p.gate()
+    assert any("still the empty starting file" in x and "pump_schedule.csv" in x for x in problems)
+    assert not any("method_note.md is still" in x for x in problems)
+
+  asyncio.run(go())
