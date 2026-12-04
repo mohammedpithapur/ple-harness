@@ -19,7 +19,8 @@ FILE = re.compile(rf"`((?:output/)?[A-Za-z0-9][A-Za-z0-9_.\-]*\.(?:{EXTS}))`")
 IDENT = r"[A-Za-z_][A-Za-z0-9_ ()/%.\-]*?"
 START = re.compile(r"(?im)^\s*(?:#+|\*\*)?.{0,40}\b(deliver|submission require|submittal|expected output|what you must|what to deliver|where to put|output format|deliverable)")
 STOP = re.compile(r"(?im)^\s*#+\s*.*\b(how .{0,30}(graded|judged|scored|checked)|what is graded|verifier access|grading|scoring)\b")
-ARCHIVE = re.compile(r"`?(?:/[\w./\-]+/)?(output/[\w.\-]+\.zip)`?")
+ARCHIVE = re.compile(r"`?((?:/[\w.\-]+)*/?output/[\w.\-]+\.zip)`?")
+ROOT = re.compile(r"(?i)working in `(/[^`]+)`")
 NOT_OURS = re.compile(r"(?i)\b(template|superseded|issued|provided|given|data room|input|read |under `?project)")
 
 
@@ -71,9 +72,12 @@ def compile_contract(text: str) -> list[dict[str, Any]]:
       continue
     outs.append(n)
   archive = None
-  am = ARCHIVE.search(text or "")
-  if am:
-    archive = am.group(1)
+  found = [m.group(1) for m in ARCHIVE.finditer(text or "")]
+  # the absolute path when the instruction gives one, else relative to the task root
+  archive = next((a for a in found if a.startswith("/")), found[0] if found else None)
+  root = ROOT.search(text or "")
+  if archive and not archive.startswith("/") and root:
+    archive = root.group(1).rstrip("/") + "/" + archive
   items: list[dict[str, Any]] = []
   positions = {n: win.find(f"`{n}`") for n in outs}
   order = sorted(outs, key=lambda n: positions[n])
@@ -84,6 +88,8 @@ def compile_contract(text: str) -> list[dict[str, Any]]:
     chunk = win[start:end]
     line = win[win.rfind("\n", 0, start) + 1: win.find("\n", start) if win.find("\n", start) > 0 else len(win)]
     item: dict[str, Any] = {"path": n, "source": "contract"}
+    if n.startswith("output/") and root:
+      item["path"] = root.group(1).rstrip("/") + "/" + n
     if archive and not n.startswith("output/"):
       item["in"] = archive
     ext = n.rsplit(".", 1)[-1].lower()

@@ -66,7 +66,8 @@ Write everything into `output/submission.zip`.
 
 def test_files_columns_sheets_words():
   got = {d["path"]: d for d in contract.compile_contract(SPEC)}
-  assert got["output/submission.zip"]["includes"] == [
+  assert got["pump_schedule.csv"]["in"] == "/filesystem/demo/output/submission.zip"
+  assert got["/filesystem/demo/output/submission.zip"]["includes"] == [
       "pump_schedule.csv", "calc.xlsx", "method_note.md", "constraint_register.xlsx"]
   assert got["pump_schedule.csv"]["columns"] == ["pump_id", "flow_lps", "head_m", "motor_kw"]
   assert got["calc.xlsx"]["sheets"] == {"inputs": ["parameter", "value", "unit"], "results": ["item", "value"]}
@@ -141,12 +142,11 @@ def test_pipeline_contract_first(tmp_path, monkeypatch):
   root = tmp_path / "task"
   root.mkdir()
   s = FakeSession(str(root))
-  s.instruction = SPEC
+  s.instruction = SPEC.replace("/filesystem/demo", str(root))
   p = harness.Pipeline(s)
 
   async def go():
-    p.contract = [d if d.get("in") else {**d, "path": harness._resolve(d["path"], p.workdir())}
-                  for d in contract.compile_contract(s.instruction)]
+    p.contract = contract.compile_contract(s.instruction)
     p.apply_deliverables(p.contract)
     await p.write_skeleton()
     z = root / "output" / "submission.zip"
@@ -178,3 +178,23 @@ def test_register_lint(tmp_path):
   assert len(probs) == 1 and "3 of 4 rows" in probs[0]
   assert "several clauses" in probs[0] and "no document" in probs[0] and "duplicate" in probs[0]
   assert "row 2:" not in probs[0]
+
+
+def test_relative_archive_resolves_against_task_root():
+  got = contract.compile_contract("You are working in `/filesystem/t1`.\n## Deliverables\n`a.csv`\n"
+                                  "Write `output/submission.zip` with it.")
+  assert got[0]["path"] == "/filesystem/t1/output/submission.zip"
+
+
+def test_skeleton_prunes_untouched_strays(tmp_path):
+  script = tmp_path / "s.py"
+  script.write_text(harness.SKELETON)
+  rec = tmp_path / "skel.json"
+  a, b = tmp_path / "wrong" / "x.md", tmp_path / "right" / "x.md"
+  run = lambda items: subprocess.run([sys.executable, str(script), json.dumps(items), str(tmp_path), str(rec)],
+                                     capture_output=True, text=True, check=True).stdout
+  run([{"path": str(a)}])
+  assert a.exists()
+  out = run([{"path": str(b)}])
+  assert not a.exists() and b.exists() and "removed" in out
+  assert list(json.loads(rec.read_text())) == [str(b)]

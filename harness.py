@@ -510,6 +510,17 @@ def templates(name):
             return os.path.join(base, name)
     return None
 made = []
+wanted = {it["path"] for it in items}
+for old_path, h in list(done.items()):
+    # a starting file written where the deliverable turned out not to be: remove it
+    # only while it is still untouched, then forget it
+    if old_path not in wanted:
+        try:
+            if hashlib.sha256(open(old_path, "rb").read()).hexdigest() == h:
+                os.remove(old_path); made.append(f"{old_path} (removed: not a deliverable)")
+        except OSError:
+            pass
+        done.pop(old_path, None)
 for it in items:
     p, ext = it["path"], it["path"].rsplit(".", 1)[-1].lower()
     if os.path.exists(p) and os.path.getsize(p) > 0:
@@ -1104,16 +1115,18 @@ class Pipeline:
     await self.sync_archives()
 
   async def untouched(self) -> list[str]:
-    """Deliverables still byte-identical to the skeleton the harness wrote."""
+    """Current deliverables still byte-identical to the skeleton the harness wrote."""
     command = (
         f"cat > {WORK}/untouched.py <<'PLE_UNT'\n{UNTOUCHED}\nPLE_UNT\n"
         f"python3 {WORK}/untouched.py {WORK}/skeleton.json"
     )
     try:
       out = (await self.session.exec(command, 60)).get("output") or ""
-      return json.loads(out.rsplit("UNTOUCHED", 1)[1].strip()) if "UNTOUCHED" in out else []
+      left = json.loads(out.rsplit("UNTOUCHED", 1)[1].strip()) if "UNTOUCHED" in out else []
     except Exception:  # pylint: disable=broad-except
       return []
+    wanted = {i["path"] for i in self.skeleton_items()}
+    return [p for p in left if p in wanted]
 
   async def gate(self) -> list[str]:
     """Deterministic pre-finish check of the deliverables (see GATE)."""
@@ -1372,9 +1385,12 @@ class Pipeline:
     await self.install_tools()
     # 0. contract first: the deliverables the instruction names, read by code,
     # and a starting file for each, packed, before the model does anything
+    # only paths the instruction pins down (absolute, or members of an absolute
+    # archive); a relative path waits for recon to name its folder
+    compiled = contract.compile_contract(self.session.instruction)
     self.contract = [
-        d if d.get("in") else {**d, "path": _resolve(d["path"], self.workdir())}
-        for d in contract.compile_contract(self.session.instruction)
+        d for d in compiled
+        if d["path"].startswith("/") or (d.get("in") or "").startswith("/")
     ]
     if self.contract:
       self.apply_deliverables(self.contract)
