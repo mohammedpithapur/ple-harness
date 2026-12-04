@@ -331,12 +331,14 @@ SHADE_STEPS = ((0.0, " "), (0.02, "."), (0.05, ":"), (0.10, "-"), (0.18, "="),
                (0.30, "+"), (0.45, "*"), (0.65, "#"), (0.85, "%"), (1.01, "@"))
 
 
-def ascii_art(w, h, rgb, box, width, colors, tol):
+def ascii_art(w, h, rgb, box, width, colors, tol, height=None):
   x0, y0, x1, y1 = box
   bw, bh = x1 - x0, y1 - y0
   cols = max(1, min(width, bw))
   cell = bw / cols
   rows = max(1, int(bh / (cell * 2)))  # text cells are about twice as tall as wide
+  if height:
+    rows = max(1, min(height, bh))
   targets = [parse_hex(c) for c in colors] if colors else []
   letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
   lines = []
@@ -386,6 +388,7 @@ def main(argv=None):
     if name == "ascii":
       p.add_argument("--color", action="append", help="mark this colour with a letter")
       p.add_argument("--width", type=int, default=100)
+      p.add_argument("--height", type=int, help="rows of text (default: keep the aspect ratio)")
     if name == "shapes":
       p.add_argument("--min", type=int, default=4, help="smallest shape in pixels")
       p.add_argument("--limit", type=int, default=400)
@@ -448,9 +451,10 @@ def main(argv=None):
 
   box = box_of(a, w, h)
   if a.cmd == "ascii":
-    lines, cell, legend = ascii_art(w, h, rgb, box, a.width, a.color, a.tol)
+    lines, cell, legend = ascii_art(w, h, rgb, box, a.width, a.color, a.tol, a.height)
+    tall = (box[3] - box[1]) / max(1, len(lines))
     print(f"# region x {box[0]}-{box[2]}, y {box[1]}-{box[3]}; one character = {cell:.1f} px wide,"
-          f" {cell * 2:.1f} px tall" + (f"; {legend}" if legend else ""))
+          f" {tall:.1f} px tall" + (f"; {legend}" if legend else ""))
     print("\n".join(lines))
     return
 

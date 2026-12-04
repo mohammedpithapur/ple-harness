@@ -74,6 +74,9 @@ in a fresh directory, after every change. For IFC with ifcopenshell, create enti
 file.create_entity("IfcWall", ...) or file.createIfcWall(...) (not file.createEntity), and validate the result.
 - If the task gives a starter file, template or required schema (a stub script, a form, a JSON layout), keep its \
 interface exactly: the same file name, function names and signatures, field names and output format.
+- Keep a running notes file, {work}/notes.md: append each fact you establish (a dimension and its source, a \
+library that exists or not, a tool you built, a decision) as you go. Read it first at the start of every step and \
+never repeat work it records; a step can be cut off at any moment, and the notes are what survives.
 - Keep scratch work in {work}, not in the project's deliverable folders, unless the task asks for calculations to be \
 delivered.
 - Graders often read only the deliverable files, never your messages: a result counts only if it is in a file at the \
@@ -97,7 +100,9 @@ RECON = COMMON + """
 
 THIS STEP: RECONNAISSANCE. Do not create or change any project file (you may write notes in {work}). Read the task, \
 then survey every file: list the folder tree, open documents, spreadsheets, emails and drawings (use python3 \
-libraries or the task's own tools for binary formats). Stop surveying by about two thirds of your time: the brief \
+libraries or the task's own tools for binary formats). Measure only what the plan needs (sheet roles, scale, \
+overall dimensions, which file holds which fact); detailed take-offs belong to the build step. Stop surveying by \
+about two thirds of your time: the brief \
 is the only thing the next step receives, so a survey without a brief is lost. Tools you build (a file reader, a \
 drawing decoder) stay in {work} for the next step: name them in the brief. Then reply, without calling a tool, with \
 a brief in exactly these sections:
@@ -411,7 +416,8 @@ class Pipeline:
               "YOUR PREVIOUS ATTEMPT AT THIS STEP STOPPED EARLY",
               f"Its last message was:\n{(answer or '(empty)')[:2000]}\n\n"
               f"Still missing: {gap}",
-          ) + "\nContinue this step from the current state of the files: finish it, then"
+          ) + f"\nContinue this step: first read {WORK}/notes.md and the files you already made"
+          " (do not survey again what the notes record), finish the step, then"
           " end with the output this step requires.",
           deadline, read_only, complete,
       ) or answer
