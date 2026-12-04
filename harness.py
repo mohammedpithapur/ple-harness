@@ -226,6 +226,18 @@ lack. Write the file in its exact path and format with every required sheet, col
 values (no placeholders), consistent with the files already written. Reopen it to check it, record what you did in \
 {work}/notes.md, and reply with what the file holds. The harness packs it into the archive."""
 
+# E12 (PLE_ANYTIME): an anytime build. cf1: wire_schedule.csv (32 circuits x 27 computed
+# columns) and a nine-sheet workbook stayed skeletons; the model kept gathering the
+# next value and never reached the write.
+ANYTIME = """
+
+WORK ANYTIME: a complete file with your best current values beats a perfect file that is never written. Within the \
+first third of this step, write {work}/build_<the file's name>.py, a script that computes the values from \
+{work}/facts.json and the project files and writes the whole file (every row, sheet and column the specification \
+names), and run it. Where you still lack a value, use your best engineering estimate and list it in {work}/notes.md \
+as an estimate to refine, never a placeholder word. Then improve the script's inputs and calculations and rerun it; \
+every run must leave a complete file."""
+
 REGISTER = COMMON + """
 
 THIS STEP: WRITE THE CONSTRAINT REGISTER DELIVERABLE NOW, before any design work. The task's submittal \
@@ -686,6 +698,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_DATAFIRST   build data deliverables before prose ones
 #   PLE_WEIGHTED    share build time by each file's described size, not equally
 #   PLE_REGSHEET    a register sheet inside a workbook is a register target
+#   PLE_ANYTIME     packages write and run a build script early, then refine (E12)
 #   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
 #                   turns when no values had been computed)
 OFF_BY_DEFAULT = {
@@ -954,7 +967,7 @@ class Pipeline:
         return None
 
       answer = await self.phase(
-          f"package:{os.path.basename(path)}", PACKAGE,
+          f"package:{os.path.basename(path)}", PACKAGE + (ANYTIME if flag("PLE_ANYTIME") else ""),
           self.task() + section("RECONNAISSANCE BRIEF", self.brief)
           + section("YOUR ONE FILE", f"{path}\nspecification: {json.dumps(spec) if spec else 'see the submittal specification in the brief'}")
           + section("ALREADY DONE", "\n".join(summaries[-6:])),
