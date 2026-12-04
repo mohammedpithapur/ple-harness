@@ -688,8 +688,15 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_REGSHEET    a register sheet inside a workbook is a register target
 #   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
 #                   turns when no values had been computed)
+OFF_BY_DEFAULT = {
+    # 0 rescues in 4 attempts on cf1 (wind x2, lv x2); ~8 min lost each; once it wrote
+    # the file's content into its reply instead of the file
+    "PLE_SCRIBE",
+}
+
+
 def flag(name: str) -> bool:
-  return os.environ.get(name, "1") != "0"
+  return os.environ.get(name, "0" if name in OFF_BY_DEFAULT else "1") != "0"
 
 
 PROSE_EXT = (".md", ".pdf", ".docx", ".txt")
