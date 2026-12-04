@@ -252,3 +252,44 @@ def test_checks_crash_counts_as_fail():
   assert fails and "did not run" in fails[0], fails
   os.remove(f"{pipeline.WORK}/checks.py")
   assert asyncio.run(pipeline.Pipeline(FakeSession(root)).run_checks()) is None
+
+
+def test_gate_flags_ifc_schema_violations():
+  """The grader rejects an IFC with schema errors (ERR_VALIDATE): so must the gate."""
+  try:
+    import ifcopenshell  # noqa: F401
+  except ImportError:
+    return
+  root = tempfile.mkdtemp()
+  bad = f"{root}/out/model.ifc"
+  good = f"{root}/out/ok.ifc"
+  os.makedirs(os.path.dirname(bad))
+  f = ifcopenshell.file(schema="IFC4")
+  f.createIfcWall()  # GlobalId is not optional
+  f.write(bad)
+  g = ifcopenshell.file(schema="IFC4")
+  g.create_entity("IfcWall", GlobalId=ifcopenshell.guid.new())
+  g.write(good)
+  os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"]
+  p = pipeline.Pipeline(FakeSession(root))
+  p.paths = [bad, good]
+  problems = asyncio.run(p.gate())
+  assert any("model.ifc" in x and "Attribute not optional" in x for x in problems), problems
+  assert not any("ok.ifc" in x for x in problems), problems
+
+
+def test_verify_stops_when_fixes_make_no_progress():
+  root = tempfile.mkdtemp()
+  pipeline.WORK = f"{root}/work"
+  os.makedirs(pipeline.WORK)
+  open(f"{pipeline.WORK}/checks.py", "w").write("print('FAIL H1 never fixed')\n")
+  script = Script(root)
+  serve.client = types.SimpleNamespace(
+      chat=types.SimpleNamespace(completions=FakeCompletions(script)))
+  pipeline.MIN_ROUND_SEC = 5
+  session = FakeSession(root)
+  asyncio.run(pipeline.solve(session))
+  log = "\n".join(session.logs)
+  assert "no progress on 1 objective failure" in log, log
+  # two verify rounds, then it stops instead of using all MAX_ROUNDS
+  assert script.seen.count("INDEPENDENT") == 2, script.seen

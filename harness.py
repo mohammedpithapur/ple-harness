@@ -129,6 +129,11 @@ engineer's. Look for wrong inputs (superseded revisions), unit errors, missed lo
 3. Anything the task asks for that the brief missed.
 4. For reports and memos: a clear, defensible answer to the question, with basis, method, results and references.
 
+Validate every file with the strictest validator available in the container, as a grader would before reading \
+it: for IFC, ifcopenshell.validate (schema and EXPRESS rules), not just opening it; for JSON, the task's schema if \
+one is given; for scripts the grader runs, run them exactly as the task says and check what they produce. A file \
+that fails validation usually scores zero however good its content is.
+
 Encode checks 1 and 2 as a script, {work}/checks.py (if it already exists, read it, fix it and extend it rather \
 than starting over). It must run with python3 alone, read the deliverables from their exact paths and the inputs \
 from the source files, compute every value itself, and print one line per constraint ID and per deliverable: \
@@ -210,6 +215,19 @@ for p in paths:
         elif ext == ".ifc":
             if b"ISO-10303-21" not in open(p, "rb").read(200):
                 raise ValueError("no ISO-10303-21 header")
+            try:
+                import ifcopenshell, ifcopenshell.validate as iv
+            except Exception:
+                iv = None  # no validator in this container: header check only
+            if iv is not None:
+                log = iv.json_logger()
+                iv.validate(ifcopenshell.open(p), log)
+                bad = [f"{st.get('message')} ({st.get('attribute') or st.get('type')})"
+                       if isinstance(st, dict) else str(st)
+                       for st in getattr(log, "statements", [])
+                       if not isinstance(st, dict) or st.get("level", "error") == "error"]
+                if bad:
+                    raise ValueError(f"{len(bad)} IFC schema violation(s), first: {bad[0][:300]}")
     except Exception as e:
         problems.append(f"[FORMAT] {p} does not open as {ext or 'its format'}: {e}")
 print("GATE" + json.dumps(problems))
@@ -267,6 +285,9 @@ class Pipeline:
     left = session.time_left()
     self.start = time.monotonic()
     self.total = left if left is not None else DEFAULT_BUDGET_SEC
+    if os.environ.get("PLE_BUDGET_SEC"):
+      # dev runs only: use less than the task's full time to iterate faster
+      self.total = min(self.total, float(os.environ["PLE_BUDGET_SEC"]))
     self.end = self.start + self.total
     self.brief = ""
     self.summary = ""
@@ -344,7 +365,7 @@ class Pipeline:
         f"python3 {WORK}/gate.py {shlex.quote(json.dumps(self.paths))}"
     )
     try:
-      result = await self.session.exec(command, 120)
+      result = await self.session.exec(command, 300)
     except Exception:  # pylint: disable=broad-except
       return []
     out = result.get("output") or ""
@@ -393,6 +414,7 @@ class Pipeline:
 
   async def verify_and_fix(self, rounds: int, end: float) -> bool:
     """Alternates verification and fixes until PASS; returns whether it passed."""
+    last_hard: set[str] | None = None
     for n in range(rounds):
       if end - time.monotonic() < MIN_ROUND_SEC:
         return False
@@ -419,17 +441,31 @@ class Pipeline:
         # the script outranks a verifier that said PASS despite failing checks
         extra = "\n".join(f"[HARD] checks.py: {f}" for f in fails)
         defects = extra if defects == "PASS" else (defects + "\n" + extra).strip()
+      # deterministic file checks (including format validators such as the IFC
+      # schema) run every round: a file the grader cannot open scores zero
+      gated = [x for x in await self.gate() if not x.startswith("[MISSING]")]
+      if gated:
+        extra = "\n".join(gated)
+        defects = extra if defects == "PASS" else (defects + "\n" + extra).strip()
       if gone:
         defects = (
             "\n".join(f"[MISSING] deliverable not found or empty: {p}"
                       for p in gone)
             + ("\n" + defects if defects and defects != "PASS" else "")
         )
+      await self.log(f"defects{n}: " + " | ".join(defects.splitlines())[:1500])
       if defects == "PASS":
         return True
       if not defects:
         # the checker produced nothing: no evidence either way
         return False
+      hard = set(fails) | set(gated) | set(gone)
+      if hard and hard == last_hard:
+        # the last fix changed none of the objective failures: more rounds
+        # of the same are unlikely to help, so keep the time for later phases
+        await self.log(f"verify{n}: no progress on {len(hard)} objective failure(s), stopping")
+        return False
+      last_hard = hard
       fixed = await self.phase(
           f"fix{n}", FIX,
           self.task() + section("BRIEF", self.brief)
