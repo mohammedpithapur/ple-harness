@@ -502,3 +502,19 @@ def test_incomplete_phase_resumes_in_the_same_conversation():
   assert os.path.exists(memo)
   # the resumed call carried the earlier turns, not a fresh 2-message start
   assert max(lengths) > 3, lengths
+
+
+def test_missing_archive_is_packed_from_the_files_beside_it():
+  import zipfile
+  root = tempfile.mkdtemp()
+  out = f"{root}/out"
+  os.makedirs(out)
+  open(f"{out}/.keep", "w").close()
+  p = pipeline.Pipeline(FakeSession(root))
+  open(f"{out}/method_note.md", "w").write("note")
+  open(f"{out}/sequence.csv", "w").write("a,b")
+  p.paths = [f"{out}/submission.zip"]
+  asyncio.run(p.pack_missing_archives())
+  names = sorted(zipfile.ZipFile(f"{out}/submission.zip").namelist())
+  assert names == ["method_note.md", "sequence.csv"], names
+  assert any("packed 2 file(s)" in l for l in p.session.logs)

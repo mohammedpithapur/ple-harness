@@ -129,7 +129,9 @@ How to verify each deliverable and each hard constraint."""
 BUILD = COMMON + """
 
 THIS STEP: BUILD THE DELIVERABLES. A reconnaissance brief follows the task; use it, and correct it where the files \
-prove it wrong. Write every deliverable early in its exact path and format, then improve it. Produce office and \
+prove it wrong. Within the first fifth of your time, write every deliverable in its exact path and format, complete \
+in structure even where values are provisional (an archive packed with every required file), then improve it in \
+place; a deliverable that is not on disk when time runs out scores zero. Produce office and \
 binary formats (docx, xlsx, pdf, ifc, zip, ...) with code so they are real files of that format, and reopen each one \
 to check it. For memos and reports, write as the engineer of record: state the question, the governing basis, \
 inputs, assumptions, method, calculations with results, the decision or disposition, limitations and references, \
@@ -627,6 +629,37 @@ class Pipeline:
         )
     return problems
 
+  async def pack_missing_archives(self) -> None:
+    """Zips the files written in an archive's folder during this task, if the archive is missing."""
+    for path in self.paths:
+      if not path.endswith(".zip"):
+        continue
+      script = (
+          "import os, sys, time, zipfile\n"
+          "p, start, need = sys.argv[1], float(sys.argv[2]), sys.argv[3:]\n"
+          "if os.path.isfile(p) and os.path.getsize(p) > 0: sys.exit(0)\n"
+          "d = os.path.dirname(p)\n"
+          "files = []\n"
+          "for root, _, fs in os.walk(d):\n"
+          "  for f in fs:\n"
+          "    q = os.path.join(root, f)\n"
+          "    if q != p and not f.startswith('.') and os.path.getmtime(q) >= start: files.append(q)\n"
+          "if not files: sys.exit(0)\n"
+          "with zipfile.ZipFile(p, 'w', zipfile.ZIP_DEFLATED) as z:\n"
+          "  for q in sorted(files): z.write(q, os.path.relpath(q, d))\n"
+          "print('PACKED', len(files))\n"
+      )
+      started = time.time() - (time.monotonic() - self.start)
+      try:
+        result = await self.session.exec(
+            f"python3 -c {shlex.quote(script)} {shlex.quote(path)} {started:.0f}", 120
+        )
+      except Exception:  # pylint: disable=broad-except
+        continue
+      out = result.get("output") or ""
+      if "PACKED" in out:
+        await self.log(f"packed {out.split('PACKED', 1)[1].split()[0]} file(s) into missing {path}")
+
   async def run_checks(self) -> list[str] | None:
     """Reruns the verifier's checks.py; returns its FAIL lines, or None if absent."""
     try:
@@ -779,7 +812,7 @@ class Pipeline:
     # 2. build
     self.summary = await self.phase(
         "build", BUILD, self.task() + section("RECONNAISSANCE BRIEF", self.brief),
-        self.at(BUILD_END), complete=self.files_complete, milestone=0.35,
+        self.at(BUILD_END), complete=self.files_complete, milestone=0.30,
     )
     gone = await self.missing()
     if gone and self.left() > MIN_ROUND_SEC:
@@ -837,6 +870,9 @@ class Pipeline:
             self.end - FINAL_SEC,
         ) or self.summary
         await self.gate()
+    # 7. last resort: a required archive that was never made, next to the files
+    # that were meant to go in it, is packed so the work is not lost
+    await self.pack_missing_archives()
     # 7. final message
     return await self.final()
 

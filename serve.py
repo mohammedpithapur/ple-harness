@@ -1003,12 +1003,16 @@ class Agent:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
       if (self.milestone is not None and self.check is not None
           and time.monotonic() >= self.milestone):
-        self.milestone = None  # once per agent
+        self.milestone = None
         try:
           gap = await self.check("")
         except Exception:  # pylint: disable=broad-except
           gap = None
         if gap:
+          # still missing: check again halfway through what is left
+          rest = self.session.time_left()
+          if rest is not None and rest > 600:
+            self.milestone = time.monotonic() + rest / 2
           self.messages[-1]["content"] += (
               f"\n[Time check: a complete first version of every deliverable should"
               f" exist by now, but {gap}. Write a complete, valid version now, even"
