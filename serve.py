@@ -257,6 +257,15 @@ TOOLS = [
         },
     ),
     tool(
+        "apply_patch",
+        "Apply a patch in the '*** Begin Patch' format: '*** Add File: <path>'"
+        " (lines starting with +), '*** Update File: <path>' (hunks after '@@'"
+        " with ' ' context, '-' removed and '+' added lines) or '*** Delete"
+        " File: <path>', ending with '*** End Patch'.",
+        ["input"],
+        input={"type": "string"},
+    ),
+    tool(
         "edit_file",
         "Replace exact text in a file. old_text must occur exactly once unless"
         " replace_all is true.",
@@ -826,6 +835,107 @@ class StreamCut(openai.OpenAIError):  # pylint: disable=g-bad-exception-name
   Indicates a dropped connection, proxy timeout, or transient in-stream error.
   The partial response is discarded and the call is retried.
   """
+
+
+
+def tool_alias(name: str, args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+  """Maps gpt-oss's trained built-in tool names onto this harness's tools."""
+  base = name.split(".")[-1] if name.startswith(("functions.", "container.")) else name
+  if name in ("python", "functions.python", "code_interpreter"):
+    code = args.get("code") or args.get("input") or args.get("script") or ""
+    if isinstance(args, dict) and not code and len(args) == 1:
+      code = str(next(iter(args.values())))
+    return "bash", {"command": "python3 - <<'PLE_PY'\n" + str(code) + "\nPLE_PY"}
+  if name in ("container.exec", "exec", "shell", "run", "terminal"):
+    cmd = args.get("cmd") or args.get("command") or ""
+    if isinstance(cmd, list):
+      cmd = " ".join(shlex.quote(str(c)) for c in cmd)
+    return "bash", {"command": str(cmd), **({"timeout_sec": args["timeout"] // 1000}
+                                            if isinstance(args.get("timeout"), int) and args["timeout"] > 1000 else {})}
+  if base in ("bash", "read_file", "write_file", "write_workbook", "edit_file", "apply_patch"):
+    return base, args
+  return name, args
+
+
+def parse_patch(text: str) -> list[dict[str, Any]]:
+  """Parses the '*** Begin Patch' format into add / update / delete operations."""
+  lines = text.replace("\r\n", "\n").split("\n")
+  if not any(l.strip() == "*** Begin Patch" for l in lines):
+    raise ValueError("a patch starts with '*** Begin Patch'")
+  ops: list[dict[str, Any]] = []
+  cur: dict[str, Any] | None = None
+  hunk: list[str] | None = None
+  for line in lines:
+    s = line.rstrip("\n")
+    if s.strip() in ("*** Begin Patch", "*** End Patch", "*** End of File"):
+      continue
+    head = re.match(r"\*\*\* (Add|Update|Delete) File:\s*(.+)$", s)
+    if head:
+      cur = {"kind": head.group(1).lower(), "path": head.group(2).strip(), "content": "", "hunks": []}
+      ops.append(cur)
+      hunk = None
+      continue
+    move = re.match(r"\*\*\* Move to:\s*(.+)$", s)
+    if move and cur:
+      cur["move"] = move.group(1).strip()
+      continue
+    if cur is None:
+      continue
+    if cur["kind"] == "add":
+      cur["content"] += (s[1:] if s.startswith("+") else s) + "\n"
+    elif cur["kind"] == "update":
+      if s.startswith("@@"):
+        hunk = []
+        cur["hunks"].append(hunk)
+        continue
+      if hunk is None:
+        hunk = []
+        cur["hunks"].append(hunk)
+      if s[:1] in (" ", "-", "+"):
+        hunk.append(s)
+      elif s == "":
+        hunk.append(" ")
+  if not ops:
+    raise ValueError("no '*** Add/Update/Delete File:' line in the patch")
+  return ops
+
+
+def apply_hunks(body: str, hunks: list[list[str]]) -> str:
+  """Applies update hunks in order, matching context exactly, then ignoring
+  trailing whitespace."""
+  pos = 0
+  for h in hunks:
+    while h and h[-1] == " ":
+      h = h[:-1]
+    if not h:
+      continue
+    old = "\n".join(l[1:] for l in h if l[0] in " -")
+    new = "\n".join(l[1:] for l in h if l[0] in " +")
+    at = body.find(old, pos) if old else len(body)
+    if at < 0 and old:
+      lines = body.split("\n")
+      want = [l.rstrip() for l in old.split("\n")]
+      for i in range(len(lines) - len(want) + 1):
+        if [l.rstrip() for l in lines[i:i + len(want)]] == want:
+          at = len("\n".join(lines[:i])) + (1 if i else 0)
+          old = "\n".join(lines[i:i + len(want)])
+          break
+    if at < 0:
+      raise ValueError("a hunk's context was not found: " + old[:120])
+    # rebuild from the file's own context lines (the patch may differ in spacing)
+    orig = iter(old.split("\n"))
+    out = []
+    for l in h:
+      if l[0] == " ":
+        out.append(next(orig, l[1:]))
+      elif l[0] == "-":
+        next(orig, None)
+      else:
+        out.append(l[1:])
+    new = "\n".join(out)
+    body = body[:at] + new + body[at + len(old):]
+    pos = at + len(new)
+  return body
 
 
 class Agent:
@@ -1672,7 +1782,14 @@ class Agent:
         return clip(await server.call(t["name"], args))
       if name == "mcp_find":
         return self.find_mcp(str(args.get("query", "")))
-      if self.only_tools is not None and name not in self.only_tools:
+      # gpt-oss was trained with built-in tools under other names (apply_patch,
+      # python, container.exec) and calls them even when they are not declared
+      # (860 undefined apply_patch calls in one published log): honour them
+      name, args = tool_alias(name, args)
+      allowed = self.only_tools
+      if allowed is not None and name == "apply_patch" and "edit_file" in allowed:
+        allowed = tuple(allowed) + ("apply_patch",)
+      if allowed is not None and name not in allowed:
         return (f"error: {name} is not available in this step; only"
                 f" {', '.join(self.only_tools)}: write the deliverable now")
       handler = {
@@ -1681,6 +1798,7 @@ class Agent:
           "write_file": self.write_file,
           "write_workbook": self.write_workbook,
           "edit_file": self.edit_file,
+          "apply_patch": self.apply_patch,
       }.get(name)
       return (
           clip(await handler(**args))
@@ -1797,6 +1915,38 @@ class Agent:
         self.path(path), content, append=bool(append)
     )
     return f"{path} now holds {size} bytes"
+
+  async def apply_patch(self, input: str = "", **extra: Any) -> str:  # pylint: disable=redefined-builtin
+    """Applies a '*** Begin Patch' patch (Add / Update / Delete File)."""
+    text = input or str(extra.get("patch") or extra.get("content") or "")
+    try:
+      ops = parse_patch(text)
+    except ValueError as exc:
+      return f"error: {exc}"
+    done = []
+    for op in ops:
+      path = self.path(op["path"])
+      if op["kind"] == "add":
+        await self.session.write_file(path, op["content"])
+        done.append(f"added {op['path']}")
+      elif op["kind"] == "delete":
+        await self.session.exec(f"rm -f {shlex.quote(path)}", 30)
+        done.append(f"deleted {op['path']}")
+      else:
+        try:
+          body = (await self.session.read_file(path)).decode("utf-8")
+        except Exception:  # pylint: disable=broad-except
+          return f"error: cannot read {op['path']} to update it"
+        try:
+          body = apply_hunks(body, op["hunks"])
+        except ValueError as exc:
+          return f"error in {op['path']}: {exc}"
+        target = self.path(op.get("move") or op["path"])
+        await self.session.write_file(target, body)
+        if op.get("move"):
+          await self.session.exec(f"rm -f {shlex.quote(path)}", 30)
+        done.append(f"updated {op['path']}")
+    return "; ".join(done) or "error: the patch holds no file operation"
 
   async def edit_file(
       self, path: str, old_text: str, new_text: str, replace_all: bool = False

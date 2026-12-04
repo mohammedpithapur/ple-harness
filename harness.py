@@ -551,6 +551,65 @@ json.dump(done, open(record, "w"))
 print("SKELETON " + json.dumps(made))
 """
 
+REGISTER_LINT = r"""
+import csv, json, re, sys
+problems = []
+PLACE = re.compile(r"^(tbd|todo|n/?a|none|null|xxx|\?+|-+|placeholder)$", re.I)
+CLAUSE = re.compile(r"(?:§|\bsec(?:tion)?\.?|\bclause|\btable|\barticle|\bart\.|\bpara(?:graph)?|\bitem|\bsheet)?\s*[A-Z]?\d+(?:\.\d+)+[a-z]?|\b(?:table|article|section|clause)\s+[\w.\-]+", re.I)
+def rows_of(path):
+    if path.lower().endswith(".csv"):
+        with open(path, newline="", encoding="utf-8", errors="replace") as fh:
+            return [list(r) for r in csv.reader(fh)]
+    import openpyxl
+    wb = openpyxl.load_workbook(path, data_only=False)
+    best = []
+    for ws in wb.worksheets:
+        rows = [[("" if c is None else str(c)) for c in r] for r in ws.iter_rows(values_only=True)]
+        if len(rows) > len(best):
+            best = rows
+    return best
+for path in json.loads(sys.argv[1]):
+    try:
+        rows = [r for r in rows_of(path) if any(str(c).strip() for c in r)]
+    except Exception as exc:
+        problems.append(f"[CHECK] register {path} cannot be read: {type(exc).__name__}")
+        continue
+    if not rows:
+        continue
+    head = [str(c).strip().lower() for c in rows[0]]
+    col = lambda *names: next((i for i, h in enumerate(head) if any(n == h or n in h for n in names)), None)
+    doc, cl, val, req = col("document", "source"), col("clause", "section"), col("value"), col("requirement")
+    body = rows[1:]
+    if len(body) == 0:
+        problems.append(f"[MISSING] register {path} has a header but no rows")
+        continue
+    seen, bad = set(), []
+    for n, r in enumerate(body, start=2):
+        cell = lambda i: (str(r[i]).strip() if i is not None and i < len(r) else "")
+        why = []
+        if doc is not None and (not cell(doc) or PLACE.match(cell(doc))):
+            why.append("no document")
+        if cl is not None and (not cell(cl) or PLACE.match(cell(cl))):
+            why.append("no clause")
+        if cl is not None and len(CLAUSE.findall(cell(cl))) > 1:
+            why.append("cites several clauses (one requirement per row)")
+        if val is not None and len(re.findall(r"-?\d+(?:\.\d+)?", cell(val))) > 2:
+            why.append("lists several values (one requirement per row)")
+        if req is not None and (not cell(req) or PLACE.match(cell(req))):
+            why.append("no requirement text")
+        key = tuple(c.strip().lower() for c in r)
+        if key in seen:
+            why.append("duplicate row")
+        seen.add(key)
+        if why:
+            bad.append(f"row {n}: " + ", ".join(why))
+    if bad:
+        share = len(bad) / len(body)
+        problems.append(f"[CHECK] register {path}: {len(bad)} of {len(body)} rows break the one-requirement-per-row"
+                        f" rule or lack a source ({share:.0%}; graders score register precision): " + "; ".join(bad[:12]))
+print("LINT " + json.dumps(problems))
+"""
+
 UNTOUCHED = r"""
 import hashlib, json, os, sys
 try:
@@ -1081,7 +1140,23 @@ class Pipeline:
         f"[MISSING] {p} is still the empty starting file the harness wrote: fill it with the real content"
         for p in await self.untouched()
     ]
-    return problems + stale + await self.dry_runs()
+    return problems + stale + await self.lint_register() + await self.dry_runs()
+
+  async def lint_register(self) -> list[str]:
+    """Rows that would lower register precision: several clauses or values in one
+    row, missing source, placeholders, duplicates (see REGISTER_LINT)."""
+    targets = [t for t in self.register_files() if t.lower().endswith((".csv", ".xlsx", ".xlsm"))]
+    if not targets:
+      return []
+    command = (
+        f"cat > {WORK}/reglint.py <<'PLE_LINT'\n{REGISTER_LINT}\nPLE_LINT\n"
+        f"python3 {WORK}/reglint.py {shlex.quote(json.dumps(targets))}"
+    )
+    try:
+      out = (await self.session.exec(command, 120)).get("output") or ""
+      return json.loads(out.rsplit("LINT", 1)[1].strip()) if "LINT" in out else []
+    except Exception:  # pylint: disable=broad-except
+      return []
 
   async def dry_runs(self) -> list[str]:
     """Runs each executed deliverable as the grader would: a copy, in a fresh directory."""
@@ -1238,7 +1313,8 @@ class Pipeline:
         defects = extra if defects == "PASS" else (defects + "\n" + extra).strip()
       # deterministic file checks (including format validators such as the IFC
       # schema) run every round: a file the grader cannot open scores zero
-      gated = [x for x in await self.gate() if not x.startswith("[MISSING]")]
+      gated = [x for x in await self.gate()
+               if not x.startswith("[MISSING]") or "starting file" in x]
       if gated:
         extra = "\n".join(gated)
         defects = extra if defects == "PASS" else (defects + "\n" + extra).strip()

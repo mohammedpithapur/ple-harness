@@ -161,3 +161,20 @@ def test_pipeline_contract_first(tmp_path, monkeypatch):
     assert not any("method_note.md is still" in x for x in problems)
 
   asyncio.run(go())
+
+
+def test_register_lint(tmp_path):
+  reg = tmp_path / "constraint_register.csv"
+  reg.write_text(
+      "req_id,document,clause,requirement,value,unit,kind\n"
+      "H1,UFC 3-520-01,3-4.2,feeder voltage drop limit,2,%,HARD\n"
+      "H2,UFC 3-520-01,3-4.2; 3-4.3,feeder and branch drop,2 3 5,%,HARD\n"
+      "H3,,,TBD,,,HARD\n"
+      "H1,UFC 3-520-01,3-4.2,feeder voltage drop limit,2,%,HARD\n")
+  script = tmp_path / "l.py"
+  script.write_text(harness.REGISTER_LINT)
+  out = subprocess.run([sys.executable, str(script), json.dumps([str(reg)])], capture_output=True, text=True).stdout
+  probs = json.loads(out.split("LINT", 1)[1])
+  assert len(probs) == 1 and "3 of 4 rows" in probs[0]
+  assert "several clauses" in probs[0] and "no document" in probs[0] and "duplicate" in probs[0]
+  assert "row 2:" not in probs[0]
