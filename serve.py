@@ -967,9 +967,9 @@ class Agent:
             self.messages.append({
                 "role": "user",
                 "content": (
-                    f"This step is not finished: still missing {gap}. Keep"
-                    " working with your tools until it is done, then end with"
-                    " the output this step requires."
+                    f"This step is not finished: still missing {gap}. Produce"
+                    " it now: your next tool calls should create it, not read"
+                    " more; then end with the output this step requires."
                 ),
             })
             continue

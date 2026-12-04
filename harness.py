@@ -71,7 +71,8 @@ criteria, specifications and calculation templates shipped in the project folder
 remember; use them first.
 - A script the grader executes scores zero if it crashes, so run the final version exactly as the grader will, \
 in a fresh directory, after every change. For IFC with ifcopenshell, create entities with \
-file.create_entity("IfcWall", ...) or file.createIfcWall(...) (not file.createEntity), and validate the result.
+file.create_entity("IfcWall", ...) or file.createIfcWall(...) (not file.createEntity); enumeration values are \
+plain strings without dots (UnitType="LENGTHUNIT", Name="METRE", Prefix="MILLI"); validate the result.
 - If the task gives a starter file, template or required schema (a stub script, a form, a JSON layout), keep its \
 interface exactly: the same file name, function names and signatures, field names and output format.
 - Keep a running notes file, {work}/notes.md: append each fact you establish (a dimension and its source, a \
@@ -169,6 +170,14 @@ real requirement, not the current design.
 Reply without calling a tool. If everything holds and checks.py prints no FAIL, reply with the single word PASS. \
 Otherwise reply with a numbered list of defects, each tagged [HARD], [MISSING], [FORMAT] or [QUALITY], specific \
 enough to fix (file, value found, value expected, source)."""
+
+WRITE_NOW = COMMON + """
+
+THIS STEP: WRITE THE MISSING DELIVERABLES NOW. The build step ended without them, and a deliverable that is not on \
+disk scores zero. Do not survey or analyse further: read {work}/notes.md, the brief and your scratch files in \
+{work}, and write each missing deliverable from what is already known, in its exact path and format, complete in \
+structure (every required file inside an archive), with values marked provisional where they are not settled. \
+Your first tool calls write files. Reopen each to check it. Then reply with what you wrote and what is provisional."""
 
 FIX = COMMON + """
 
@@ -649,7 +658,7 @@ class Pipeline:
           "  for q in sorted(files): z.write(q, os.path.relpath(q, d))\n"
           "print('PACKED', len(files))\n"
       )
-      started = time.time() - (time.monotonic() - self.start)
+      started = time.time() - (time.monotonic() - self.start) - 5  # clock slack
       try:
         result = await self.session.exec(
             f"python3 -c {shlex.quote(script)} {shlex.quote(path)} {started:.0f}", 120
@@ -818,11 +827,10 @@ class Pipeline:
     if gone and self.left() > MIN_ROUND_SEC:
       # the build ended early or ran out of time: finish it before checking
       self.summary = await self.phase(
-          "build-more", FIX,
+          "write-now", WRITE_NOW,
           self.task() + section("BRIEF", self.brief)
           + section("LAST SUMMARY", self.summary)
-          + section("DEFECTS", "\n".join(
-              f"[MISSING] deliverable not found or empty: {p}" for p in gone)),
+          + section("MISSING DELIVERABLES", "\n".join(gone)),
           time.monotonic() + (self.left() - FINAL_SEC) * 0.4,
           complete=self.files_complete,
       ) or self.summary
