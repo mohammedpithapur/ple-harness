@@ -69,6 +69,24 @@ MAX_TOOLS = 128
 KEEP_RECENT_RESULTS = 12
 FINISH_MARGIN_SEC = 180
 MAX_CHECKS = int(os.environ.get("MAX_CHECKS", "4"))  # in-context "not finished" nudges
+MIN_INTERVAL = float(os.environ.get("MODEL_MIN_INTERVAL_SEC", "0"))  # dev: spread calls on shared free tiers
+_last_call = [0.0]
+
+
+class rate_limited:  # pylint: disable=invalid-name
+  n = 0  # 429s seen so far in this process
+
+
+async def throttle() -> None:
+  """Keeps at least MIN_INTERVAL seconds between this process's model calls."""
+  if MIN_INTERVAL <= 0:
+    return
+  gap = _last_call[0] + MIN_INTERVAL - time.monotonic()
+  if gap > 0:
+    await asyncio.sleep(gap)
+  _last_call[0] = time.monotonic()
+
+
 RETRY_WAITS = (5, 15, 30, 60, 120, 180, 300)  # free tiers rate-limit for minutes
 # How endpoints word an error saying the conversation no longer fits (xAI's:
 # "maximum prompt length is N but the request contains M tokens"). OpenAI's
@@ -1150,10 +1168,12 @@ class Agent:
     waits = iter(RETRY_WAITS)
     while True:
       try:
+        await throttle()
         reply = await self.stream(self.messages, tool_choice, reserve, head)
         if reply.finish is None:
           raise StreamCut("the stream ended without a finish reason")
         await self.record(reply)
+        rate_limited.n = 0
         return reply
       except openai.APIStatusError as exc:
         if exc.status_code == 400 and await self.remedy(str(exc)):
@@ -1161,6 +1181,16 @@ class Agent:
         if not (exc.status_code in (408, 409, 429) or exc.status_code >= 500):
           raise
         failure = exc
+        if exc.status_code == 429:
+          # a rate limit clears with time: wait as long as the task allows
+          # rather than giving up after the fixed retry schedule
+          left = self.session.time_left()
+          wait = 30 + 30 * min(rate_limited.n, 4)
+          rate_limited.n += 1
+          if left is None or left - wait > reserve:
+            await self.session.log(f"rate limited (429); again in {wait}s")
+            await asyncio.sleep(wait)
+            continue
       except StreamBadRequest as exc:
         if await self.remedy(str(exc)):
           continue

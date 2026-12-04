@@ -285,6 +285,10 @@ def paths_in(text: str, workdir: str = "/") -> list[str]:
   found = re.findall(
       r"(/(?:filesystem|app|workspace|output|home|data|mnt)/[\w./-]+\.[A-Za-z0-9]{1,5})\b",
       text or "")
+  if found:
+    # relative mentions resolve against workdir, which may be a parent of the
+    # task folder: only fall back to them when no absolute path is named
+    return list(dict.fromkeys(found))
   found += [
       _resolve(m, workdir) for m in re.findall(
           r"`((?:\./)?[\w.-]+(?:/[\w.-]+)*/[\w.-]+\.[A-Za-z0-9]{1,5})`", text or "")

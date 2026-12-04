@@ -374,3 +374,41 @@ def test_gate_assumes_plain_python_run_for_py_deliverables():
   p.paths = [bad]
   problems = asyncio.run(p.gate())
   assert any(x.startswith("[CHECK]") and "assumed" in x and "boom" in x for x in problems), problems
+
+
+def test_rate_limit_waits_instead_of_failing_the_phase():
+  import openai
+
+  def too_many():
+    err = openai.RateLimitError.__new__(openai.RateLimitError)
+    Exception.__init__(err, "Too Many Requests")
+    err.status_code = 429
+    return err
+
+  root = tempfile.mkdtemp()
+  pipeline.WORK = f"{root}/work"
+  script = Script(root)
+  calls = {"n": 0}
+
+  class Flaky(FakeCompletions):
+    async def create(self, **kwargs):
+      calls["n"] += 1
+      if calls["n"] <= 3:  # three 429s in a row, more than the old schedule allowed quickly
+        raise too_many()
+      return await super().create(**kwargs)
+
+  async def no_sleep(_):
+    return None
+  orig_sleep = serve.asyncio.sleep
+  serve.asyncio.sleep = no_sleep
+  try:
+    serve.client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=Flaky(script)))
+    pipeline.MIN_ROUND_SEC = 5
+    session = FakeSession(root)
+    asyncio.run(pipeline.solve(session))
+  finally:
+    serve.asyncio.sleep = orig_sleep
+  log = "\n".join(session.logs)
+  assert "rate limited (429)" in log, log
+  assert "recon: failed" not in log, log
+  assert os.path.exists(f"{root}/out/memo.txt")
