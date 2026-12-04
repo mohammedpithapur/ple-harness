@@ -866,6 +866,25 @@ try:
                 out.append(f"sheet '{sheet}' lacks columns {miss}")
             if len(rows) < 2:
                 out.append(f"sheet '{sheet}' has no data rows")
+        # recompute formulas the way graders do (pycel) and report error results
+        formulas = [(ws.title, c.coordinate) for ws in wb.worksheets for row in ws.iter_rows()
+                    for c in row if isinstance(c.value, str) and c.value.startswith("=")]
+        if formulas:
+            try:
+                from pycel import ExcelCompiler
+                xl = ExcelCompiler(filename=path)
+                bad = []
+                for sheet, ref in formulas[:400]:
+                    try:
+                        v = xl.evaluate(f"{sheet}!{ref}")
+                    except Exception as exc:
+                        v = f"#{type(exc).__name__}"
+                    if isinstance(v, str) and v.startswith("#"):
+                        bad.append(f"{sheet}!{ref}={v}")
+                if bad:
+                    out.append(f"{len(bad)} formula(s) recompute to an error (graders recompute with pycel): {bad[:6]}")
+            except ImportError:
+                pass
     elif ext == ".csv":
         with open(path, newline="", encoding="utf-8", errors="replace") as fh:
             rows = [r for r in csv.reader(fh) if any(c.strip() for c in r)]

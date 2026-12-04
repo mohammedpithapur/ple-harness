@@ -98,8 +98,10 @@ delivered.
 - Graders often read only the deliverable files, never your messages: a result counts only if it is in a file at the \
 exact path the task names. If the task names the same deliverable at more than one path, write it at every one.
 - You read text only. Get the content of drawings and binary files with code: pdftotext or pdfplumber for PDFs (with \
--layout for tables and title blocks), openpyxl/pandas for spreadsheets, python-docx, ezdxf for DXF, ifcopenshell or a \
-text parse of the STEP file for IFC. Never guess a dimension, callout or note you have not read.
+-layout for tables and title blocks), openpyxl or the csv module for spreadsheets, python-docx, ezdxf for DXF, ifcopenshell \
+or a text parse of the STEP file for IFC, reportlab for PDF. Libraries common elsewhere may be missing (pandas, sympy and \
+fpdf were absent in a test container): before a script relies on one, check it imports (python3 -c "import x"). \
+Never guess a dimension, callout or note you have not read.
 - Drawings that exist only as images (PNG): first look for the same facts in readable files (schedules, spreadsheets, \
 IFC/DXF models, PDFs with text, the task text). Then use {work}/drawkit.py, a tested reader that needs only the \
 Python standard library: `python3 {work}/drawkit.py info|colors|shapes|lines|ascii|pixel FILE.png` (--help for \

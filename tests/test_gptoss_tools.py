@@ -96,3 +96,12 @@ def test_placeholders_flagged(tmp_path):
   assert "2 placeholder" in got
   assert "placeholder" in _check(tmp_path, "d.md", "# Basis\nSoil resistivity: [insert value]\n", {})
   assert _check(tmp_path, "ok.md", "# Basis\nThe tabulated value governs.\n", {}) == "OK"
+
+
+def test_formula_errors_flagged(tmp_path):
+  import openpyxl
+  def wb(p):
+    w = openpyxl.Workbook(); ws = w.active; ws.title = "calc"
+    ws.append(["a", "b", "ratio"]); ws.append([2, 0, "=A2/B2"]); ws.append([4, 2, "=A3/B3"]); w.save(p)
+  got = _check(tmp_path, "f.xlsx", wb, {"sheets": {"calc": ["a", "b", "ratio"]}})
+  assert "1 formula(s) recompute to an error" in got and "calc!C2" in got and "C3" not in got
