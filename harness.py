@@ -67,6 +67,9 @@ come first. A design that breaks one is worthless, however cheap.
 - Cite the governing code clause, standard, drawing or document for each design decision. Standards, design \
 criteria, specifications and calculation templates shipped in the project folder take precedence over what you \
 remember; use them first.
+- A script the grader executes scores zero if it crashes, so run the final version exactly as the grader will, \
+in a fresh directory, after every change. For IFC with ifcopenshell, create entities with \
+file.create_entity("IfcWall", ...) or file.createIfcWall(...) (not file.createEntity), and validate the result.
 - If the task gives a starter file, template or required schema (a stub script, a form, a JSON layout), keep its \
 interface exactly: the same file name, function names and signatures, field names and output format.
 - Keep scratch work in {work}, not in the project's deliverable folders, unless the task asks for calculations to be \
@@ -91,8 +94,9 @@ these sections:
 
 ## Deliverables
 A JSON array in a ```json block: [{{"path": "<exact absolute path>", "format": "<format>", "contents": "<what it \
-must contain>"}}]. Use the exact paths, names and formats the task requires; list every path the task names, \
-including the same file named at two paths, and a folder path ending in /.
+must contain>", "run": "<only for a file the grader executes: the exact command, as the task states it>"}}]. Use \
+the exact paths, names and formats the task requires; list every path the task names, including the same file \
+named at two paths, and a folder path ending in /.
 ## Governing documents
 Which file governs each topic, which are superseded or conflicting, and the reason.
 ## Constraint register
@@ -299,6 +303,7 @@ class Pipeline:
     self.brief = ""
     self.summary = ""
     self.paths: list[str] = []
+    self.runs: dict[str, str] = {}  # deliverable path -> the grader's command
     self.fatal = ""  # set when the model endpoint is permanently unusable
 
   def at(self, fraction: float) -> float:
@@ -443,9 +448,34 @@ class Pipeline:
       await self.log(f"gate: could not run ({out[-200:]})")
       return []
     try:
-      return json.loads(out.rsplit("GATE", 1)[1].strip())
+      problems = json.loads(out.rsplit("GATE", 1)[1].strip())
     except json.JSONDecodeError:
-      return []
+      problems = []
+    return problems + await self.dry_runs()
+
+  async def dry_runs(self) -> list[str]:
+    """Runs each executed deliverable as the grader would: a copy, in a fresh directory."""
+    problems = []
+    for path, cmd in self.runs.items():
+      script = (
+          f"test -s {shlex.quote(path)} || exit 0; D=$(mktemp -d) &&"
+          f" cp {shlex.quote(path)} \"$D/\" && cd \"$D\" &&"
+          f" timeout {CHECKS_SEC} sh -c {shlex.quote(cmd)} > out.txt 2>&1;"
+          " echo \"EXIT=$?\"; tail -n 15 out.txt; rm -rf \"$D\""
+      )
+      try:
+        result = await self.session.exec(script, CHECKS_SEC + 60)
+      except Exception:  # pylint: disable=broad-except
+        continue
+      out = result.get("output") or ""
+      m = re.search(r"EXIT=(\d+)", out)
+      if m and m.group(1) != "0":
+        tail = " | ".join(out.split(m.group(0), 1)[1].strip().splitlines()[-6:])
+        problems.append(
+            f"[HARD] {path} crashes when run as the grader runs it ({cmd},"
+            f" exit {m.group(1)}): {tail[:600]}"
+        )
+    return problems
 
   async def run_checks(self) -> list[str] | None:
     """Reruns the verifier's checks.py; returns its FAIL lines, or None if absent."""
@@ -558,6 +588,10 @@ class Pipeline:
     )
     if self.fatal:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
+    self.runs = {
+        d["path"]: d["run"] for d in deliverables(self.brief)
+        if isinstance(d.get("run"), str) and d["run"].strip()
+    }
     self.paths = [d["path"] for d in deliverables(self.brief)] or paths_in(
         self.session.instruction
     )

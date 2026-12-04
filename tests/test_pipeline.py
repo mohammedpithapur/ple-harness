@@ -330,3 +330,18 @@ def test_paths_in_task_text_fallback():
           "/filesystem/job/output/memo.docx. See /filesystem/job/input/ for data.")
   assert pipeline.paths_in(text) == [
       "/filesystem/job/output/submission.zip", "/filesystem/job/output/memo.docx"]
+
+
+def test_gate_runs_executed_deliverables_like_the_grader():
+  root = tempfile.mkdtemp()
+  good = f"{root}/out/ok.py"
+  bad = f"{root}/out/solution.py"
+  os.makedirs(os.path.dirname(good))
+  open(good, "w").write("print('fine')\n")
+  open(bad, "w").write("import sys\nraise RuntimeError(\"Entity with name 'Entity' not found\")\n")
+  p = pipeline.Pipeline(FakeSession(root))
+  p.paths = [good, bad]
+  p.runs = {good: "python3 ok.py", bad: "python3 solution.py"}
+  problems = asyncio.run(p.gate())
+  assert any("solution.py crashes" in x and "Entity" in x for x in problems), problems
+  assert not any("ok.py" in x for x in problems), problems
