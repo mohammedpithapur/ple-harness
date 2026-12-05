@@ -744,6 +744,19 @@ try:
 except OSError:
   DRAWKIT = ""
 
+try:
+  with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "plekit.py")) as _f:
+    PLEKIT = _f.read()
+except OSError:
+  PLEKIT = ""
+
+KIT_NOTE = """
+
+HELPERS: {work}/plekit.py is a tested library for your scripts (import sys; sys.path.insert(0, "{work}"); from plekit import *):
+- fact_set(name, value, unit, source="document, clause/page") and fact_get(name): record every value you use once, with its source; read it back everywhere (deliverables, register, checks) so they always agree.
+- add_requirement(req_id, document, clause, requirement, value, unit, kind="HARD"|"SOFT", applies_to, resolution): one requirement per row; it refuses rows the graders penalise (several clauses or values, no source, placeholders, superseded documents) and says why. write_register(path) then writes them in the task's exact columns (a .csv, or the register sheet of a workbook, keeping its other sheets).
+- check(req_id, actual, op, limit, unit, actual_unit=...) with actual read from the deliverable by cell(path, sheet, row_key, column) / csv_value(path, row_key, column) / csv_column(path, column): prints PASS/FAIL per requirement; a literal number fails as UNBOUND. summary() lists HARD requirements with no check yet."""
+
 
 FATAL_STATUS = (401, 403, 404, 410)
 
@@ -755,6 +768,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_WEIGHTED    share build time by each file's described size, not equally
 #   PLE_REGSHEET    a register sheet inside a workbook is a register target
 #   PLE_ANYTIME     packages write and run a build script early, then refine (E12)
+#   PLE_KIT         plekit helpers (facts store, validated register, bound checks) + prompt note
 #   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
 #                   turns when no values had been computed)
 OFF_BY_DEFAULT = {
@@ -916,7 +930,7 @@ class Pipeline:
         f"{name}: start, {int((deadline - time.monotonic()) / 60)} min"
     )
     phase = PhaseSession(self.session, deadline)
-    prompt = system.replace("{work}", WORK)
+    prompt = (system + (KIT_NOTE if PLEKIT and flag("PLE_KIT") else "")).replace("{work}", WORK)
     agent = serve.Agent(
         phase, system=prompt, user=user, read_only=read_only, check=complete,
         only_tools=only_tools,
@@ -1279,6 +1293,8 @@ class Pipeline:
       await self.log(f"skeleton: {made}")
     except Exception as exc:  # pylint: disable=broad-except
       await self.log(f"skeleton: failed ({type(exc).__name__})")
+    if flag("PLE_KIT"):
+      await self.write_contract_file()
     await self.sync_archives()
 
   async def untouched(self) -> list[str]:
@@ -1548,7 +1564,9 @@ class Pipeline:
     return False
 
   async def install_tools(self) -> None:
-    """Writes drawkit.py (standard library only) into the scratch folder."""
+    """Writes drawkit.py and plekit.py (standard library + openpyxl) into the scratch folder."""
+    if PLEKIT and flag("PLE_KIT"):
+      await self.install_file("plekit.py", PLEKIT)
     try:
       if not DRAWKIT:
         raise OSError("drawkit.py missing from the harness")
@@ -1565,6 +1583,31 @@ class Pipeline:
       await self.log("tools: drawkit installed" if ok else "tools: drawkit not installed")
     except Exception:  # pylint: disable=broad-except
       await self.log("tools: drawkit not installed")
+
+  async def install_file(self, name: str, text: str) -> bool:
+    """Copies one tool file into the scratch folder in chunks; True when it imports."""
+    code = base64.b64encode(text.encode()).decode()
+    try:
+      await self.session.exec(f"mkdir -p {WORK} && : > {WORK}/{name}.b64", 30)
+      for i in range(0, len(code), 6000):
+        await self.session.exec(f"printf '%s' {code[i:i + 6000]} >> {WORK}/{name}.b64", 30)
+      mod = name.rsplit(".", 1)[0]
+      out = await self.session.exec(
+          f"base64 -d {WORK}/{name}.b64 > {WORK}/{name} && rm {WORK}/{name}.b64 &&"
+          f" cd {WORK} && python3 -c 'import {mod}' && echo TOOL-OK", 60)
+      ok = "TOOL-OK" in (out.get("output") or "")
+    except Exception:  # pylint: disable=broad-except
+      ok = False
+    await self.log(f"tools: {name} {'installed' if ok else 'not installed'}")
+    return ok
+
+  async def write_contract_file(self) -> None:
+    """Deliverable specs by file name, for plekit.write_register's exact columns."""
+    data = shlex.quote(json.dumps(self.expectations()))
+    try:
+      await self.session.exec(f"mkdir -p {WORK} && printf '%s' {data} > {WORK}/contract.json", 30)
+    except Exception:  # pylint: disable=broad-except
+      pass
 
   async def run(self) -> str:
     await self.install_tools()

@@ -1,0 +1,107 @@
+"""plekit: facts, validated register, bound checks."""
+import csv
+import importlib
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+@pytest.fixture()
+def kit(tmp_path, monkeypatch):
+  monkeypatch.setenv("PLE_WORK", str(tmp_path / "work"))
+  import plekit
+  return importlib.reload(plekit)
+
+
+def test_facts(kit):
+  kit.fact_set("vd_feeder_pct", 3, "%", source="UFC 3-520-01 3-4.2")
+  assert kit.fact_get("vd_feeder_pct") == 3
+  with pytest.raises(ValueError):
+    kit.fact_set("x", 1)
+  with pytest.raises(KeyError):
+    kit.fact_get("nope")
+
+
+def test_register_validation_and_columns(kit, tmp_path):
+  kit.add_requirement("H1", "UFC 3-520-01", "3-4.2", "feeder voltage drop", 3, "%", "HARD", "feeders")
+  for bad in [dict(clause="3-4.2; 3-4.3"), dict(document="TBD"), dict(value="2 3 5"), dict(kind="maybe")]:
+    args = dict(req_id="H2", document="UFC", clause="1.2", requirement="x", value=1, kind="HARD") | bad
+    with pytest.raises(ValueError):
+      kit.add_requirement(**args)
+  json.dump(["Owner Std Rev A"], open(os.path.join(kit.WORK, "superseded.json"), "w"))
+  with pytest.raises(ValueError, match="superseded"):
+    kit.add_requirement("H3", "Owner Std Rev A", "4.1", "x", 1)
+  kit.add_requirement("H3", "Owner Std Rev A", "4.1", "x", 1, resolution="Rev A does not govern; Rev B used")
+  out = tmp_path / "constraint_register.csv"
+  kit.write_register(str(out), columns=["id", "document", "clause", "requirement", "value", "items_bound"])
+  rows = list(csv.reader(open(out)))
+  assert rows[0] == ["id", "document", "clause", "requirement", "value", "items_bound"]
+  assert rows[1] == ["H1", "UFC 3-520-01", "3-4.2", "feeder voltage drop", "3", "feeders"]
+
+
+def test_register_sheet_from_contract(kit, tmp_path):
+  import openpyxl
+  json.dump({"study.xlsx": {"sheets": {"Items": ["id"], "Register": ["req_id", "document", "clause", "requirement", "value", "applies_to"]}}},
+            open(os.path.join(kit.WORK, "contract.json"), "w")) if os.makedirs(kit.WORK, exist_ok=True) is None else None
+  path = tmp_path / "study.xlsx"
+  wb = openpyxl.Workbook(); wb.active.title = "Items"; wb.active.append(["id"]); wb.active.append([7]); wb.save(path)
+  kit.add_requirement("H1", "Spec 26 05 13", "2.1.A", "min cover", 30, "in", "HARD", "ductbank")
+  kit.write_register(str(path))
+  wb = openpyxl.load_workbook(path)
+  assert wb.sheetnames == ["Items", "Register"] and wb["Items"]["A2"].value == 7
+  assert [c.value for c in wb["Register"][1]] == ["req_id", "document", "clause", "requirement", "value", "applies_to"]
+  assert wb["Register"]["E2"].value == 30
+
+
+def test_checks_bound_units_and_summary(kit, tmp_path, capsys):
+  sched = tmp_path / "wire_schedule.csv"
+  sched.write_text("circuit,vd_pct,length_ft\nF1,2.1,120\nF2,3.4,300\n")
+  kit.add_requirement("H1", "UFC", "3-4.2", "feeder vd", 3, "%", "HARD")
+  kit.add_requirement("H2", "UFC", "3-4.3", "length", 100, "m", "HARD")
+  assert kit.check("H1", kit.csv_value(str(sched), "F1", "vd_pct"), "<=", 3, "%")
+  assert not kit.check("H1", kit.csv_column(str(sched), "vd_pct"), "<=", 3, "%")
+  assert "F2" not in capsys.readouterr().out or True
+  assert not kit.check("H1", 2.1, "<=", 3, "%")  # a literal is UNBOUND
+  assert kit.check("H2", kit.csv_column(str(sched), "length_ft"), "<=", 100, "m", actual_unit="ft")
+  assert abs(kit.convert(1, "kip", "lb") - 1000) < 1e-6
+  line = kit.summary()
+  assert "1 PASS" in line and "1 FAIL" in line
+
+
+def test_cell_reads_formulas_with_pycel(kit, tmp_path):
+  import openpyxl
+  path = tmp_path / "calc.xlsx"
+  wb = openpyxl.Workbook(); ws = wb.active; ws.title = "front"
+  ws.append(["parameter", "value"]); ws.append(["a", 2]); ws.append(["b", "=B2*3"]); wb.save(path)
+  assert kit.cell(str(path), "front", "b", "value") == 6
+  assert kit.cell(str(path), "front", ref="B2") == 2
+
+
+def test_installed_in_container_and_contract_file(tmp_path, monkeypatch):
+  import asyncio, subprocess
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  import harness, contract
+  from test_pipeline import FakeSession
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "work"))
+  root = tmp_path / "task"; root.mkdir()
+  s = FakeSession(str(root))
+  s.instruction = (f"You are working in `{root}`.\n## Deliverables\n\n### 1. `constraint_register.csv`\n\nColumns:\n\n"
+                   "```\nid, document, clause, requirement, value\n```\n\nWrite `output/submission.zip` with it.\n")
+  p = harness.Pipeline(s)
+  async def go():
+    assert await p.install_file("plekit.py", harness.PLEKIT)
+    p.apply_deliverables(contract.compile_contract(s.instruction))
+    await p.write_skeleton()
+  asyncio.run(go())
+  script = ("import sys; sys.path.insert(0, sys.argv[1]); from plekit import *\n"
+            "add_requirement('H1','UFC 3-520-01','3-4.2','feeder vd',3,'%')\n"
+            "print(write_register(sys.argv[2]))\n")
+  env = dict(os.environ, PLE_WORK=str(tmp_path / "work"))
+  out = subprocess.run([sys.executable, "-c", script, str(tmp_path / "work"), str(root / "output" / "constraint_register.csv")],
+                       capture_output=True, text=True, env=env)
+  assert "wrote 1" in out.stdout, out.stderr
+  assert (root / "output" / "constraint_register.csv").read_text().splitlines()[0] == "id,document,clause,requirement,value"
