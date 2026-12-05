@@ -1940,6 +1940,7 @@ class Agent:
         known = target in self.outputs or posixpath.basename(target) in {posixpath.basename(o) for o in self.outputs} \
             or any(target.startswith(o + "/") for o in self.outputs)
         if "/output/" in target + "/" and not known:
+          await self.session.log(f"pokayoke: refused write to {target}")
           names = ", ".join(sorted(posixpath.basename(o) for o in self.outputs)[:12])
           return (f"error: {target} is not a deliverable. The output folder holds only the deliverables ({names});"
                   " put scratch files and scripts in /tmp/ple_work")
