@@ -143,11 +143,33 @@ DELTA_FIELDS = {
     "reasoning",
 }
 
-client = openai.AsyncOpenAI(
-    base_url=os.environ.get("MODEL_BASE_URL"),
-    api_key=os.environ.get("MODEL_API_KEY") or "none",
-    max_retries=0,
-    timeout=900,
+class KeyPool:
+  """One client per API key; each call takes the next key in turn.
+
+  MODEL_API_KEY may hold several comma-separated keys (dev runs on free tiers
+  whose rate limit is per key). Each process starts at a different key so that
+  parallel tasks spread their load. With one key this is a plain client.
+  """
+
+  def __init__(self, keys: list[str]):
+    self.clients = [
+        openai.AsyncOpenAI(base_url=os.environ.get("MODEL_BASE_URL"), api_key=k,
+                           max_retries=0, timeout=900)
+        for k in keys
+    ]
+    self.i = (os.getpid() + int(time.time())) % len(self.clients)
+
+  def __len__(self) -> int:
+    return len(self.clients)
+
+  def __getattr__(self, name: str) -> Any:
+    c = self.clients[self.i]
+    self.i = (self.i + 1) % len(self.clients)
+    return getattr(c, name)
+
+
+client = KeyPool(
+    [k.strip() for k in (os.environ.get("MODEL_API_KEY") or "none").split(",") if k.strip()] or ["none"]
 )
 
 SYSTEM = """You are an expert engineer working on a task in a Linux container. Your tools act inside it: bash (it \

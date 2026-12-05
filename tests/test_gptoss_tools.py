@@ -117,3 +117,10 @@ def test_write_workbook_keeps_other_sheets(tmp_path):
   asyncio.run(agent.run_tool("write_workbook", {"path": path, "sheets": {"Items": [["id"], [1], [2]]}}))
   wb = openpyxl.load_workbook(path)
   assert wb.sheetnames == ["Items", "Register"] and wb["Register"]["A2"].value == "H1" and wb["Items"].max_row == 3
+
+
+def test_key_pool_rotates():
+  pool = serve.KeyPool(["k1", "k2", "k3"])
+  seen = [pool.chat._client.api_key for _ in range(6)]
+  assert sorted(set(seen)) == ["k1", "k2", "k3"] and seen[:3] == seen[3:]
+  assert len(serve.KeyPool(["only"])) == 1
