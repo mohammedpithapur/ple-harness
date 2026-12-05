@@ -1,0 +1,18 @@
+# DEV ONLY (not used in the submission): serves the competition's model name
+# claude-opus-5-5 (and its judge alias) from Amazon Bedrock with your own AWS credentials,
+# so the harness runs exactly as submitted (model_api: google-cloud/claude-opus-5-5,
+# MODEL_PROXY_URL/MODEL_PROXY_KEY), mirroring kit/model_proxy/config.yaml.
+# Needs: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION_NAME, BEDROCK_OPUS_ID (the
+# model or inference-profile ID shown in the Bedrock console), MODEL_PROXY_KEY.
+model_list:
+  - {model_name: claude-opus-5-5, litellm_params: {model: os.environ/BEDROCK_OPUS_MODEL, aws_region_name: os.environ/AWS_REGION_NAME, drop_params: false}}
+  - {model_name: claude-opus-5, litellm_params: {model: os.environ/BEDROCK_OPUS_MODEL, aws_region_name: os.environ/AWS_REGION_NAME, drop_params: false}}
+
+litellm_settings:
+  callbacks: [effort_default.instance, judge_fallback.instance]
+  drop_params: true
+  num_retries: 3
+  request_timeout: 1800
+
+general_settings:
+  master_key: os.environ/MODEL_PROXY_KEY
