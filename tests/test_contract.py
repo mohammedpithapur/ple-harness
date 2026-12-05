@@ -335,3 +335,32 @@ def test_dry_run_finds_script_where_command_expects(tmp_path):
   p.paths = [str(out / "solution.py")]
   p.runs = {str(out / "solution.py"): "python3 output/solution.py [output/model.ifc]"}
   assert asyncio.run(p.dry_runs()) == []
+
+
+def test_splice_register(tmp_path):
+  import openpyxl, io
+  def run(root, task, members):
+    d = root / "artifacts" / task / "filesystem" / "t" / "output"; d.mkdir(parents=True)
+    with zipfile.ZipFile(d / "submission.zip", "w") as z:
+      for n, data in members.items():
+        z.writestr(n, data)
+  def wb(sheets):
+    w = openpyxl.Workbook(); w.remove(w.active)
+    for name, rows in sheets.items():
+      ws = w.create_sheet(name)
+      for r in rows: ws.append(r)
+    b = io.BytesIO(); w.save(b); return b.getvalue()
+  probe, base, entry = tmp_path / "probe", tmp_path / "base", tmp_path / "entry"
+  run(probe, "a", {"constraint_register.csv": b"id\nH1\nH2\n"})
+  run(base, "a", {"constraint_register.csv": b"id\nH1\n", "calc.csv": b"x\n1\n"})
+  run(probe, "b", {"study.xlsx": wb({"Items": [["id"]], "Register": [["req_id"], ["H9"]]})})
+  run(base, "b", {"study.xlsx": wb({"Items": [["id"], [7]], "Register": [["req_id"]]})})
+  entry.mkdir(); (entry / "submission.yaml").write_text("name: x\n")
+  out = tmp_path / "out"
+  subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dev", "splice_register.py"),
+                  str(probe), str(base), str(entry), str(out)], check=True, capture_output=True)
+  za = zipfile.ZipFile(out / "artifacts/a/filesystem/t/output/submission.zip")
+  assert za.read("constraint_register.csv") == b"id\nH1\nH2\n" and za.read("calc.csv") == b"x\n1\n"
+  w = openpyxl.load_workbook(io.BytesIO(zipfile.ZipFile(out / "artifacts/b/filesystem/t/output/submission.zip").read("study.xlsx")))
+  assert w["Items"]["A2"].value == 7 and w["Register"]["A2"].value == "H9"
+  assert (out / "submission.yaml").exists()

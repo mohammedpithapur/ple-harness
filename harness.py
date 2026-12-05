@@ -1604,6 +1604,11 @@ class Pipeline:
           + section("REGISTER FILE(S) TO WRITE", self.register_target_text(targets)),
           self.at(REGISTER_END), complete=self.register_complete,
       )
+    if os.environ.get("PLE_STOP_AFTER") == "register":
+      # dev probe: only contract, recon and register, then pack and stop (the
+      # register is spliced into a saved full package and graded offline)
+      await self.sync_archives()
+      return self.brief or "register probe"
     # 2. build: in small timed work packages when the brief names the files
     # to produce, else as one step
     members = self.member_files()
