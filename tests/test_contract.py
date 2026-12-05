@@ -102,7 +102,7 @@ def test_skeleton_writes_and_tracks(tmp_path):
   out = tmp_path / "output"
   items = [{"path": str(out / "pump_schedule.csv"), "columns": ["a", "b"]},
            {"path": str(out / "calc.xlsx")},
-           {"path": str(out / "reg.xlsx"), "sheets": {"Register": ["req_id", "clause"]}},
+           {"path": str(out / "constraint_register.xlsx"), "sheets": {"Register": ["req_id", "clause"]}},
            {"path": str(out / "note.md")},
            {"path": str(out / "plan.dxf")}]
   script = tmp_path / "s.py"
@@ -114,7 +114,7 @@ def test_skeleton_writes_and_tracks(tmp_path):
   assert (out / "pump_schedule.csv").read_text() == "a,b\n"
   assert (out / "calc.xlsx").read_bytes() == b"TEMPLATE"  # the task's template wins
   import openpyxl
-  ws = openpyxl.load_workbook(out / "reg.xlsx")["Register"]
+  ws = openpyxl.load_workbook(out / "constraint_register.xlsx")["Register"]
   assert [c.value for c in ws[1]] == ["req_id", "clause"]
   assert (out / "plan.dxf").stat().st_size > 0
   done = json.loads(rec.read_text())
@@ -308,12 +308,12 @@ def test_placeholder_paths_take_the_real_folder(tmp_path):
   sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
   from test_pipeline import FakeSession
   zip_ = "/filesystem/t/output/submission.zip"
-  c = [{"path": zip_, "includes": ["reg.xlsx", "plan.json"]}, {"path": "reg.xlsx", "in": zip_},
+  c = [{"path": zip_, "includes": ["constraint_register.xlsx", "plan.json"]}, {"path": "constraint_register.xlsx", "in": zip_},
        {"path": "plan.json", "in": zip_}]
-  recon = [{"path": "/filesystem/.../output/submission.zip", "includes": ["reg.xlsx", "plan.json"]},
-           {"path": "/filesystem/.../output/reg.xlsx"}]
+  recon = [{"path": "/filesystem/.../output/submission.zip", "includes": ["constraint_register.xlsx", "plan.json"]},
+           {"path": "/filesystem/.../output/constraint_register.xlsx"}]
   p = harness.Pipeline(FakeSession(str(tmp_path)))
   p.apply_deliverables(contract.merge(c, recon))
   assert all("..." not in k for k in p.includes) and all("..." not in x for x in p.paths)
-  assert p.register_files() == [f"/filesystem/t/output/reg.xlsx"]
+  assert p.register_files() == ["/filesystem/t/output/constraint_register.xlsx"]
   assert harness.placeholder_path("/filesystem/.../output/x") and not harness.placeholder_path("/a/b..c/x")
