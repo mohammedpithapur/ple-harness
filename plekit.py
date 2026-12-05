@@ -283,6 +283,9 @@ OPS = {"<=": lambda a, b: a <= b, "<": lambda a, b: a < b, ">=": lambda a, b: a 
        ">": lambda a, b: a > b, "==": lambda a, b: abs(a - b) <= 1e-9 * max(1, abs(b))}
 
 
+MARGIN = float(os.environ.get("PLE_MARGIN", "0.03"))
+
+
 def check(req_id: str, actual, op: str, limit, unit: str = "", actual_unit: str = "", tol: float = 0.0):
   """One requirement check, printed as 'PASS <id> ...' or 'FAIL <id> ...'.
   actual must come from a deliverable (cell / csv_value / csv_column), not a literal:
@@ -302,6 +305,12 @@ def check(req_id: str, actual, op: str, limit, unit: str = "", actual_unit: str 
         bad.append(f"{v.origin}={a:g}")
     status = "PASS" if not bad else "FAIL"
     detail = f"{len(values)} value(s) {op} {lim:g} {unit}".strip() + (f"; violations: {bad[:5]}" if bad else "")
+    if not bad and op in ("<=", "<", ">=", ">") and lim:
+      # design margin (flag only): a pass within 3% of the limit can flip on the grader's own
+      # recomputation or rounding; say so, the model decides (exact-value limits are not flagged)
+      worst = min(abs(lim - convert(float(v), actual_unit or unit, unit or actual_unit)) / abs(lim) for v in values)
+      if worst < MARGIN:
+        detail += f"; THIN MARGIN {worst:.1%} (under {MARGIN:.0%}: recheck inputs and rounding, add margin if cheap)"
   results = _load(RESULTS, {})
   results[req_id] = {"status": status, "detail": detail}
   _save(RESULTS, results)

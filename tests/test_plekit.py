@@ -168,3 +168,12 @@ def test_register_notes_are_refused_and_linted(kit, tmp_path):
   out = subprocess.run([sys.executable, str(tmp_path / "lint.py"), _j.dumps([str(p)])], capture_output=True, text=True).stdout
   probs = _j.loads(out.rsplit("LINT", 1)[1])
   assert any(x.startswith("[HARD]") and "3 of 4 rows" in x for x in probs), probs
+
+
+def test_thin_margin_flag(kit, tmp_path, capsys):
+  f = tmp_path / "s.csv"; f.write_text("circuit,vd\nF1,2.95\nF2,2.0\n")
+  assert kit.check("H1", kit.csv_column(str(f), "vd"), "<=", 3, "%")
+  assert "THIN MARGIN" in capsys.readouterr().out
+  f.write_text("circuit,vd\nF1,2.5\n")
+  kit.check("H1", kit.csv_column(str(f), "vd"), "<=", 3, "%")
+  assert "THIN" not in capsys.readouterr().out
