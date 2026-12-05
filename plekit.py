@@ -297,6 +297,21 @@ def check(req_id: str, actual, op: str, limit, unit: str = "", actual_unit: str 
   return status == "PASS"
 
 
+def check_read(req_id: str, read, op: str, limit, unit: str = "", actual_unit: str = "", tol: float = 0.0):
+  """Like check(), but read() fetches the delivered value(s) and a value that cannot be
+  read yet (empty file, missing row) is a FAIL, not a crash: checks can be written
+  before the deliverables exist and run at every stage."""
+  try:
+    actual = read()
+  except Exception as exc:  # the deliverable does not hold the value (yet)
+    results = _load(RESULTS, {})
+    results[req_id] = {"status": "FAIL", "detail": f"cannot read the delivered value: {type(exc).__name__}: {exc}"[:300]}
+    _save(RESULTS, results)
+    print(f"FAIL {req_id}: cannot read the delivered value: {type(exc).__name__}: {str(exc)[:200]}")
+    return False
+  return check(req_id, actual, op, limit, unit, actual_unit, tol)
+
+
 def summary() -> str:
   """Counts of PASS/FAIL, and HARD requirements that have no check yet."""
   results = _load(RESULTS, {})
@@ -311,4 +326,4 @@ def summary() -> str:
 
 
 __all__ = ["fact_set", "fact_get", "facts_all", "add_requirement", "requirements", "write_register",
-           "Value", "cell", "csv_value", "csv_column", "convert", "check", "summary"]
+           "Value", "cell", "csv_value", "csv_column", "convert", "check", "check_read", "summary"]

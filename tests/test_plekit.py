@@ -105,3 +105,21 @@ def test_installed_in_container_and_contract_file(tmp_path, monkeypatch):
                        capture_output=True, text=True, env=env)
   assert "wrote 1" in out.stdout, out.stderr
   assert (root / "output" / "constraint_register.csv").read_text().splitlines()[0] == "id,document,clause,requirement,value"
+
+
+def test_check_read_and_lenient_detection(kit, tmp_path, monkeypatch):
+  import asyncio, subprocess
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  import harness
+  from test_pipeline import FakeSession
+  sched = tmp_path / "wire_schedule.csv"; sched.write_text("circuit,vd_pct\n")  # skeleton: header only
+  assert not kit.check_read("H1", lambda: kit.csv_value(str(sched), "F1", "vd_pct"), "<=", 3, "%")  # FAIL, no crash
+  monkeypatch.setattr(harness, "WORK", kit.WORK)
+  open(os.path.join(kit.WORK, "plekit.py"), "w").write(harness.PLEKIT)
+  open(os.path.join(kit.WORK, "checks.py"), "w").write(
+      "import sys; sys.path.insert(0, '.'); from plekit import *\n"
+      f"check_read('H1', lambda: csv_value({str(sched)!r}, 'F1', 'vd_pct'), '<=', 3, '%')\n"
+      "check_read('H2', lambda: Value(1, 'made up'), '<=', 3)\n"
+      "summary()\n")
+  p = harness.Pipeline(FakeSession(str(tmp_path)))
+  assert asyncio.run(p.lenient_checks()) == ["H2"]

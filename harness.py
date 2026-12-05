@@ -756,6 +756,21 @@ try:
 except OSError:
   REQSCAN = ""
 
+CHECKS_FIRST = COMMON + """
+
+THIS STEP: WRITE THE ACCEPTANCE CHECKS NOW, before any design work, from the constraint register (and {work}/register.json \
+when present), not from any design. Write {work}/checks.py: for EVERY HARD requirement one check_read(req_id, lambda: \
+<read the delivered value>, op, limit, unit) from {work}/plekit.py, where the lambda reads the value from the deliverable \
+file and column/cell that will hold it (cell(path, sheet, row_key, column), csv_value(path, row_key, column) or \
+csv_column(path, column) for 'every row' requirements); add checks for important SOFT requirements too. The deliverables \
+are still empty starting files, so every check must FAIL now; a check that passes now cannot detect anything. End the \
+script with summary(). Run it once to see it fail cleanly (no crash), then reply with one line."""
+
+KEEP_CHECKS = """
+
+{work}/checks.py ALREADY EXISTS: it was written from the constraint register before the design, one check per HARD \
+requirement. Keep every existing check exactly; you may add checks, never delete, loosen or skip one."""
+
 REGSCAN_NOTE = """
 
 CANDIDATES (found by code in every project document, superseded ones flagged in {work}/doc_index.json): {work}/candidates.json \
@@ -785,6 +800,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_WEIGHTED    share build time by each file's described size, not equally
 #   PLE_REGSHEET    a register sheet inside a workbook is a register target
 #   PLE_ANYTIME     packages write and run a build script early, then refine (E12)
+#   PLE_CHECKSFIRST checks.py from the register before the build, mutation-tested on the skeleton
 #   PLE_REGSCAN     reqscan candidates before the register step; every candidate gets a decision
 #   PLE_KIT         plekit helpers (facts store, validated register, bound checks) + prompt note
 #   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
@@ -842,6 +858,7 @@ class Pipeline:
     self.fatal = ""  # set when the model endpoint is permanently unusable
     self.contract: list[dict[str, Any]] = []  # deliverables read from the instruction by code
     self.candidates = 0  # requirement candidates found by reqscan
+    self.checks_written = False  # checks.py written from the register before the build
 
   def at(self, fraction: float) -> float:
     return self.start + self.total * fraction
@@ -1543,7 +1560,7 @@ class Pipeline:
         )
       self.asked_checks = False
       verdict = await self.phase(
-          f"verify{n}", VERIFY, context,
+          f"verify{n}", VERIFY + (KEEP_CHECKS if self.checks_written else ""), context,
           time.monotonic() + remaining * 0.4, read_only=True,
           complete=self.verdict_complete,
       )
@@ -1633,6 +1650,35 @@ class Pipeline:
     await self.log(f"tools: {name} {'installed' if ok else 'not installed'}")
     return ok
 
+  async def lenient_checks(self) -> list[str]:
+    """IDs of checks that PASS right now (run while the deliverables are skeletons)."""
+    out = await self.session.exec(
+        f"cd {WORK} && timeout {CHECKS_SEC} python3 checks.py 2>&1 | grep '^PASS' | head -40", CHECKS_SEC + 30)
+    ids = [l.split()[1].rstrip(":") for l in (out.get("output") or "").splitlines()
+           if l.startswith("PASS") and len(l.split()) > 1]
+    return [x for x in ids if x]
+
+  async def checks_first(self) -> None:
+    """checks.py from the register before the build, then a mutation test: run it while
+    every deliverable is still a skeleton; a check that passes now is lenient."""
+    async def done(answer: str) -> str | None:
+      fails = await self.run_checks()
+      if fails is None:
+        return f"{WORK}/checks.py does not exist yet"
+      lenient = await self.lenient_checks()
+      await self.log(f"checks-first: {len(fails)} FAIL on the skeleton, lenient: {lenient}")
+      if lenient:
+        return (f"these checks PASS while every deliverable is still an empty starting file, so they cannot detect a"
+                f" wrong delivery: {lenient}. Rewrite each to read the delivered value with check_read(...)")
+      return None
+    self.checks_written = True
+    await self.phase(
+        "checks-first", CHECKS_FIRST,
+        self.task() + section("RECONNAISSANCE BRIEF", self.brief)
+        + section("REGISTER FILE(S)", "\n".join(self.register_files())),
+        time.monotonic() + min(900.0, 0.07 * self.total), complete=done,
+    )
+
   def task_root(self) -> str:
     """The task's own folder: the parent of the output folder of a known archive, else the workdir."""
     for p in self.paths:
@@ -1705,6 +1751,8 @@ class Pipeline:
       # register is spliced into a saved full package and graded offline)
       await self.sync_archives()
       return self.brief or "register probe"
+    if flag("PLE_CHECKSFIRST") and PLEKIT and flag("PLE_KIT") and targets:
+      await self.checks_first()
     # 2. build: in small timed work packages when the brief names the files
     # to produce, else as one step
     members = self.member_files()
