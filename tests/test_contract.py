@@ -317,3 +317,21 @@ def test_placeholder_paths_take_the_real_folder(tmp_path):
   assert all("..." not in k for k in p.includes) and all("..." not in x for x in p.paths)
   assert p.register_files() == ["/filesystem/t/output/constraint_register.xlsx"]
   assert harness.placeholder_path("/filesystem/.../output/x") and not harness.placeholder_path("/a/b..c/x")
+
+
+def test_dry_run_layout():
+  assert harness.dry_run_layout("python3 output/solution.py [output/model.ifc]", "/x/output/solution.py") == (
+      "python3 output/solution.py output/model.ifc", "output/solution.py")
+  assert harness.dry_run_layout("python3 solution.py", "/x/output/solution.py") == ("python3 solution.py", "solution.py")
+
+
+def test_dry_run_finds_script_where_command_expects(tmp_path):
+  import asyncio
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  out = tmp_path / "output"; out.mkdir()
+  (out / "solution.py").write_text("import sys\nopen(sys.argv[1] if len(sys.argv) > 1 else 'output/model.ifc','w').write('x')\n")
+  p = harness.Pipeline(FakeSession(str(tmp_path)))
+  p.paths = [str(out / "solution.py")]
+  p.runs = {str(out / "solution.py"): "python3 output/solution.py [output/model.ifc]"}
+  assert asyncio.run(p.dry_runs()) == []

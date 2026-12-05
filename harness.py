@@ -662,6 +662,19 @@ print("UNTOUCHED " + json.dumps(left))
 """
 
 
+def dry_run_layout(cmd: str, path: str) -> tuple[str, str]:
+  """The grader's command with optional-argument brackets removed ('[output/model.ifc]'
+  is notation, not an argument), and where the script must sit relative to the run
+  folder for that command to find it (hard1 data-hall: 'python3 output/solution.py'
+  ran against a copy at the folder root and reported a working script as crashing)."""
+  cmd = re.sub(r"\[([^\[\]]*)\]", r"\1", cmd)
+  name = os.path.basename(path)
+  for tok in shlex.split(cmd) if cmd.strip() else []:
+    if os.path.basename(tok) == name and not tok.startswith("/"):
+      return cmd, os.path.normpath(tok)
+  return cmd, name
+
+
 def placeholder_path(path: str) -> bool:
   """A path the model wrote with an elision or a placeholder in it (hard1:
   '/filesystem/.../output/...' made a folder named '...'; '<submission.zip>')."""
@@ -1352,9 +1365,11 @@ class Pipeline:
         runs[path] = f"python3 {os.path.basename(path)}"
     for path, cmd in runs.items():
       assumed = path not in self.runs
+      cmd, place = dry_run_layout(cmd, path)
       script = (
           f"test -s {shlex.quote(path)} || exit 0; D=$(mktemp -d) &&"
-          f" cp {shlex.quote(path)} \"$D/\" && cd \"$D\" && mkdir -p output &&"
+          f" mkdir -p \"$D/{os.path.dirname(place) or '.'}\" &&"
+          f" cp {shlex.quote(path)} \"$D/{place}\" && cd \"$D\" && mkdir -p output &&"
           f" timeout {CHECKS_SEC} sh -c {shlex.quote(cmd)} > out.txt 2>&1;"
           " echo \"EXIT=$?\"; tail -n 15 out.txt; rm -rf \"$D\""
       )
