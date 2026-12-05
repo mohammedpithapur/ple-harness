@@ -274,3 +274,31 @@ Write `output/submission.zip` with it.
   got = {d["path"]: d for d in contract.compile_contract(text)}
   assert got["lateral.xlsx"]["sheets"] == {"DeckZones": ["zone_id", "deck_code", "area_sf"],
                                             "ChordSchedule": ["chord_id", "section_code", "cost_usd"]}
+
+
+def test_placeholder_in_and_pattern_names():
+  zip_ = "/filesystem/t/output/submission.zip"
+  c = [{"path": zip_, "includes": ["CT_SCHEDULE_P.dxf", "CT_CALC_P.xlsx", "constraint_register.csv"]},
+       {"path": "CT_SCHEDULE_P.dxf", "in": zip_}, {"path": "CT_CALC_P.xlsx", "in": zip_},
+       {"path": "constraint_register.csv", "in": zip_, "columns": ["id"]}]
+  recon = [{"path": zip_}, {"path": "CT_SCHEDULE_CUP.dxf", "in": "<submission.zip>"},
+           {"path": "CT_SCHEDULE_LAB.dxf", "in": "<submission.zip>"},
+           {"path": "CT_CALC_CUP.xlsx", "in": "<submission.zip>"},
+           {"path": "constraint_register.csv", "in": "<submission.zip>"}]
+  merged = harness.resolve_in(contract.merge(c, recon))
+  names = {d["path"] for d in merged if d.get("in")}
+  assert names == {"CT_SCHEDULE_CUP.dxf", "CT_SCHEDULE_LAB.dxf", "CT_CALC_CUP.xlsx", "constraint_register.csv"}
+  assert all(d["in"] == zip_ for d in merged if d.get("in"))
+
+
+def test_pattern_names_leave_includes(tmp_path):
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  zip_ = "/filesystem/t/output/submission.zip"
+  c = [{"path": zip_, "includes": ["CT_SCHEDULE_P.dxf", "constraint_register.csv"]},
+       {"path": "CT_SCHEDULE_P.dxf", "in": zip_}, {"path": "constraint_register.csv", "in": zip_}]
+  recon = [{"path": zip_}, {"path": "CT_SCHEDULE_CUP.dxf", "in": "<submission.zip>"}]
+  p = harness.Pipeline(FakeSession(str(tmp_path)))
+  p.apply_deliverables(contract.merge(c, recon))
+  assert sorted(p.includes[zip_]) == ["CT_SCHEDULE_CUP.dxf", "constraint_register.csv"]
+  assert all("<" not in k for k in p.includes)

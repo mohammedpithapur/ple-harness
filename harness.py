@@ -662,6 +662,25 @@ print("UNTOUCHED " + json.dumps(left))
 """
 
 
+def resolve_in(listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+  """A member's "in" that is not a real path ("<submission.zip>", "submission.zip",
+  "the zip") points at the archive of that name: hard1 heat-rejection's recon wrote
+  "<submission.zip>" and the harness made a folder of that name."""
+  archives = [d["path"] for d in listed
+              if not d.get("in") and str(d.get("path", "")).rstrip("/").lower().endswith(ARCHIVE_EXT)]
+  out = []
+  for d in listed:
+    box = d.get("in")
+    if isinstance(box, str) and box.strip():
+      bare = box.strip().strip("<>`'\" ")
+      if not bare.startswith("/"):
+        same = [a for a in archives if os.path.basename(a.rstrip("/")) == os.path.basename(bare)]
+        if same or len(archives) == 1:
+          d = {**d, "in": (same or archives)[0]}
+    out.append(d)
+  return out
+
+
 def deliverables(brief: str, workdir: str = "/") -> list[dict[str, Any]]:
   """The deliverables the brief lists as JSON, read leniently: fenced or bare,
   a list or {"deliverables": [...]}, "path" or "file", absolute or relative."""
@@ -898,6 +917,7 @@ class Pipeline:
 
   def apply_deliverables(self, listed: list[dict[str, Any]]) -> None:
     """Paths, archive members, specs and run commands from the brief's JSON."""
+    listed = resolve_in(listed)
     self.includes = {
         archive_key(d["path"]): [os.path.basename(n.strip().rstrip("/")) for n in d["includes"]
                                  if isinstance(n, str) and n.strip()]

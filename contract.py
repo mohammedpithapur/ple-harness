@@ -143,6 +143,19 @@ def merge(contract: list[dict[str, Any]], recon: list[dict[str, Any]]) -> list[d
   contract entries fill in what recon missed, and archive members are united."""
   def key(d):
     return d.get("path", "").rstrip("/").rsplit("/", 1)[-1]
+
+  def family(name):
+    stem, _, ext = name.rpartition(".")
+    return (stem.rsplit("_", 1)[0] if "_" in stem else None, ext.lower())
+
+  # a contract name like CT_SCHEDULE_P.dxf that recon instantiated per item
+  # (CT_SCHEDULE_CUP.dxf, CT_SCHEDULE_LAB.dxf): the contract name was a pattern
+  recon_names = {key(d) for d in recon}
+  dropped = {key(d) for d in contract
+             if d.get("in") and key(d) not in recon_names
+             and any(family(key(d)) == family(r) and family(r)[0] for r in recon_names)}
+  contract = [{**d, "includes": [n for n in d["includes"] if n not in dropped]} if d.get("includes") else d
+              for d in contract if key(d) not in dropped]
   by = {key(d): dict(d) for d in contract}
   for d in recon:
     k = key(d)
