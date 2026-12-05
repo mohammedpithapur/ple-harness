@@ -6,7 +6,7 @@ so the official graders can score the new register against otherwise identical w
 
 PROBE_RUN: a run with PLE_STOP_AFTER=register; BASE_RUN: a finished full run of the
 same tasks; ENTRY_DIR: the dev entry (submission.yaml); OUT_ENTRY: a new folder that
-gets submission.yaml plus artifacts/ ready for `eval/run.py OUT_ENTRY --artifacts OUT_ENTRY`.
+gets submission.yaml plus artifacts/ ready for `eval/run.py --artifacts OUT_ENTRY`.
 Never reads graders or reference answers: only the two runs' own deliverables.
 """
 import io, os, shutil, sys, zipfile
