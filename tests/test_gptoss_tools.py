@@ -148,3 +148,35 @@ def test_soft_watchdog_nudges_pauses_and_resumes(tmp_path):
       await agent.run_tool("bash", {"command": "echo look"})
     assert not agent.locked
   asyncio.run(go())
+
+
+def test_pokayoke_refuses_stray_output_files(tmp_path):
+  import asyncio, os, sys
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  import serve
+  out = tmp_path / "proj" / "output"; out.mkdir(parents=True)
+  agent = serve.Agent(FakeSession(str(tmp_path)), system="s", user="u")
+  agent.outputs = {str(out / "calc.csv")}
+  async def go():
+    bad = await agent.run_tool("write_file", {"path": str(out / "scratch.py"), "content": "x"})
+    ok = await agent.run_tool("write_file", {"path": str(out / "calc.csv"), "content": "a\n"})
+    work = await agent.run_tool("write_file", {"path": str(tmp_path / "work" / "s.py"), "content": "x"})
+    return bad, ok, work
+  bad, ok, work = asyncio.run(go())
+  assert bad.startswith("error:") and "calc.csv" in bad
+  assert not ok.startswith("error") and not work.startswith("error")
+  assert not (out / "scratch.py").exists()
+
+
+def test_pokayoke_allows_same_name_and_folder_deliverables(tmp_path):
+  import asyncio, os, sys
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  import serve
+  out = tmp_path / "output"; (out / "figs").mkdir(parents=True)
+  agent = serve.Agent(FakeSession(str(tmp_path)), system="s", user="u")
+  agent.outputs = {"/other/root/output/calc.csv", str(out / "figs")}
+  r1 = asyncio.run(agent.run_tool("write_file", {"path": str(out / "calc.csv"), "content": "a\n"}))
+  r2 = asyncio.run(agent.run_tool("write_file", {"path": str(out / "figs" / "f1.svg"), "content": "<svg/>"}))
+  assert not r1.startswith("error") and not r2.startswith("error")

@@ -386,3 +386,15 @@ def test_keep_best_rolls_back(tmp_path, monkeypatch):
     await p.keep_best("fix0")           # 5 defects: roll back
   asyncio.run(go())
   assert (out / "calc.csv").read_text() == "good\n" and p.best_defects == 2
+
+
+def test_trace_flags_hard_rows_without_bound_checks(tmp_path):
+  work = tmp_path / "work"; work.mkdir()
+  reg = tmp_path / "constraint_register.csv"
+  reg.write_text("req_id,document,clause,requirement,value,unit,kind\n"
+                 "H1,UFC,3-4.2,vd shall not exceed,3,%,HARD\nH2,UFC,3-4.3,cover at least,600,mm,HARD\nS1,UFC,1,should,1,-,SOFT\n")
+  (work / "check_results.json").write_text(json.dumps({"H1": {"status": "PASS", "detail": "1 value(s) <= 3 %"}}))
+  script = tmp_path / "t.py"; script.write_text(harness.TRACE)
+  out = subprocess.run([sys.executable, str(script), str(work), json.dumps([str(reg)])], capture_output=True, text=True).stdout
+  probs = json.loads(out.rsplit("TRACE", 1)[1])
+  assert len(probs) == 1 and "1 of 2 HARD" in probs[0] and "'H2'" in probs[0] and "S1" not in probs[0]

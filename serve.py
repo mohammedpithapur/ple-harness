@@ -1095,6 +1095,9 @@ class Agent:
     # after WATCH_NUDGE tool calls with no deliverable change, reading paused after
     # WATCH_LOCK, resumed as soon as a deliverable changes (frame, full1: 43 reads, no write)
     self.watch: list[str] = []
+    # mistake-proofing (PLE_POKAYOKE): the write tools may create files in an output
+    # folder only at the exact deliverable / archive-member paths
+    self.outputs: set[str] = set()
     self.idle = 0
     self.snap: str | None = None
     self.locked = False
@@ -1932,6 +1935,14 @@ class Agent:
                 f" {self.idle} tool calls. Write what you have now to one of: "
                 + ", ".join(posixpath.basename(w) for w in self.watch[:6])
                 + " (or run a script that writes it); reading resumes as soon as a deliverable changes")
+      if self.outputs and name in ("write_file", "write_workbook", "edit_file"):
+        target = posixpath.normpath(str(args.get("path", "")))
+        known = target in self.outputs or posixpath.basename(target) in {posixpath.basename(o) for o in self.outputs} \
+            or any(target.startswith(o + "/") for o in self.outputs)
+        if "/output/" in target + "/" and not known:
+          names = ", ".join(sorted(posixpath.basename(o) for o in self.outputs)[:12])
+          return (f"error: {target} is not a deliverable. The output folder holds only the deliverables ({names});"
+                  " put scratch files and scripts in /tmp/ple_work")
       handler = {
           "bash": self.bash,
           "read_file": self.read_file,

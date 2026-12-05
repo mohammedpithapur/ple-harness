@@ -663,6 +663,56 @@ for path in json.loads(sys.argv[1]):
 print("LINT " + json.dumps(problems))
 """
 
+TRACE = r"""
+import csv, json, os, re, sys
+work, files = sys.argv[1], json.loads(sys.argv[2])
+def rows_of(path):
+    if path.lower().endswith(".csv"):
+        return [r for r in csv.reader(open(path, newline="", encoding="utf-8-sig"))]
+    import openpyxl
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True); best = []
+    for ws in wb.worksheets:
+        rows = [[("" if c is None else str(c)) for c in r] for r in ws.iter_rows(values_only=True)]
+        head = " ".join(rows[0]).lower() if rows else ""
+        if "clause" in head or "requirement" in head:
+            return rows
+        if len(rows) > len(best): best = rows
+    return best
+hard = []
+reg = os.path.join(work, "register.json")
+if os.path.exists(reg):
+    hard = [r["req_id"] for r in json.load(open(reg)) if str(r.get("kind", "")).upper() == "HARD"]
+else:
+    for path in files:
+        try:
+            rows = [r for r in rows_of(path) if any(str(c).strip() for c in r)]
+        except Exception:
+            continue
+        if not rows: continue
+        head = [str(c).strip().lower() for c in rows[0]]
+        idc = next((i for i, h in enumerate(head) if h in ("id", "req_id", "requirement id", "req id", "ref") or h.endswith(" id")), None)
+        kc = next((i for i, h in enumerate(head) if any(k in h for k in ("kind", "type", "class", "hard", "category", "severity"))), None)
+        for r in rows[1:]:
+            rid = str(r[idc]).strip() if idc is not None and idc < len(r) else ""
+            kind = str(r[kc]).strip().upper() if kc is not None and kc < len(r) else ""
+            if rid and (kind.startswith("HARD") or (kc is None and re.match(r"^H\d", rid))):
+                hard.append(rid)
+problems = []
+if hard:
+    res = {}
+    try:
+        res = json.load(open(os.path.join(work, "check_results.json")))
+    except Exception:
+        pass
+    none = [h for h in hard if h not in res]
+    unbound = [h for h in hard if h in res and "UNBOUND" in str(res[h].get("detail", ""))]
+    if none or unbound:
+        problems.append(f"[HARD] traceability: {len(none) + len(unbound)} of {len(hard)} HARD requirements have no check"
+                        f" that reads the delivered value: no check {none[:15]}, literal values {unbound[:15]}."
+                        f" Add check_read(<id>, lambda: <read the deliverable>, op, limit, unit) to {work}/checks.py for each")
+print("TRACE " + json.dumps(problems))
+"""
+
 UNTOUCHED = r"""
 import hashlib, json, os, sys
 try:
@@ -814,6 +864,8 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_WEIGHTED    share build time by each file's described size, not equally
 #   PLE_REGSHEET    a register sheet inside a workbook is a register target
 #   PLE_ANYTIME     packages write and run a build script early, then refine (E12)
+#   PLE_POKAYOKE    write tools refuse new files in an output folder that are not deliverables
+#   PLE_TRACE       gate: every HARD register row needs a check bound to the delivered value
 #   PLE_WATCHDOG    soft watchdog in writing phases: nudge after 25 calls with no deliverable change, pause reading at 50
 #   PLE_ROLLBACK    keep the package with the fewest defects; roll back steps that made it worse
 #   PLE_CHECKSFIRST checks.py from the register before the build, mutation-tested on the skeleton
@@ -997,6 +1049,9 @@ class Pipeline:
     )
     if flag("PLE_WRITECHECK"):
       agent.expect = self.expectations()
+    if flag("PLE_POKAYOKE") and self.paths:
+      agent.outputs = {os.path.normpath(p.rstrip("/")) for p in
+                       [*self.paths, *self.member_files(), *self.register_files()]}
     if flag("PLE_WATCHDOG") and not read_only and name.startswith(WRITING_PHASES):
       agent.watch = list(dict.fromkeys([p.rstrip("/") for p in self.paths] + self.member_files()))
     self.last = (agent, phase)
@@ -1406,7 +1461,8 @@ class Pipeline:
         f"[MISSING] {p} is still the empty starting file the harness wrote: fill it with the real content"
         for p in await self.untouched()
     ]
-    return problems + stale + await self.placeholders() + await self.lint_register() + await self.dry_runs()
+    return (problems + stale + await self.placeholders() + await self.lint_register() + await self.trace()
+            + await self.dry_runs())
 
   async def placeholders(self) -> list[str]:
     """Placeholder text left in any deliverable (TBD, TODO, n/a, [insert ...])."""
@@ -1437,6 +1493,20 @@ class Pipeline:
     try:
       out = (await self.session.exec(command, 120)).get("output") or ""
       return json.loads(out.rsplit("LINT", 1)[1].strip()) if "LINT" in out else []
+    except Exception:  # pylint: disable=broad-except
+      return []
+
+  async def trace(self) -> list[str]:
+    """Traceability (PLE_TRACE): every HARD requirement in the register has a check that
+    reads the delivered value (systems engineering: requirement -> check -> deliverable)."""
+    if not flag("PLE_TRACE"):
+      return []
+    files = [t for t in self.register_files() if t.lower().endswith((".csv", ".xlsx", ".xlsm"))]
+    command = (f"cat > {WORK}/trace.py <<'PLE_TRACE'\n{TRACE}\nPLE_TRACE\n"
+               f"python3 {WORK}/trace.py {shlex.quote(WORK)} {shlex.quote(json.dumps(files))}")
+    try:
+      out = (await self.session.exec(command, 120)).get("output") or ""
+      return json.loads(out.rsplit("TRACE", 1)[1].strip()) if "TRACE " in out else []
     except Exception:  # pylint: disable=broad-except
       return []
 
