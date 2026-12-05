@@ -27,20 +27,20 @@ def test_facts(kit):
 
 
 def test_register_validation_and_columns(kit, tmp_path):
-  kit.add_requirement("H1", "UFC 3-520-01", "3-4.2", "feeder voltage drop", 3, "%", "HARD", "feeders")
+  kit.add_requirement("H1", "UFC 3-520-01", "3-4.2", "feeder voltage drop shall not exceed", 3, "%", "HARD", "feeders")
   for bad in [dict(clause="3-4.2; 3-4.3"), dict(document="TBD"), dict(value="2 3 5"), dict(kind="maybe")]:
     args = dict(req_id="H2", document="UFC", clause="1.2", requirement="x", value=1, kind="HARD") | bad
     with pytest.raises(ValueError):
       kit.add_requirement(**args)
   json.dump(["Owner Std Rev A"], open(os.path.join(kit.WORK, "superseded.json"), "w"))
   with pytest.raises(ValueError, match="superseded"):
-    kit.add_requirement("H3", "Owner Std Rev A", "4.1", "x", 1)
-  kit.add_requirement("H3", "Owner Std Rev A", "4.1", "x", 1, resolution="Rev A does not govern; Rev B used")
+    kit.add_requirement("H3", "Owner Std Rev A", "4.1", "x shall not exceed", 1)
+  kit.add_requirement("H3", "Owner Std Rev A", "4.1", "x shall not exceed", 1, resolution="Rev A does not govern; Rev B used")
   out = tmp_path / "constraint_register.csv"
   kit.write_register(str(out), columns=["id", "document", "clause", "requirement", "value", "items_bound"])
   rows = list(csv.reader(open(out)))
   assert rows[0] == ["id", "document", "clause", "requirement", "value", "items_bound"]
-  assert rows[1] == ["H1", "UFC 3-520-01", "3-4.2", "feeder voltage drop", "3", "feeders"]
+  assert rows[1] == ["H1", "UFC 3-520-01", "3-4.2", "feeder voltage drop shall not exceed", "3", "feeders"]
 
 
 def test_register_sheet_from_contract(kit, tmp_path):
@@ -60,8 +60,8 @@ def test_register_sheet_from_contract(kit, tmp_path):
 def test_checks_bound_units_and_summary(kit, tmp_path, capsys):
   sched = tmp_path / "wire_schedule.csv"
   sched.write_text("circuit,vd_pct,length_ft\nF1,2.1,120\nF2,3.4,300\n")
-  kit.add_requirement("H1", "UFC", "3-4.2", "feeder vd", 3, "%", "HARD")
-  kit.add_requirement("H2", "UFC", "3-4.3", "length", 100, "m", "HARD")
+  kit.add_requirement("H1", "UFC", "3-4.2", "feeder vd max", 3, "%", "HARD")
+  kit.add_requirement("H2", "UFC", "3-4.3", "length shall not exceed", 100, "m", "HARD")
   assert kit.check("H1", kit.csv_value(str(sched), "F1", "vd_pct"), "<=", 3, "%")
   assert not kit.check("H1", kit.csv_column(str(sched), "vd_pct"), "<=", 3, "%")
   assert "F2" not in capsys.readouterr().out or True
@@ -98,7 +98,7 @@ def test_installed_in_container_and_contract_file(tmp_path, monkeypatch):
     await p.write_skeleton()
   asyncio.run(go())
   script = ("import sys; sys.path.insert(0, sys.argv[1]); from plekit import *\n"
-            "add_requirement('H1','UFC 3-520-01','3-4.2','feeder vd',3,'%')\n"
+            "add_requirement('H1','UFC 3-520-01','3-4.2','feeder vd max',3,'%')\n"
             "print(write_register(sys.argv[2]))\n")
   env = dict(os.environ, PLE_WORK=str(tmp_path / "work"))
   out = subprocess.run([sys.executable, "-c", script, str(tmp_path / "work"), str(root / "output" / "constraint_register.csv")],
@@ -151,3 +151,20 @@ def test_readers_and_writers(kit, tmp_path):
   msp = ezdxf.readfile(tmp_path / "s.dxf").modelspace()
   texts = [e.dxf.text for e in msp.query("TEXT")]
   assert "6 mm2" in texts and "4 mm2" not in texts and len(msp.query('LINE[layer=="BORDER"]')) == 1
+
+
+def test_register_notes_are_refused_and_linted(kit, tmp_path):
+  with pytest.raises(ValueError, match="input, assumption or note"):
+    kit.add_requirement("R1", "Criteria Rev2", "4.2", "Velocity pressure at roof deck elevation z = 28 ft", "q_h = 28.74", "psf")
+  kit.add_requirement("R2", "Criteria Rev2", "5.3", "Diaphragm deflection shall not exceed the allowable story drift", "0.5", "in")
+  import harness, subprocess, json as _j
+  notes = [["Criteria Rev2", "1. Scope", "Criteria Rev2 governs the lateral package", "-", "-"],
+           ["T-204", "12", "Transmittal lists Criteria Rev2 as current", "Rev2", "rev"],
+           ["TS-2026-02", "4", "Topographic factor over the footprint", "Kzt = 1.19", "-"],
+           ["Criteria Rev2", "5.3", "Deflection shall not exceed L/240", "L/240", "-"]]
+  p = tmp_path / "reg.csv"
+  p.write_text("document,clause,requirement,value,units\n" + "\n".join(",".join(r) for r in notes) + "\n")
+  (tmp_path / "lint.py").write_text(harness.REGISTER_LINT)
+  out = subprocess.run([sys.executable, str(tmp_path / "lint.py"), _j.dumps([str(p)])], capture_output=True, text=True).stdout
+  probs = _j.loads(out.rsplit("LINT", 1)[1])
+  assert any(x.startswith("[HARD]") and "3 of 4 rows" in x for x in probs), probs

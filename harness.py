@@ -244,9 +244,12 @@ THIS STEP: WRITE THE CONSTRAINT REGISTER DELIVERABLE NOW, before any design work
 specification names its file, sheet and columns; use exactly those. Read the governing documents and the task text, \
 and write one row per requirement that applies to the scope: an ID, the document as the task names it, the exact \
 clause or section number, what the requirement requires (state the limit, not just the topic), its value and unit, \
-and what it applies to, in the columns the specification names. Be thorough: the grader matches rows against its \
-own list of requirements, and a hard requirement missing from the register can void the design's credit; rows that \
-are relevant but not asked for do not hurt, while wrong citations do. Cite only clauses you have read. Write the \
+and what it applies to, in the columns the specification names. The grader matches rows against its own list \
+of requirements: a hard requirement missing from the register loses credit, AND every row that does not match one of \
+its requirements counts as wrong; when fewer than 60% of rows are right the whole register, and the task's score, is \
+voided. So register requirements only (a limit, an obligation or a prohibition the design must meet, written with its \
+shall/must/maximum/minimum/not exceed), never inputs, assumptions, document revisions, scope notes or derived values \
+(those go in {work}/facts.json). Be thorough about requirements, strict about everything else. Cite only clauses you have read. Write the \
 file in its exact path (an archive member goes into the archive's folder; the harness packs it), reopen it to check \
 it, note in {work}/notes.md what you registered, then reply with the file path and the number of rows."""
 
@@ -596,6 +599,8 @@ import csv, json, re, sys
 problems = []
 PLACE = re.compile(r"^(tbd|todo|n/?a|none|null|xxx|\?+|-+|placeholder)$", re.I)
 CLAUSE = re.compile(r"(?:§|\bsec(?:tion)?\.?|\bclause|\btable|\barticle|\bart\.|\bpara(?:graph)?|\bitem|\bsheet)?\s*[A-Z]?\d+(?:\.\d+)+[a-z]?|\b(?:table|article|section|clause)\s+[\w.\-]+", re.I)
+ACTS = re.compile(r"\b(shall|must|required|requires?|is to be|are to be|not (?:to )?exceed|exceed|maximum|minimum|max|min|at least|no (?:more|less|greater) than|not (?:more|less|greater) than|limit(?:ed|s)?|in no case|prohibited|permitted|allowable|allowed|design(?:ed)? for|comply|compliance|governs? the design|need(?:s|ed)? to|may not|must not|shall not)\b|≤|≥|<=|>=|(?<![-\w])[<>](?!\w)", re.I)
+
 def rows_of(path):
     if path.lower().endswith(".csv"):
         with open(path, newline="", encoding="utf-8", errors="replace") as fh:
@@ -624,7 +629,7 @@ for path in json.loads(sys.argv[1]):
     if len(body) == 0:
         problems.append(f"[MISSING] register {path} has a header but no rows")
         continue
-    seen, bad = set(), []
+    seen, bad, notes = set(), [], []
     for n, r in enumerate(body, start=2):
         cell = lambda i: (str(r[i]).strip() if i is not None and i < len(r) else "")
         why = []
@@ -638,6 +643,8 @@ for path in json.loads(sys.argv[1]):
             why.append("lists several values (one requirement per row)")
         if req is not None and (not cell(req) or PLACE.match(cell(req))):
             why.append("no requirement text")
+        if req is not None and cell(req) and not PLACE.match(cell(req)) and not ACTS.search(cell(req) + " " + cell(val)):
+            notes.append(n)
         key = tuple(c.strip().lower() for c in r)
         if key in seen:
             why.append("duplicate row")
@@ -648,6 +655,11 @@ for path in json.loads(sys.argv[1]):
         share = len(bad) / len(body)
         problems.append(f"[CHECK] register {path}: {len(bad)} of {len(body)} rows break the one-requirement-per-row"
                         f" rule or lack a source ({share:.0%}; graders score register precision): " + "; ".join(bad[:12]))
+    if notes and len(notes) / len(body) > 0.25:
+        problems.append(f"[HARD] register {path}: {len(notes)} of {len(body)} rows read as inputs, assumptions or notes,"
+                        f" not requirements (no shall/must/limit/maximum/minimum/not exceed): rows {notes[:20]}. The grader"
+                        " counts each as wrong and voids the whole task below 60% precision: move them to facts.json"
+                        " and keep only requirements")
 print("LINT " + json.dumps(problems))
 """
 

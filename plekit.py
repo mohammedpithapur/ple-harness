@@ -80,6 +80,12 @@ def _superseded() -> list[str]:
   return [s.lower() for s in _load(SUPERSEDED, [])]
 
 
+# words that make a row a requirement (a limit, an obligation, a prohibition) rather than an
+# input, assumption, document status or scope note; wind (full1): 50 of 57 such rows judged
+# wrong, register precision 0.12 < 0.6 floor, the whole task voided.
+ACTS = re.compile(r"\b(shall|must|required|requires?|is to be|are to be|not (?:to )?exceed|exceed|maximum|minimum|max|min|at least|no (?:more|less|greater) than|not (?:more|less|greater) than|limit(?:ed|s)?|in no case|prohibited|permitted|allowable|allowed|design(?:ed)? for|comply|compliance|governs? the design|need(?:s|ed)? to|may not|must not|shall not)\b|≤|≥|<=|>=|(?<![-\w])[<>](?!\w)", re.I)
+
+
 def add_requirement(req_id: str, document: str, clause: str, requirement: str, value="", unit: str = "",
                     kind: str = "HARD", applies_to: str = "", resolution: str = "", **extra):
   """Add one requirement row. Refuses rows the graders count against precision:
@@ -95,6 +101,10 @@ def add_requirement(req_id: str, document: str, clause: str, requirement: str, v
     problems.append("no requirement text")
   if len(re.findall(r"-?\d+(?:\.\d+)?", str(value))) > 2:
     problems.append("several values: one requirement per row")
+  if not ACTS.search(f"{requirement} {value}"):
+    problems.append("this reads as an input, assumption or note, not a requirement (no shall/must/limit/maximum/"
+                    "minimum/at least/not exceed/<=/>= ...): record it with fact_set instead; graders count"
+                    " non-requirement rows as wrong and void the task when under 60% of rows are right")
   if str(kind).upper() not in ("HARD", "SOFT"):
     problems.append("kind must be HARD or SOFT")
   doc = str(document).lower()
