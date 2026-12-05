@@ -302,3 +302,18 @@ def test_pattern_names_leave_includes(tmp_path):
   p.apply_deliverables(contract.merge(c, recon))
   assert sorted(p.includes[zip_]) == ["CT_SCHEDULE_CUP.dxf", "constraint_register.csv"]
   assert all("<" not in k for k in p.includes)
+
+
+def test_placeholder_paths_take_the_real_folder(tmp_path):
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  zip_ = "/filesystem/t/output/submission.zip"
+  c = [{"path": zip_, "includes": ["reg.xlsx", "plan.json"]}, {"path": "reg.xlsx", "in": zip_},
+       {"path": "plan.json", "in": zip_}]
+  recon = [{"path": "/filesystem/.../output/submission.zip", "includes": ["reg.xlsx", "plan.json"]},
+           {"path": "/filesystem/.../output/reg.xlsx"}]
+  p = harness.Pipeline(FakeSession(str(tmp_path)))
+  p.apply_deliverables(contract.merge(c, recon))
+  assert all("..." not in k for k in p.includes) and all("..." not in x for x in p.paths)
+  assert p.register_files() == [f"/filesystem/t/output/reg.xlsx"]
+  assert harness.placeholder_path("/filesystem/.../output/x") and not harness.placeholder_path("/a/b..c/x")

@@ -161,6 +161,8 @@ def merge(contract: list[dict[str, Any]], recon: list[dict[str, Any]]) -> list[d
     k = key(d)
     base = by.get(k, {})
     merged = {**base, **{x: v for x, v in d.items() if v}}
+    if base.get("path") and re.search(r"(^|/)\.{3,}(/|$)|[<>{}]", str(d.get("path", ""))):
+      merged["path"] = base["path"]  # recon wrote a placeholder path; keep the real one
     if base.get("includes") or d.get("includes"):
       merged["includes"] = list(dict.fromkeys((base.get("includes") or []) + (d.get("includes") or [])))
     if base.get("sheets") and d.get("sheets"):

@@ -662,10 +662,34 @@ print("UNTOUCHED " + json.dumps(left))
 """
 
 
+def placeholder_path(path: str) -> bool:
+  """A path the model wrote with an elision or a placeholder in it (hard1:
+  '/filesystem/.../output/...' made a folder named '...'; '<submission.zip>')."""
+  return bool(re.search(r"(^|/)\.{3,}(/|$)|[<>{}]|\u2026", path))
+
+
 def resolve_in(listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
   """A member's "in" that is not a real path ("<submission.zip>", "submission.zip",
   "the zip") points at the archive of that name: hard1 heat-rejection's recon wrote
   "<submission.zip>" and the harness made a folder of that name."""
+  # a path with a placeholder segment ("/filesystem/.../output/x", "<task>/output/x")
+  # takes the real folder of a deliverable with the same name, or of the archive
+  real = [d for d in listed if not placeholder_path(str(d.get("path", ""))) and str(d.get("path", "")).startswith("/")]
+  fixed = []
+  for d in listed:
+    path = str(d.get("path", ""))
+    if placeholder_path(path):
+      same = [r["path"] for r in real if os.path.basename(r["path"].rstrip("/")) == os.path.basename(path.rstrip("/"))]
+      if same:
+        d = {**d, "path": same[0]}
+      elif not d.get("in"):
+        boxes = [r["path"] for r in real if r["path"].rstrip("/").lower().endswith(ARCHIVE_EXT)]
+        if boxes:
+          d = {**d, "path": os.path.join(member_folder(boxes[0]), os.path.basename(path.rstrip("/")))}
+        else:
+          continue  # no real folder to put it in: leave it to the model, never make a folder named '...'
+    fixed.append(d)
+  listed = fixed
   archives = [d["path"] for d in listed
               if not d.get("in") and str(d.get("path", "")).rstrip("/").lower().endswith(ARCHIVE_EXT)]
   out = []
