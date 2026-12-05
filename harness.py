@@ -750,6 +750,23 @@ try:
 except OSError:
   PLEKIT = ""
 
+try:
+  with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "reqscan.py")) as _f:
+    REQSCAN = _f.read()
+except OSError:
+  REQSCAN = ""
+
+REGSCAN_NOTE = """
+
+CANDIDATES (found by code in every project document, superseded ones flagged in {work}/doc_index.json): {work}/candidates.json \
+holds {n} lines that look like requirements, each with an id, document, location, nearest clause and text. Decide EVERY \
+candidate, working through them in batches with a script: register each one that is a requirement on this scope (with \
+add_requirement, the exact clause, the value and unit, HARD unless the text makes it advisory), and record each decision in \
+{work}/decisions.json as {{"C0001": "H3", "C0002": "no: background, not a requirement", ...}}. Then look for requirements \
+the scan cannot see (drawing notes in images, requirements stated without numbers) and add those too. Finish with \
+write_register(<the register file>)."""
+
+
 KIT_NOTE = """
 
 HELPERS: {work}/plekit.py is a tested library for your scripts (import sys; sys.path.insert(0, "{work}"); from plekit import *):
@@ -768,6 +785,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_WEIGHTED    share build time by each file's described size, not equally
 #   PLE_REGSHEET    a register sheet inside a workbook is a register target
 #   PLE_ANYTIME     packages write and run a build script early, then refine (E12)
+#   PLE_REGSCAN     reqscan candidates before the register step; every candidate gets a decision
 #   PLE_KIT         plekit helpers (facts store, validated register, bound checks) + prompt note
 #   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
 #                   turns when no values had been computed)
@@ -823,6 +841,7 @@ class Pipeline:
     self.last: tuple[Any, Any] | None = None  # the latest phase's agent and session
     self.fatal = ""  # set when the model endpoint is permanently unusable
     self.contract: list[dict[str, Any]] = []  # deliverables read from the instruction by code
+    self.candidates = 0  # requirement candidates found by reqscan
 
   def at(self, fraction: float) -> float:
     return self.start + self.total * fraction
@@ -1175,8 +1194,19 @@ class Pipeline:
             if l.startswith("MISSING ")]
     stale = set(await self.untouched())
     gone += [t for t in targets if t in stale and t not in gone]
-    return ("the register file(s) " + ", ".join(gone)
-            + " do not exist yet or are still the empty starting file") if gone else None
+    if gone:
+      return ("the register file(s) " + ", ".join(gone)
+              + " do not exist yet or are still the empty starting file")
+    if self.candidates and flag("PLE_REGSCAN"):
+      out = await self.session.exec(
+          f"python3 -c \"import json; c=json.load(open('{WORK}/candidates.json'));"
+          f" d=json.load(open('{WORK}/decisions.json')) if __import__('os').path.exists('{WORK}/decisions.json') else {{}};"
+          f" left=[x['id'] for x in c if x['id'] not in d]; print('LEFT', len(left), ' '.join(left[:15]))\"", 30)
+      m = re.search(r"LEFT (\d+)(.*)", out.get("output") or "")
+      if m and int(m.group(1)) > 0.1 * self.candidates:
+        return (f"{m.group(1)} of {self.candidates} candidates in {WORK}/candidates.json have no decision in"
+                f" {WORK}/decisions.json yet (e.g.{m.group(2)})")
+    return None
 
   async def files_complete(self, answer: str) -> str | None:
     gone = await self.missing()
@@ -1567,6 +1597,8 @@ class Pipeline:
     """Writes drawkit.py and plekit.py (standard library + openpyxl) into the scratch folder."""
     if PLEKIT and flag("PLE_KIT"):
       await self.install_file("plekit.py", PLEKIT)
+    if REQSCAN and flag("PLE_REGSCAN"):
+      await self.install_file("reqscan.py", REQSCAN)
     try:
       if not DRAWKIT:
         raise OSError("drawkit.py missing from the harness")
@@ -1600,6 +1632,26 @@ class Pipeline:
       ok = False
     await self.log(f"tools: {name} {'installed' if ok else 'not installed'}")
     return ok
+
+  def task_root(self) -> str:
+    """The task's own folder: the parent of the output folder of a known archive, else the workdir."""
+    for p in self.paths:
+      if p.startswith("/") and "/output/" in p:
+        return p.split("/output/", 1)[0]
+    return self.workdir()
+
+  async def scan_requirements(self) -> str:
+    """Runs reqscan over the task's documents; returns the register note naming the count."""
+    try:
+      out = await self.session.exec(
+          f"cd {WORK} && timeout 600 python3 reqscan.py {shlex.quote(self.task_root())} {WORK} 600", 660)
+      text = out.get("output") or ""
+    except Exception:  # pylint: disable=broad-except
+      text = ""
+    m = re.search(r"REQSCAN (\d+) candidates", text)
+    await self.log(f"reqscan: {text.strip()[-300:] or 'did not run'}")
+    self.candidates = int(m.group(1)) if m else 0
+    return REGSCAN_NOTE.replace("{n}", str(self.candidates)) if self.candidates else ""
 
   async def write_contract_file(self) -> None:
     """Deliverable specs by file name, for plekit.write_register's exact columns."""
@@ -1641,8 +1693,9 @@ class Pipeline:
     targets = self.register_files()
     if targets:
       await self.log(f"register: {targets}")
+      scan_note = await self.scan_requirements() if flag("PLE_REGSCAN") else ""
       await self.phase(
-          "register", REGISTER,
+          "register", REGISTER + scan_note,
           self.task() + section("RECONNAISSANCE BRIEF", self.brief)
           + section("REGISTER FILE(S) TO WRITE", self.register_target_text(targets)),
           self.at(REGISTER_END), complete=self.register_complete,

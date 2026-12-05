@@ -1,0 +1,169 @@
+"""reqscan: find requirement candidates in a task's documents with code (no model calls).
+
+  python3 reqscan.py <project_root> <work_dir> [max_candidates]
+
+Writes <work>/candidates.json  [{id, doc, where, clause, text, score}]
+       <work>/doc_index.json   [{doc, kind, revision, superseded, why}]
+       <work>/superseded.json  [doc names judged superseded] (read by plekit.add_requirement)
+A candidate is a line or sentence with an obligation word (shall, must, required,
+not exceed, maximum, minimum, at least, no more than, limit) or a comparison with a
+number and a unit. Recall first: the model decides each candidate afterwards.
+"""
+import json
+import os
+import re
+import sys
+
+MODAL = re.compile(r"\b(shall|must|required|requires?|is to be|are to be|not (?:to )?exceed|maximum|minimum|"
+                   r"at least|no (?:more|less) than|not (?:more|less) than|limit(?:ed)?|in no case|prohibited|"
+                   r"permitted|allowable|design(?:ed)? for)\b", re.I)
+NUMUNIT = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)?\s*(%|percent|mm|cm|m\b|in\b|inch(?:es)?|ft|feet|kv|v\b|volts?|a\b|amps?|"
+                     r"kw|mw|kva|hp|psf|psi|ksi|kpa|mpa|kn|kips?|lbs?|plf|klf|mph|m/s|°[cf]|deg|hz|db|years?|hours?|"
+                     r"min(?:utes)?|ohm|kg|t\b|tons?|gpm|cfm|l/s|w/m|k·m/w|k-m/w)", re.I)
+COMPARE = re.compile(r"(≤|≥|<=|>=|\bup to\b|\bor less\b|\bor more\b|\bor greater\b|\bbelow\b|\babove\b)", re.I)
+CLAUSE_HEAD = re.compile(r"^\s*((?:\d+(?:\.\d+){1,4}[A-Za-z]?)|(?:[A-Z]\.\s)|(?:\d+-\d+(?:\.\d+)*)|"
+                         r"(?:(?:Section|Clause|Article|Table|Part)\s+[\w.\-]+))", re.I)
+SUPERSEDED_NAME = re.compile(r"(superseded|obsolete|void|withdrawn|old[_ -]|_old\b|archive)", re.I)
+SUPERSEDES_TEXT = re.compile(r"(supersedes?|superseded by|replaces|replaced by|no longer (?:valid|applies|governs)|"
+                             r"withdrawn|cancel+ed|void)\s+(?:the\s+)?([^.;\n]{3,80})", re.I)
+REV = re.compile(r"\b(?:rev(?:ision)?\.?\s*([A-Z0-9]{1,3})|r(\d{1,2})\b|(?:edition|ed\.)\s*(\d{4}))", re.I)
+SKIP_DIRS = {"output", ".git", "node_modules", "__pycache__", "tmp"}
+TEXT_EXT = (".md", ".txt", ".csv", ".json", ".yaml", ".yml")
+
+
+def lines_of(path):
+  """(where, text) pairs for one document; empty when unreadable."""
+  ext = os.path.splitext(path)[1].lower()
+  try:
+    if ext == ".pdf":
+      try:
+        import pdfplumber
+        with pdfplumber.open(path) as pdf:
+          for i, page in enumerate(pdf.pages[:400], start=1):
+            for l in (page.extract_text() or "").splitlines():
+              yield f"p{i}", l
+            for t in page.extract_tables() or []:
+              for row in t:
+                cells = [str(c).strip() for c in row if c]
+                if cells:
+                  yield f"p{i} table", " | ".join(cells)
+      except ImportError:
+        import subprocess
+        out = subprocess.run(["pdftotext", "-layout", path, "-"], capture_output=True, text=True, timeout=120).stdout
+        for i, page in enumerate(out.split("\f"), start=1):
+          for l in page.splitlines():
+            yield f"p{i}", l
+    elif ext == ".docx":
+      import docx
+      d = docx.Document(path)
+      for i, p in enumerate(d.paragraphs, start=1):
+        yield f"para{i}", p.text
+      for ti, t in enumerate(d.tables, start=1):
+        for row in t.rows:
+          yield f"table{ti}", " | ".join(c.text.strip() for c in row.cells if c.text.strip())
+    elif ext in (".xlsx", ".xlsm"):
+      import openpyxl
+      wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+      for ws in wb.worksheets:
+        for n, row in enumerate(ws.iter_rows(values_only=True), start=1):
+          cells = [str(c).strip() for c in row if c not in (None, "")]
+          if cells:
+            yield f"{ws.title}!row{n}", " | ".join(cells)
+          if n > 3000:
+            break
+    elif ext == ".dxf":
+      import ezdxf
+      doc = ezdxf.readfile(path)
+      for e in doc.modelspace().query("TEXT MTEXT"):
+        txt = e.plain_text() if e.dxftype() == "MTEXT" else e.dxf.text
+        yield f"{e.dxftype()} layer {e.dxf.layer}", txt
+    elif ext in TEXT_EXT:
+      with open(path, encoding="utf-8", errors="replace") as fh:
+        for n, l in enumerate(fh, start=1):
+          yield f"line{n}", l.rstrip("\n")
+  except Exception as exc:  # unreadable file: say so once
+    yield "error", f"[unreadable: {type(exc).__name__}]"
+
+
+def score_of(text):
+  s = 0
+  if MODAL.search(text):
+    s += 2
+  if NUMUNIT.search(text):
+    s += 2
+  if COMPARE.search(text):
+    s += 1
+  return s
+
+
+def scan(root, max_candidates=600):
+  docs, cands = [], []
+  for base, dirs, files in os.walk(root):
+    dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+    for f in sorted(files):
+      path = os.path.join(base, f)
+      rel = os.path.relpath(path, root)
+      ext = os.path.splitext(f)[1].lower()
+      if ext not in (".pdf", ".docx", ".xlsx", ".xlsm", ".dxf") + TEXT_EXT:
+        continue
+      clause, head_text, superseded, why, rev = "", [], bool(SUPERSEDED_NAME.search(f)), [], None
+      if superseded:
+        why.append("file name")
+      m = REV.search(f)
+      if m:
+        rev = next(g for g in m.groups() if g)
+      for where, text in lines_of(path):
+        t = " ".join(str(text).split())
+        if not t:
+          continue
+        if len(head_text) < 60:
+          head_text.append(t)
+        h = CLAUSE_HEAD.match(t)
+        if h:
+          clause = h.group(1).strip().rstrip(".")
+        for sm in SUPERSEDES_TEXT.finditer(t):
+          why.append(f"{sm.group(1)} {sm.group(2).strip()}")
+        sc = score_of(t)
+        if sc >= 3 or (sc >= 2 and MODAL.search(t)):
+          cands.append({"doc": rel, "where": where, "clause": clause, "text": t[:400], "score": sc})
+      head = " ".join(head_text)
+      if re.search(r"\bsuperseded\b|\bvoid\b|\bwithdrawn\b|\bnot for (?:use|construction)\b", head, re.I) \
+         and not re.search(r"\bsupersedes\b", head, re.I):
+        superseded = True
+        why.append("marked superseded in its first lines")
+      if not rev:
+        m = REV.search(head)
+        rev = next((g for g in m.groups() if g), None) if m else None
+      docs.append({"doc": rel, "kind": ext.lstrip("."), "revision": rev, "superseded": superseded, "why": why[:5]})
+  # de-duplicate, rank, cap (keep document order within the cap)
+  seen, uniq = set(), []
+  for c in cands:
+    key = (c["doc"], c["text"].lower())
+    if key not in seen:
+      seen.add(key)
+      uniq.append(c)
+  keep = sorted(sorted(range(len(uniq)), key=lambda i: -uniq[i]["score"])[:max_candidates])
+  out = []
+  for n, i in enumerate(keep, start=1):
+    out.append({"id": f"C{n:04d}", **uniq[i]})
+  for d in docs:
+    d["candidates"] = sum(1 for c in out if c["doc"] == d["doc"])
+  return out, docs, len(uniq)
+
+
+def main(root, work, max_candidates=600):
+  os.makedirs(work, exist_ok=True)
+  cands, docs, total = scan(root, int(max_candidates))
+  json.dump(cands, open(os.path.join(work, "candidates.json"), "w"), indent=0)
+  json.dump(docs, open(os.path.join(work, "doc_index.json"), "w"), indent=1)
+  sup = [os.path.basename(d["doc"]) for d in docs if d["superseded"]]
+  sup += [os.path.splitext(s)[0] for s in sup]
+  json.dump(sorted(set(sup)), open(os.path.join(work, "superseded.json"), "w"))
+  print(f"REQSCAN {len(cands)} candidates kept of {total} found in {len(docs)} documents; "
+        f"{sum(d['superseded'] for d in docs)} flagged superseded")
+
+
+if __name__ == "__main__":
+  if len(sys.argv) < 3:
+    sys.exit(__doc__)
+  main(*sys.argv[1:])

@@ -1,0 +1,60 @@
+"""reqscan: candidates from several formats, superseded documents flagged."""
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def test_scan(tmp_path):
+  root = tmp_path / "task"; (root / "project" / "specs").mkdir(parents=True); (root / "output").mkdir()
+  (root / "project" / "specs" / "26_05_13_cables.md").write_text(
+      "# Section 26 05 13 Rev C\n2.1 Conductors\nA. Conductors shall be copper, minimum size 12 AWG.\n"
+      "B. Voltage drop shall not exceed 3 percent on feeders.\nGeneral background text without numbers.\n")
+  (root / "project" / "specs" / "26_05_13_cables_SUPERSEDED_revB.md").write_text("2.1 A. Conductors shall be aluminium.\n")
+  (root / "project" / "owner_letter.txt").write_text("This letter supersedes the Rev B owner standard.\nCover shall be at least 30 in.\n")
+  (root / "output" / "ignore.md").write_text("shall not exceed 99 %\n")
+  import openpyxl
+  wb = openpyxl.Workbook(); ws = wb.active; ws.title = "limits"
+  ws.append(["item", "limit"]); ws.append(["max ambient", "40 °C"]); wb.save(root / "project" / "limits.xlsx")
+  import ezdxf
+  d = ezdxf.new(); d.modelspace().add_text("NOTE: MIN. COVER 900 mm REQUIRED", dxfattribs={"layer": "NOTES"})
+  d.saveas(root / "project" / "plan.dxf")
+  work = tmp_path / "work"
+  out = subprocess.run([sys.executable, os.path.join(HERE, "reqscan.py"), str(root), str(work)], capture_output=True, text=True)
+  assert "REQSCAN" in out.stdout, out.stderr
+  cands = json.load(open(work / "candidates.json"))
+  texts = " || ".join(c["text"] for c in cands)
+  assert "Voltage drop shall not exceed 3 percent" in texts and "minimum size 12 AWG" in texts
+  assert "MIN. COVER 900 mm REQUIRED" in texts and "Cover shall be at least 30 in" in texts
+  assert "99 %" not in texts  # output folder skipped
+  assert "General background" not in texts
+  vd = next(c for c in cands if "Voltage drop" in c["text"])
+  assert vd["clause"] in ("B", "2.1") and vd["doc"].endswith("26_05_13_cables.md")
+  docs = {d["doc"]: d for d in json.load(open(work / "doc_index.json"))}
+  assert docs["project/specs/26_05_13_cables_SUPERSEDED_revB.md"]["superseded"]
+  assert not docs["project/specs/26_05_13_cables.md"]["superseded"]
+  assert "26_05_13_cables_SUPERSEDED_revB.md" in json.load(open(work / "superseded.json"))
+
+
+def test_pipeline_scan_and_decision_coverage(tmp_path, monkeypatch):
+  import asyncio
+  sys.path.insert(0, os.path.join(HERE, "tests")); sys.path.insert(0, HERE)
+  import harness
+  from test_pipeline import FakeSession
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "work"))
+  root = tmp_path / "task"; (root / "project").mkdir(parents=True); (root / "output").mkdir()
+  (root / "project" / "spec.md").write_text("\n".join(f"{i}.1 Item {i} shall not exceed {i} kW." for i in range(1, 21)))
+  (root / "output" / "constraint_register.csv").write_text("id,document\nH1,spec\n")
+  p = harness.Pipeline(FakeSession(str(root)))
+  p.paths = [str(root / "output" / "constraint_register.csv")]
+  async def go():
+    assert await p.install_file("reqscan.py", harness.REQSCAN)
+    note = await p.scan_requirements()
+    assert p.candidates == 20 and "20 lines" in note
+    gap = await p.register_complete("")
+    assert gap and "20 of 20 candidates" in gap
+    json.dump({f"C{i:04d}": "H1" for i in range(1, 20)}, open(tmp_path / "work" / "decisions.json", "w"))
+    assert await p.register_complete("") is None  # 19/20 decided: above 90%
+  asyncio.run(go())
