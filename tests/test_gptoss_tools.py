@@ -124,3 +124,27 @@ def test_key_pool_rotates():
   seen = [pool.chat._client.api_key for _ in range(6)]
   assert sorted(set(seen)) == ["k1", "k2", "k3"] and seen[:3] == seen[3:]
   assert len(serve.KeyPool(["only"])) == 1
+
+
+def test_soft_watchdog_nudges_pauses_and_resumes(tmp_path):
+  import asyncio, os, sys
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  import serve
+  deliv = tmp_path / "out.csv"; deliv.write_text("a\n")
+  agent = serve.Agent(FakeSession(str(tmp_path)), system="s", user="u")
+  agent.watch = [str(deliv)]
+  async def go():
+    outs = [await agent.run_tool("bash", {"command": "echo look"}) for _ in range(serve.WATCH_NUDGE)]
+    assert "[watchdog]" in outs[-1] and "Reading is now paused" not in outs[-1]
+    for _ in range(serve.WATCH_LOCK - serve.WATCH_NUDGE):
+      last = await agent.run_tool("bash", {"command": "echo look"})
+    assert agent.locked and "paused" in last
+    blocked = await agent.run_tool("read_file", {"path": str(deliv)})
+    assert blocked.startswith("error: reading is paused")
+    # a script that writes is never blocked, and a changed deliverable resumes reading
+    await agent.run_tool("bash", {"command": f"printf 'a,b\\n1,2\\n' > {deliv}"})
+    for _ in range(5):
+      await agent.run_tool("bash", {"command": "echo look"})
+    assert not agent.locked
+  asyncio.run(go())

@@ -40,6 +40,12 @@ import types
 from typing import Any
 
 import openai
+
+WATCH_NUDGE = int(os.environ.get("PLE_WATCH_NUDGE", "25"))
+WATCH_LOCK = int(os.environ.get("PLE_WATCH_LOCK", "50"))
+# shell commands that only look at things (a watchdog pause blocks these, never scripts that write)
+READISH = re.compile(r"^\s*(cat|head|tail|less|more|grep|rg|egrep|sed\s+-n|awk|ls|find|tree|wc|file|stat|pdftotext|"
+                     r"pdfinfo|strings|unzip\s+-l|zipinfo|xxd|od|diff|du|echo)\b")
 import taskbridge
 
 MODEL = os.environ.get("MODEL_NAME", "")
@@ -1085,6 +1091,14 @@ class Agent:
     self.user_content = user
     self.read_only = read_only
     self.expect: dict[str, dict[str, Any]] = {}  # deliverable basename -> spec (sheets/columns/...)
+    # soft watchdog (PLE_WATCHDOG): deliverable paths watched in a writing step; a nudge
+    # after WATCH_NUDGE tool calls with no deliverable change, reading paused after
+    # WATCH_LOCK, resumed as soon as a deliverable changes (frame, full1: 43 reads, no write)
+    self.watch: list[str] = []
+    self.idle = 0
+    self.snap: str | None = None
+    self.locked = False
+    self.watch_fired = 0
     self.tools = [
         t for t in TOOLS
         if (not read_only or t["function"]["name"] in ("bash", "read_file"))
@@ -1911,6 +1925,13 @@ class Agent:
       if allowed is not None and name not in allowed:
         return (f"error: {name} is not available in this step; only"
                 f" {', '.join(self.only_tools)}: write the deliverable now")
+      cmd = str(args.get("command", ""))
+      readish = name == "read_file" or (name == "bash" and bool(READISH.match(cmd)) and ">" not in cmd and "tee " not in cmd)
+      if self.watch and self.locked and readish and not await self.resumed():
+        return ("error: reading is paused: no deliverable has changed in the last"
+                f" {self.idle} tool calls. Write what you have now to one of: "
+                + ", ".join(posixpath.basename(w) for w in self.watch[:6])
+                + " (or run a script that writes it); reading resumes as soon as a deliverable changes")
       handler = {
           "bash": self.bash,
           "read_file": self.read_file,
@@ -1924,6 +1945,8 @@ class Agent:
       result = clip(await handler(**args))
       if name in ("write_file", "write_workbook", "edit_file", "apply_patch") and self.expect:
         result += await self.check_written(name, args)
+      if self.watch:
+        result += await self.watchdog(name, script=name == "bash" and not readish)
       return result
     except taskbridge.TaskError as exc:
       return f"error: {exc}"
@@ -1935,6 +1958,50 @@ class Agent:
         RuntimeError,
     ) as exc:
       return f"error: {type(exc).__name__}: {exc}"
+
+  async def deliverable_state(self) -> str:
+    """Sizes and modification times of the watched deliverables (and archive members)."""
+    files = " ".join(shlex.quote(w) for w in self.watch)
+    out = await self.session.exec(f"stat -c '%n %s %y' {files} 2>/dev/null; true", 30)
+    return out.get("output") or ""
+
+  async def resumed(self) -> bool:
+    """While reading is paused: True (and reading resumes) once a deliverable changed."""
+    now = await self.deliverable_state()
+    if now != self.snap:
+      self.snap, self.idle, self.locked = now, 0, False
+      await self.session.log("watchdog: a deliverable changed, reading resumed")
+      return True
+    return False
+
+  async def watchdog(self, name: str, script: bool = False) -> str:
+    """Counts tool calls since a deliverable last changed; nudges, then pauses reading."""
+    if self.snap is None:
+      self.snap = await self.deliverable_state()
+    if name in ("write_file", "write_workbook", "edit_file", "apply_patch"):
+      self.idle, self.locked = 0, False
+      self.snap = await self.deliverable_state()
+      return ""
+    self.idle += 1
+    if self.idle < WATCH_NUDGE or (self.idle % 5 and self.idle not in (WATCH_NUDGE, WATCH_LOCK) and not script):
+      return ""
+    now = await self.deliverable_state()
+    if now != self.snap:  # a script wrote a deliverable
+      self.snap, self.idle, self.locked = now, 0, False
+      return ""
+    targets = ", ".join(posixpath.basename(w) for w in self.watch[:6])
+    if self.idle >= WATCH_LOCK and not self.locked:
+      self.locked = True
+      self.watch_fired += 1
+      await self.session.log(f"watchdog: reading paused after {self.idle} calls with no deliverable change")
+      return (f"\n[watchdog] {self.idle} tool calls and no deliverable has changed. Reading is now paused"
+              f" until you write one of: {targets}. Write your best version now; you can refine it after.")
+    if self.idle == WATCH_NUDGE:
+      self.watch_fired += 1
+      await self.session.log(f"watchdog: nudge after {self.idle} calls with no deliverable change")
+      return (f"\n[watchdog] {self.idle} tool calls since a deliverable last changed. Stop gathering:"
+              f" write a first version of one of {targets} now (a script that writes it counts).")
+    return ""
 
   async def write_workbook(self, path: str, sheets: Any) -> str:
     """Writes an .xlsx in the container with openpyxl ('=' cells are formulas)."""

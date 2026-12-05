@@ -814,6 +814,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_WEIGHTED    share build time by each file's described size, not equally
 #   PLE_REGSHEET    a register sheet inside a workbook is a register target
 #   PLE_ANYTIME     packages write and run a build script early, then refine (E12)
+#   PLE_WATCHDOG    soft watchdog in writing phases: nudge after 25 calls with no deliverable change, pause reading at 50
 #   PLE_ROLLBACK    keep the package with the fewest defects; roll back steps that made it worse
 #   PLE_CHECKSFIRST checks.py from the register before the build, mutation-tested on the skeleton
 #   PLE_REGSCAN     reqscan candidates before the register step; every candidate gets a decision
@@ -825,6 +826,10 @@ OFF_BY_DEFAULT = {
     # the file's content into its reply instead of the file
     "PLE_SCRIBE",
 }
+
+
+# phases that must produce deliverables (the soft watchdog runs only in these)
+WRITING_PHASES = ("package", "build", "fix", "write", "scribe", "gate-fix")
 
 
 def flag(name: str) -> bool:
@@ -992,6 +997,8 @@ class Pipeline:
     )
     if flag("PLE_WRITECHECK"):
       agent.expect = self.expectations()
+    if flag("PLE_WATCHDOG") and not read_only and name.startswith(WRITING_PHASES):
+      agent.watch = list(dict.fromkeys([p.rstrip("/") for p in self.paths] + self.member_files()))
     self.last = (agent, phase)
     try:
       answer = await agent.run()
