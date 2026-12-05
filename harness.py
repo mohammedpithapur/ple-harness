@@ -800,6 +800,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_WEIGHTED    share build time by each file's described size, not equally
 #   PLE_REGSHEET    a register sheet inside a workbook is a register target
 #   PLE_ANYTIME     packages write and run a build script early, then refine (E12)
+#   PLE_ROLLBACK    keep the package with the fewest defects; roll back steps that made it worse
 #   PLE_CHECKSFIRST checks.py from the register before the build, mutation-tested on the skeleton
 #   PLE_REGSCAN     reqscan candidates before the register step; every candidate gets a decision
 #   PLE_KIT         plekit helpers (facts store, validated register, bound checks) + prompt note
@@ -859,6 +860,7 @@ class Pipeline:
     self.contract: list[dict[str, Any]] = []  # deliverables read from the instruction by code
     self.candidates = 0  # requirement candidates found by reqscan
     self.checks_written = False  # checks.py written from the register before the build
+    self.best_defects: int | None = None  # fewest defects seen (keep_best)
 
   def at(self, fraction: float) -> float:
     return self.start + self.total * fraction
@@ -1526,12 +1528,15 @@ class Pipeline:
     return fails
 
   async def snapshot(self, tag: str) -> bool:
-    files = " ".join(shlex.quote(p.rstrip("/")) for p in self.paths)
-    if not files:
+    """Archives every deliverable and archive member that exists now (an archive is
+    repacked from its members, so restoring the zip alone would be undone)."""
+    items = list(dict.fromkeys([p.rstrip("/") for p in self.paths] + self.member_files() + self.register_files()))
+    if not items:
       return False
+    files = " ".join(shlex.quote(p) for p in items)
     result = await self.session.exec(
-        f"mkdir -p {WORK} && tar -cPf {WORK}/snap_{tag}.tar {files} 2>&1;"
-        " echo rc=$?", 300,
+        f"mkdir -p {WORK} && L=$(for f in {files}; do [ -e \"$f\" ] && printf '%s\\n' \"$f\"; done);"
+        f" [ -n \"$L\" ] && printf '%s\\n' \"$L\" | tar -cPf {WORK}/snap_{tag}.tar -T - 2>&1; echo rc=$?", 300,
     )
     return "rc=0" in (result.get("output") or "")
 
@@ -1547,6 +1552,8 @@ class Pipeline:
       if end - time.monotonic() < MIN_ROUND_SEC:
         return False
       gone = await self.missing()
+      if flag("PLE_ROLLBACK"):
+        await self.keep_best(f"round{n}")
       before = await self.run_checks()
       remaining = end - time.monotonic()
       context = (
@@ -1649,6 +1656,24 @@ class Pipeline:
       ok = False
     await self.log(f"tools: {name} {'installed' if ok else 'not installed'}")
     return ok
+
+  async def defect_count(self) -> int:
+    """External proxy for 'how wrong is the package now': failing checks plus HARD and
+    MISSING gate defects (lower is better)."""
+    fails = await self.run_checks() or []
+    gate = [g for g in await self.gate() if g.startswith(("[HARD]", "[MISSING]"))]
+    return len(fails) + len(gate)
+
+  async def keep_best(self, label: str) -> None:
+    """Snapshot a new best package; roll back when a step made it worse."""
+    now = await self.defect_count()
+    if self.best_defects is None or now < self.best_defects:
+      if await self.snapshot("best"):
+        self.best_defects = now
+        await self.log(f"best: {now} defect(s) after {label}, snapshot kept")
+    elif now > self.best_defects:
+      await self.restore("best")
+      await self.log(f"rollback: {label} left {now} defect(s), best was {self.best_defects}; restored")
 
   async def lenient_checks(self) -> list[str]:
     """IDs of checks that PASS right now (run while the deliverables are skeletons)."""
@@ -1779,6 +1804,8 @@ class Pipeline:
     reserve = 0.35 if OPTIMISE else 0.0
     check_end = time.monotonic() + (self.left() - FINAL_SEC) * (1 - reserve)
     passed = await self.verify_and_fix(MAX_ROUNDS, check_end)
+    if flag("PLE_ROLLBACK"):
+      await self.keep_best("verify")
     await self.log(f"verification: {'PASS' if passed else 'not passed'}")
     # 5. optimise only a passing design, with a snapshot to fall back on
     if (
@@ -1818,6 +1845,8 @@ class Pipeline:
             + section("DEFECTS", "\n".join(problems)),
             self.end - FINAL_SEC,
         ) or self.summary
+        if flag("PLE_ROLLBACK"):
+          await self.keep_best("gate-fix")
         await self.gate()
     # 7. last resort: pack archives from the files beside them once more
     await self.sync_archives()

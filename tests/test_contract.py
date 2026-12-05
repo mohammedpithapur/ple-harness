@@ -364,3 +364,25 @@ def test_splice_register(tmp_path):
   w = openpyxl.load_workbook(io.BytesIO(zipfile.ZipFile(out / "artifacts/b/filesystem/t/output/submission.zip").read("study.xlsx")))
   assert w["Items"]["A2"].value == 7 and w["Register"]["A2"].value == "H9"
   assert (out / "submission.yaml").exists()
+
+
+def test_keep_best_rolls_back(tmp_path, monkeypatch):
+  import asyncio
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "work"))
+  out = tmp_path / "output"; out.mkdir()
+  zip_ = str(out / "submission.zip")
+  p = harness.Pipeline(FakeSession(str(tmp_path)))
+  p.paths = [zip_]; p.includes = {zip_: ["calc.csv"]}
+  (out / "calc.csv").write_text("good\n")
+  counts = iter([2, 5])
+  async def fake_count():
+    return next(counts)
+  p.defect_count = fake_count
+  async def go():
+    await p.keep_best("build")          # 2 defects: snapshot
+    (out / "calc.csv").write_text("broken by a fix\n")
+    await p.keep_best("fix0")           # 5 defects: roll back
+  asyncio.run(go())
+  assert (out / "calc.csv").read_text() == "good\n" and p.best_defects == 2
