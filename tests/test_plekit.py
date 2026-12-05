@@ -123,3 +123,31 @@ def test_check_read_and_lenient_detection(kit, tmp_path, monkeypatch):
       "summary()\n")
   p = harness.Pipeline(FakeSession(str(tmp_path)))
   assert asyncio.run(p.lenient_checks()) == ["H2"]
+
+
+def test_readers_and_writers(kit, tmp_path):
+  import shutil
+  src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reqscan.py")
+  if not os.path.exists(os.path.join(os.path.dirname(kit.__file__), "reqscan.py")):
+    shutil.copy(src, os.path.dirname(kit.__file__))
+  docs = tmp_path / "project"; (docs / "specs").mkdir(parents=True); (docs / "output").mkdir()
+  (docs / "specs" / "std.md").write_text("# 4.2 Voltage drop\nTotal voltage drop shall not exceed 3 %.\n")
+  (docs / "output" / "x.md").write_text("voltage drop shall not exceed 9 %\n")
+  hits = kit.find_value(str(docs), r"voltage drop shall")
+  assert [h["doc"] for h in hits] == ["specs/std.md"]
+  assert "3 %" in kit.read_text(str(docs / "specs" / "std.md"))
+  import openpyxl
+  wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Loads"
+  ws.append(["Project X load list"]); ws.append(["Tag", "kW"]); ws.append(["P1", 15]); ws.append(["P2", 22])
+  wb.save(tmp_path / "loads.xlsx")
+  assert kit.read_table(str(tmp_path / "loads.xlsx"), "Loads") == [{"Tag": "P1", "kW": 15}, {"Tag": "P2", "kW": 22}]
+  with pytest.raises(ValueError):
+    kit.write_md(str(tmp_path / "m.md"), "Basis", {"Scope": "x", "Loads": " "})
+  assert "2 sections" in kit.write_md(str(tmp_path / "m.md"), "Basis", {"Scope": "x", "Loads": "y"})
+  import ezdxf
+  d = ezdxf.new(); d.layers.add("BORDER"); d.modelspace().add_line((0, 0), (9, 9), dxfattribs={"layer": "BORDER"}); d.saveas(tmp_path / "s.dxf")
+  kit.write_dxf_table(str(tmp_path / "s.dxf"), ["Circuit", "Size"], [["F1", "4 mm2"]], layer="SCHED")
+  kit.write_dxf_table(str(tmp_path / "s.dxf"), ["Circuit", "Size"], [["F1", "6 mm2"]], layer="SCHED")  # rewrite, no duplicates
+  msp = ezdxf.readfile(tmp_path / "s.dxf").modelspace()
+  texts = [e.dxf.text for e in msp.query("TEXT")]
+  assert "6 mm2" in texts and "4 mm2" not in texts and len(msp.query('LINE[layer=="BORDER"]')) == 1

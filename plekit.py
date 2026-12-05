@@ -15,6 +15,8 @@ import json
 import os
 import re
 
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # reqscan.py sits next to this file
 WORK = os.environ.get("PLE_WORK", "/tmp/ple_work")
 FACTS = os.path.join(WORK, "facts.json")
 REGISTER = os.path.join(WORK, "register.json")
@@ -326,4 +328,93 @@ def summary() -> str:
 
 
 __all__ = ["fact_set", "fact_get", "facts_all", "add_requirement", "requirements", "write_register",
-           "Value", "cell", "csv_value", "csv_column", "convert", "check", "check_read", "summary"]
+           "Value", "cell", "csv_value", "csv_column", "convert", "check", "check_read", "summary",
+           "read_text", "find_value", "read_table", "write_md", "write_dxf_table"]
+
+# ---------------------------------------------------------------- readers / writers
+
+def read_text(path: str) -> str:
+  """Whole text of a pdf/docx/xlsx/dxf/md/csv document, each line prefixed by where it is
+  (page, paragraph, sheet!cell), so a value found here can be cited with its location."""
+  import reqscan
+  return "\n".join(f"[{w}] {t}" for w, t in reqscan.lines_of(path) if str(t).strip())
+
+
+def find_value(root: str, pattern: str, max_hits: int = 40) -> list[dict]:
+  """Regex search across every readable document under root (case-insensitive).
+  Returns [{doc, where, text}] so the hit can be registered with its document and clause."""
+  import re, reqscan
+  rx = re.compile(pattern, re.I)
+  hits = []
+  for dirpath, dirs, files in os.walk(root):
+    dirs[:] = [d for d in dirs if d not in ("output", ".git", "tmp", "__pycache__")]
+    for f in sorted(files):
+      path = os.path.join(dirpath, f)
+      for where, text in reqscan.lines_of(path):
+        if rx.search(str(text)):
+          hits.append({"doc": os.path.relpath(path, root), "where": where, "text": str(text).strip()[:300]})
+          if len(hits) >= max_hits:
+            return hits
+  return hits
+
+
+def read_table(path: str, sheet: str | None = None, header_row: int | None = None) -> list[dict]:
+  """Rows of a csv or an xlsx sheet as dicts keyed by header (formulas evaluated for xlsx).
+  The header is the first row with at least two non-empty text cells unless header_row is given."""
+  if path.lower().endswith(".csv"):
+    import csv
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+      return [dict(r) for r in csv.DictReader(fh)]
+  import openpyxl
+  wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+  ws = wb[sheet] if sheet else wb.worksheets[0]
+  rows = [list(r) for r in ws.iter_rows(values_only=True)]
+  if header_row is None:
+    header_row = next((i for i, r in enumerate(rows)
+                       if sum(isinstance(c, str) and c.strip() != "" for c in r) >= 2), 0)
+  head = [str(c).strip() if c is not None else f"col{j}" for j, c in enumerate(rows[header_row] if rows else [])]
+  return [dict(zip(head, r)) for r in rows[header_row + 1:] if any(c not in (None, "") for c in r)]
+
+
+def write_md(path: str, title: str, sections: dict, min_words: int = 0) -> str:
+  """Markdown document with one '## heading' per section; raises when any section is empty
+  or the document is shorter than min_words (instead of delivering a stub)."""
+  empty = [h for h, body in sections.items() if not str(body).strip()]
+  if empty:
+    raise ValueError(f"empty section(s): {empty}")
+  text = f"# {title}\n\n" + "\n\n".join(f"## {h}\n\n{str(b).strip()}" for h, b in sections.items()) + "\n"
+  words = len(text.split())
+  if words < min_words:
+    raise ValueError(f"{words} words, need at least {min_words}")
+  os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+  open(path, "w").write(text)
+  return f"wrote {path}: {len(sections)} sections, {words} words"
+
+
+def write_dxf_table(path: str, columns: list[str], rows: list[list], layer: str = "SCHEDULE",
+                    title: str = "", text_height: float = 2.5, col_width: float | None = None) -> str:
+  """A schedule drawn as DXF TEXT entities in a ruled grid on one layer (readable by any
+  grader that reads TEXT/MTEXT). Keeps an existing file's other layers and entities."""
+  import ezdxf
+  doc = ezdxf.readfile(path) if os.path.exists(path) and os.path.getsize(path) > 0 else ezdxf.new("R2010")
+  if layer not in doc.layers:
+    doc.layers.add(layer)
+  msp = doc.modelspace()
+  for e in list(msp.query(f'*[layer=="{layer}"]')):
+    msp.delete_entity(e)
+  w = col_width or max(20.0, text_height * 0.9 * max(len(str(x)) for x in [*columns, *[c for r in rows for c in r]] or ["x"]))
+  h = text_height * 2
+  y = 0.0
+  if title:
+    msp.add_text(title, dxfattribs={"layer": layer, "height": text_height * 1.4}).set_placement((0, h))
+  for i, r in enumerate([columns, *rows]):
+    for j, v in enumerate(r):
+      msp.add_text("" if v is None else str(v), dxfattribs={"layer": layer, "height": text_height}).set_placement(
+          (j * w + text_height * 0.4, y - h + text_height * 0.5))
+    msp.add_line((0, y), (len(columns) * w, y), dxfattribs={"layer": layer})
+    y -= h
+  msp.add_line((0, y), (len(columns) * w, y), dxfattribs={"layer": layer})
+  for j in range(len(columns) + 1):
+    msp.add_line((j * w, 0), (j * w, y), dxfattribs={"layer": layer})
+  doc.saveas(path)
+  return f"wrote {path}: layer {layer}, {len(rows)} rows x {len(columns)} columns"

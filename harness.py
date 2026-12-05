@@ -787,7 +787,9 @@ KIT_NOTE = """
 HELPERS: {work}/plekit.py is a tested library for your scripts (import sys; sys.path.insert(0, "{work}"); from plekit import *):
 - fact_set(name, value, unit, source="document, clause/page") and fact_get(name): record every value you use once, with its source; read it back everywhere (deliverables, register, checks) so they always agree.
 - add_requirement(req_id, document, clause, requirement, value, unit, kind="HARD"|"SOFT", applies_to, resolution): one requirement per row; it refuses rows the graders penalise (several clauses or values, no source, placeholders, superseded documents) and says why. write_register(path) then writes them in the task's exact columns (a .csv, or the register sheet of a workbook, keeping its other sheets).
-- check(req_id, actual, op, limit, unit, actual_unit=...) with actual read from the deliverable by cell(path, sheet, row_key, column) / csv_value(path, row_key, column) / csv_column(path, column): prints PASS/FAIL per requirement; a literal number fails as UNBOUND. summary() lists HARD requirements with no check yet."""
+- check(req_id, actual, op, limit, unit, actual_unit=...) with actual read from the deliverable by cell(path, sheet, row_key, column) / csv_value(path, row_key, column) / csv_column(path, column): prints PASS/FAIL per requirement; a literal number fails as UNBOUND. summary() lists HARD requirements with no check yet. check_read(req_id, lambda: <read>, op, limit, unit) is the same but an unreadable value is a FAIL, not a crash.
+- read_text(path) (pdf/docx/xlsx/dxf with page/cell locations), find_value(root, regex) (search every document; gives doc + location to cite), read_table(path, sheet) (csv/xlsx rows as dicts): read source documents in one call instead of many reads.
+- write_md(path, title, sections=dict heading->text, min_words) refuses empty sections; write_dxf_table(path, columns, rows, layer, title) draws a schedule as DXF text in a grid on one layer, keeping the file's other layers."""
 
 
 FATAL_STATUS = (401, 403, 404, 410)
@@ -1621,8 +1623,8 @@ class Pipeline:
     """Writes drawkit.py and plekit.py (standard library + openpyxl) into the scratch folder."""
     if PLEKIT and flag("PLE_KIT"):
       await self.install_file("plekit.py", PLEKIT)
-    if REQSCAN and flag("PLE_REGSCAN"):
-      await self.install_file("reqscan.py", REQSCAN)
+    if REQSCAN and (flag("PLE_REGSCAN") or flag("PLE_KIT")):
+      await self.install_file("reqscan.py", REQSCAN)  # plekit's readers use it too
     try:
       if not DRAWKIT:
         raise OSError("drawkit.py missing from the harness")
