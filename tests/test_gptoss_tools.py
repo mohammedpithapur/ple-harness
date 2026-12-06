@@ -180,3 +180,23 @@ def test_pokayoke_allows_same_name_and_folder_deliverables(tmp_path):
   r1 = asyncio.run(agent.run_tool("write_file", {"path": str(out / "calc.csv"), "content": "a\n"}))
   r2 = asyncio.run(agent.run_tool("write_file", {"path": str(out / "figs" / "f1.svg"), "content": "<svg/>"}))
   assert not r1.startswith("error") and not r2.startswith("error")
+
+
+def test_view_image_attaches_one_image_then_placeholders(tmp_path):
+  import asyncio, os, sys, shutil
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  import serve, drawkit
+  os.makedirs("/tmp/ple_work", exist_ok=True)
+  shutil.copy(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "drawkit.py"), "/tmp/ple_work/drawkit.py")
+  w, h = 400, 300
+  rgb = bytes(255 if (x // 50 + y // 50) % 2 else 0 for y in range(h) for x in range(w) for _ in range(3))
+  png = tmp_path / "plan.png"; png.write_bytes(drawkit.thumb(w, h, rgb, (0, 0, w, h), 10000))
+  agent = serve.Agent(FakeSession(str(tmp_path)), system="s", user="u")
+  r = asyncio.run(agent.view_image(str(png), box=[0, 0, 200, 150], max_side=400))
+  assert r.startswith("ok:") and len(agent.images) == 1
+  agent.attach_images()
+  msg = agent.messages[-1]
+  assert msg["role"] == "user" and any(p.get("type") == "image_url" and p["image_url"]["url"].startswith("data:image/png;base64,iVBOR") for p in msg["content"])
+  asyncio.run(agent.view_image(str(png))); agent.attach_images()
+  assert isinstance(agent.messages[-2]["content"], str) and "no longer attached" in agent.messages[-2]["content"]
