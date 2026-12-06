@@ -861,6 +861,17 @@ csv_column(path, column) for 'every row' requirements); add checks for important
 are still empty starting files, so every check must FAIL now; a check that passes now cannot detect anything. End the \
 script with summary(). Run it once to see it fail cleanly (no crash), then reply with one line."""
 
+REGCOMPLETE = COMMON + """
+
+THIS STEP: COMPLETE THE CONSTRAINT REGISTER FROM THE FINISHED DESIGN. The grader credits a requirement family only \
+when the design meets it AND the register lists it; on earlier runs the design met far more requirements than the \
+register listed (one task: 19 met, 5 listed). Go through what the design now checks and satisfies: {work}/checks.py, \
+{work}/facts.json, the calculation files and the deliverables. For every requirement the design is checked against \
+or satisfies that is not yet in the register, add it with add_requirement(...) from {work}/plekit.py, citing the \
+document and the exact clause where it is stated, then rewrite the register with write_register(...). Only real \
+requirements (a limit, an obligation, a prohibition from a project document); never inputs, assumptions or \
+results. Do not change the design in this step. Reply with one line: how many rows you added."""
+
 KEEP_CHECKS = """
 
 {work}/checks.py ALREADY EXISTS: it was written from the constraint register before the design, one check per HARD \
@@ -898,6 +909,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_REGSHEET    a register sheet inside a workbook is a register target
 #   PLE_ANYTIME     packages write and run a build script early, then refine (E12)
 #   PLE_POKAYOKE    write tools refuse new files in an output folder that are not deliverables
+#   PLE_REGCOMPLETE after verify, register every requirement the finished design is checked against
 #   PLE_TRACE       gate: every HARD register row needs a check bound to the delivered value
 #   PLE_WATCHDOG    soft watchdog in writing phases: nudge after 25 calls with no deliverable change, pause reading at 50
 #   PLE_ROLLBACK    keep the package with the fewest defects; roll back steps that made it worse
@@ -1948,6 +1960,14 @@ class Pipeline:
     if flag("PLE_ROLLBACK"):
       await self.keep_best("verify")
     await self.log(f"verification: {'PASS' if passed else 'not passed'}")
+    if flag("PLE_REGCOMPLETE") and PLEKIT and flag("PLE_KIT") and self.register_files() and self.left() > 2 * MIN_ROUND_SEC:
+      await self.phase(
+          "register-complete", REGCOMPLETE,
+          self.task() + section("REGISTER FILE(S)", "\n".join(self.register_files())),
+          time.monotonic() + min(1200.0, 0.06 * self.total),
+      )
+      if flag("PLE_ROLLBACK"):
+        await self.keep_best("register-complete")
     # 5. optimise only a passing design, with a snapshot to fall back on
     if (
         OPTIMISE and passed and self.left() > 2 * MIN_ROUND_SEC
