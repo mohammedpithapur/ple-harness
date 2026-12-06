@@ -1016,6 +1016,7 @@ class Pipeline:
     self.fatal = ""  # set when the model endpoint is permanently unusable
     self.contract: list[dict[str, Any]] = []  # deliverables read from the instruction by code
     self.candidates = 0  # requirement candidates found by reqscan
+    self.flood_scanned = False  # PLE_REGFLOOD's wide scan is in {WORK}/flood
     self.checks_written = False  # checks.py written from the register before the build
     self.best_defects: int | None = None  # fewest defects seen (keep_best)
 
@@ -1919,20 +1920,28 @@ class Pipeline:
         return p.split("/output/", 1)[0]
     return self.workdir()
 
+  async def flood_scan(self) -> bool:
+    """The wide requirement scan for PLE_REGFLOOD (3000 candidates; the model's decision list stays at
+    600). Run early: it reads every document and can take minutes."""
+    try:
+      out = await self.session.exec(
+          f"mkdir -p {WORK}/flood && cd {WORK} && timeout 600 python3 reqscan.py "
+          f"{shlex.quote(self.task_root())} {WORK}/flood 3000", 660)
+      text = out.get("output") or ""
+    except Exception as exc:  # pylint: disable=broad-except
+      text = f"failed: {type(exc).__name__}"
+    self.flood_scanned = "REQSCAN" in text
+    await self.log(f"regflood scan: {text.strip()[-200:] or 'no output'}")
+    return self.flood_scanned
+
   async def flood_register(self, label: str) -> None:
     """PLE_REGFLOOD: append every scanned requirement the register lacks (no model calls)."""
     targets = self.register_files()
     if not (REGFLOOD and targets):
       return
     flood = f"{WORK}/flood"
-    try:  # its own wider scan: the model's decision list stays at 600 candidates
-      out = await self.session.exec(
-          f"mkdir -p {flood} && cd {WORK} && timeout 600 python3 reqscan.py {shlex.quote(self.task_root())} {flood} 3000", 660)
-      if "REQSCAN" not in (out.get("output") or ""):
-        await self.log(f"regflood ({label}): scan failed: {(out.get('output') or '')[-200:]}")
-        return
-    except Exception as exc:  # pylint: disable=broad-except
-      await self.log(f"regflood ({label}): scan failed: {type(exc).__name__}")
+    if not self.flood_scanned and not (self.left() > 900 and await self.flood_scan()):
+      await self.log(f"regflood ({label}): no scan, skipped")
       return
     m = ROW_CAP.search(self.session.instruction or "")
     cap = f" --cap {m.group(1)}" if m else ""
@@ -2002,6 +2011,8 @@ class Pipeline:
     if targets:
       await self.log(f"register: {targets}")
       scan_note = await self.scan_requirements() if flag("PLE_REGSCAN") else ""
+      if flag("PLE_REGFLOOD") and REGFLOOD:
+        await self.flood_scan()
       await self.phase(
           "register", REGISTER + scan_note,
           self.task() + section("RECONNAISSANCE BRIEF", self.brief)
