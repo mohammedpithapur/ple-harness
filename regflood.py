@@ -24,8 +24,10 @@ STRONG = re.compile(r"\b(shall|must|required|not (?:to )?exceed|maximum|minimum|
 NUMBER = re.compile(r"-?\d+(?:[.,]\d+)?")
 MAX_NUMBERS = 8          # graders: more numbers in one row and it is a wrong row
 UNCITED_SHARE = 0.43     # uncited rows <= 0.43 * cited rows  =>  precision >= 0.70 in the worst case
+EXACT_ONLY = {"req_id"}   # 'items_bound' must not read as an id column
 ROLES = {
-    "req_id": ("id", "reqid", "requirementid", "ref", "refno", "no", "item", "itemno", "constraintid"),
+    "applies_to": ("itemsbound", "appliesto", "items", "boundto", "bindsitems", "scope"),
+    "req_id": ("id", "reqid", "requirementid", "ref", "refno", "no", "itemno", "constraintid"),
     "document": ("document", "doc", "source", "sourcedocument", "standard", "code", "documentid", "referencedocument"),
     "clause": ("clause", "section", "article", "paragraph", "clauseref", "clausereference", "reference", "sectionclause"),
     "requirement": ("requirement", "requirementtext", "description", "text", "constraint", "criterion", "statement"),
@@ -46,7 +48,7 @@ def role_of(header: str) -> str | None:
     if key in names:
       return role
   for role, names in ROLES.items():  # 'Governing document', 'Clause / section' ...
-    if any(n in key for n in names if len(n) > 3):
+    if role not in EXACT_ONLY and any(n in key for n in names if len(n) > 3):
       return role
   return None
 

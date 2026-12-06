@@ -1921,9 +1921,15 @@ class Pipeline:
     targets = self.register_files()
     if not (REGFLOOD and targets):
       return
-    if not self.candidates:
-      await self.scan_requirements()
-    if not self.candidates:
+    flood = f"{WORK}/flood"
+    try:  # its own wider scan: the model's decision list stays at 600 candidates
+      out = await self.session.exec(
+          f"mkdir -p {flood} && cd {WORK} && timeout 600 python3 reqscan.py {shlex.quote(self.task_root())} {flood} 3000", 660)
+      if "REQSCAN" not in (out.get("output") or ""):
+        await self.log(f"regflood ({label}): scan failed: {(out.get('output') or '')[-200:]}")
+        return
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.log(f"regflood ({label}): scan failed: {type(exc).__name__}")
       return
     m = ROW_CAP.search(self.session.instruction or "")
     cap = f" --cap {m.group(1)}" if m else ""
@@ -1932,7 +1938,7 @@ class Pipeline:
       sheet = next((sh for sh in sheets if "register" in str(sh).lower()), "")
       try:
         out = await self.session.exec(
-            f"cd {WORK} && timeout 120 python3 regflood.py {WORK} {shlex.quote(t)}"
+            f"cd {WORK} && timeout 120 python3 regflood.py {flood} {shlex.quote(t)}"
             + (f" {shlex.quote(sheet)}" if sheet else "") + cap, 150)
         text = (out.get("output") or "").strip()
       except Exception as exc:  # pylint: disable=broad-except

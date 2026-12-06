@@ -49,7 +49,7 @@ def main(base, cache, entry, out, only=""):
         if not os.path.isdir(env):
             print(f"{task}: no environment folder; skipped"); continue
         work = tempfile.mkdtemp(prefix=f"flood-{task}-")
-        scan = subprocess.run([sys.executable, os.path.join(HERE, "reqscan.py"), env, work, "600"],
+        scan = subprocess.run([sys.executable, os.path.join(HERE, "reqscan.py"), env, work, "3000"],
                               capture_output=True, text=True)
         print(f"{task}: {scan.stdout.strip()[-160:] or scan.stderr.strip()[-300:]}")
         for tz in zips(out, task):

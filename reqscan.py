@@ -29,6 +29,21 @@ SUPERSEDES_TEXT = re.compile(r"(supersedes?|superseded by|replaces|replaced by|n
 REV = re.compile(r"\b(?:rev(?:ision)?\.?\s*([A-Z0-9]{1,3})|r(\d{1,2})\b|(?:edition|ed\.)\s*(\d{4}))", re.I)
 SKIP_DIRS = {"output", ".git", "node_modules", "__pycache__", "tmp"}
 TEXT_EXT = (".md", ".txt", ".csv", ".json", ".yaml", ".yml")
+# US regulation paragraphs: (a) ... (1) ... (i) ... (A); section number from the title, e.g. 1926.451
+PARA = re.compile(r"(?:^|(?<=[.:;]\s)|(?<=^\s))\(([a-z]{1,2}|\d{1,2}|[ivx]{1,5}|[A-Z])\)(?=\s)(?!\s+(?:and|or|through|of this)\b)")
+SECTION = re.compile(r"(?:§\s*|\bCFR\s+|\bPart\s+)?\b(\d{2,4}\.\d{1,4}[a-z]?)\b")
+ROMAN = re.compile(r"^[ivx]{1,5}$")
+
+
+def para_path(path, token):
+  """Update a [letter, digit, roman, upper] paragraph path with one (x) marker."""
+  if token.isdigit():
+    return path[:1] + [token]
+  if ROMAN.match(token) and len(path) >= 2:
+    return path[:2] + [token]
+  if token.isupper():
+    return path[:3] + [token]
+  return [token]
 
 
 def lines_of(path):
@@ -107,6 +122,7 @@ def scan(root, max_candidates=600):
       if ext not in (".pdf", ".docx", ".xlsx", ".xlsm", ".dxf") + TEXT_EXT:
         continue
       clause, head_text, superseded, why, rev = "", [], bool(SUPERSEDED_NAME.search(f)), [], None
+      section, paras = "", []
       if superseded:
         why.append("file name")
       m = REV.search(f)
@@ -118,9 +134,18 @@ def scan(root, max_candidates=600):
           continue
         if len(head_text) < 60:
           head_text.append(t)
+        if not section and len(head_text) <= 3:
+          sm = SECTION.search(t)
+          section = sm.group(1) if sm and t.lstrip().startswith("#") or (sm and len(head_text) == 1) else ""
         h = CLAUSE_HEAD.match(t)
         if h:
           clause = h.group(1).strip().rstrip(".")
+          paras = []
+        marks = [m.group(1) for m in PARA.finditer(t)]
+        for mk in marks:
+          paras = para_path(paras, mk)
+        if marks:
+          clause = (section or "") + "".join(f"({p})" for p in paras)
         for sm in SUPERSEDES_TEXT.finditer(t):
           why.append(f"{sm.group(1)} {sm.group(2).strip()}")
         sc = score_of(t)
