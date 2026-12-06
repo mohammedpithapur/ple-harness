@@ -46,6 +46,16 @@ SCRIBE_EXT = (".md", ".txt", ".csv", ".json", ".xlsx", ".xlsm")
 PACKAGES = os.environ.get("PLE_PACKAGES", "1") != "0"  # build file by file when members are known
 REGISTER_END = float(os.environ.get("REGISTER_END", "0.27"))
 RESERVE_FRACTION = float(os.environ.get("PLE_RESERVE_FRACTION", "0.05"))
+REQBRIEF_CAP = int(os.environ.get("PLE_REQBRIEF_CAP", "60"))
+REQBRIEF_CHARS = 14000
+REQBRIEF_NOTE = """
+
+REQUIREMENTS THE CODE FOUND: the section 'REQUIREMENTS FOUND IN THE TASK DOCUMENTS' lists requirement sentences read \
+from the task's documents (superseded ones left out), each with its clause. Before writing checks, go through the list: \
+every one that binds this design (a limit, a minimum, a declaration the design must make) goes into the constraint \
+register as a HARD row (document, that clause, the requirement, its value) if it is not there yet, and gets a check in \
+checks.py. Graders test these limits on every item; a limit nobody checked is the usual cause of a failed task. Skip \
+the ones that do not apply to this scope, and say which you skipped in one line."""
 RESUME_GRACE_SEC = 300
 RESUME_TRIES = int(os.environ.get("RESUME_TRIES", "1"))  # re-entries when a phase stops early
 RECON_END = float(os.environ.get("RECON_END", "0.15"))
@@ -745,6 +755,34 @@ for path in json.loads(sys.argv[1]):
 print("CONV " + json.dumps(problems[:20]))
 """
 
+REQBRIEF_SCRIPT = r"""
+import json, os, re, sys
+work, cap = sys.argv[1], int(sys.argv[2])
+STRONG = re.compile(r"\b(shall|must|required|not (?:to )?exceed|maximum|minimum|at least|no (?:more|less) than|"
+                    r"not (?:more|less) than|in no case|prohibited)\b|≤|≥|<=|>=", re.I)
+NUM = re.compile(r"\d")
+cands = json.load(open(os.path.join(work, "candidates.json")))
+docs = {d["doc"]: d for d in json.load(open(os.path.join(work, "doc_index.json")))}
+keep, seen = [], set()
+for c in sorted(cands, key=lambda c: -c.get("score", 0)):
+    t = " ".join(str(c.get("text", "")).split())
+    if docs.get(c["doc"], {}).get("superseded") or not STRONG.search(t) or not NUM.search(t) or not c.get("clause"):
+        continue
+    k = (c["doc"], t.lower())
+    if k in seen: continue
+    seen.add(k); keep.append(c)
+keep = keep[:cap]
+by = {}
+for c in keep:
+    by.setdefault(c["doc"], []).append(c)
+out = []
+for d, cs in sorted(by.items()):
+    out.append(f"{d}:")
+    for c in cs:
+        out.append(f"  [{c['clause']}] {' '.join(str(c['text']).split())[:220]}")
+print("\n".join(out))
+"""
+
 TRACE = r"""
 import csv, json, os, re, sys
 work, files = sys.argv[1], json.loads(sys.argv[2])
@@ -1003,6 +1041,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_ROLLBACK    keep the package with the fewest defects; roll back steps that made it worse
 #   PLE_CHECKSFIRST checks.py from the register before the build, mutation-tested on the skeleton
 #   PLE_REGSCAN     reqscan candidates before the register step; every candidate gets a decision
+#   PLE_REQBRIEF    checks-first sees the strongest code-found requirement sentences and registers + checks the binding ones
 #   PLE_CONVENTIONS gate: fractions in percent columns, zero sizes beside sized rows
 #   PLE_SUPNOTE     gate: every superseded document reqscan found is named in a deliverable note
 #   PLE_RESERVE     a HARD check passing by under PLE_RESERVE_FRACTION (0.05) fails, so fix rounds add margin
@@ -1016,6 +1055,7 @@ OFF_BY_DEFAULT = {
     "PLE_RESERVE",
     "PLE_SUPNOTE",
     "PLE_CONVENTIONS",
+    "PLE_REQBRIEF",
     # 0 rescues in 4 attempts on cf1 (wind x2, lv x2); ~8 min lost each; once it wrote
     # the file's content into its reply instead of the file
     "PLE_SCRIBE",
@@ -2016,6 +2056,21 @@ class Pipeline:
            if l.startswith("PASS") and len(l.split()) > 1]
     return [x for x in ids if x]
 
+  async def requirements_brief(self) -> str:
+    """PLE_REQBRIEF: the strongest requirement sentences the code found ('shall'/'not exceed'/'at least' with a number,
+    superseded documents excluded), for the checks-first step. frame (full2): the model's 35-row register left out the
+    1926.451 scaffold rules, so no check covered capacity x4, platform width or base plates, and checks.py reported
+    0 FAIL while the grader failed 5 hard families."""
+    work = f"{WORK}/flood" if self.flood_scanned else WORK
+    try:
+      out = await self.session.exec(
+          f"test -s {work}/candidates.json && python3 -c {shlex.quote(REQBRIEF_SCRIPT)} {work} {REQBRIEF_CAP}", 60)
+      text = (out.get("output") or "").strip()
+    except Exception:  # pylint: disable=broad-except
+      return ""
+    await self.log(f"requirements brief: {text.count(chr(10)) + 1 if text else 0} lines")
+    return text[:REQBRIEF_CHARS]
+
   async def checks_first(self) -> None:
     """checks.py from the register before the build, then a mutation test: run it while
     every deliverable is still a skeleton; a check that passes now is lenient."""
@@ -2030,10 +2085,12 @@ class Pipeline:
                 f" wrong delivery: {lenient}. Rewrite each to read the delivered value with check_read(...)")
       return None
     self.checks_written = True
+    brief = await self.requirements_brief() if flag("PLE_REQBRIEF") else ""
     await self.phase(
-        "checks-first", CHECKS_FIRST,
+        "checks-first", CHECKS_FIRST + (REQBRIEF_NOTE if brief else ""),
         self.task() + section("RECONNAISSANCE BRIEF", self.brief)
-        + section("REGISTER FILE(S)", "\n".join(self.register_files())),
+        + section("REGISTER FILE(S)", "\n".join(self.register_files()))
+        + (section("REQUIREMENTS FOUND IN THE TASK DOCUMENTS (code scan)", brief) if brief else ""),
         time.monotonic() + min(900.0, 0.07 * self.total), complete=done,
     )
 

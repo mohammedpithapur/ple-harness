@@ -759,3 +759,17 @@ def test_conventions_flags_fraction_in_percent_column_and_zero_size(tmp_path):
   assert any("jooh_pct" in x for x in probs) and any("conduit_size_in" in x for x in probs)
   assert not any("markup_frac" in x for x in probs)
   assert run(ok) == []
+
+
+def test_reqbrief_lists_strong_requirements_without_superseded(tmp_path):
+  import json, subprocess, sys
+  import harness
+  json.dump([{"doc": "cfr.md", "clause": "1926.451(b)(2)", "text": "each platform shall be at least 18 inches wide.", "score": 5},
+             {"doc": "old.md", "clause": "1.1", "text": "Drop shall not exceed 5 percent.", "score": 5},
+             {"doc": "cfr.md", "clause": "1926.451(a)", "text": "Scope of this section.", "score": 3}],
+            open(tmp_path / "candidates.json", "w"))
+  json.dump([{"doc": "cfr.md", "superseded": False}, {"doc": "old.md", "superseded": True}], open(tmp_path / "doc_index.json", "w"))
+  out = subprocess.run([sys.executable, "-c", harness.REQBRIEF_SCRIPT, str(tmp_path), "60"],
+                       capture_output=True, text=True, check=True).stdout
+  assert "[1926.451(b)(2)] each platform shall be at least 18 inches wide." in out
+  assert "old.md" not in out and "Scope" not in out
