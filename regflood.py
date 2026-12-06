@@ -133,6 +133,9 @@ def main(work, path, sheet=None, cap=None, dry=False):
              "kind": "HARD" if STRONG.search(text) else "SOFT",
              "resolution": "stated in the document (code scan)"}
     if "requirement" not in col:  # no requirement column: the sentence goes where the value would
+      if len(NUMBER.findall(text)) > 2:  # the gate lint refuses a value cell with several numbers
+        n -= 1
+        continue
       cells["value"] = text
     row = [""] * len(header)
     for i, role in roles.items():

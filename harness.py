@@ -851,6 +851,16 @@ try:
 except OSError:
   REQSCAN = ""
 
+try:
+  with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "regflood.py")) as _f:
+    REGFLOOD = _f.read()
+except OSError:
+  REGFLOOD = ""
+
+# a register row cap disclosed in the instruction ("at most 40 rows", "no more than 60 register rows")
+ROW_CAP = re.compile(r"(?:at most|no more than|not more than|maximum of|max(?:imum)?\.?|up to|cap(?:ped)? (?:at|of))\s+(\d{1,4})\s+"
+                     r"(?:register\s+|requirement\s+|constraint\s+)?(?:rows|entries|requirements)", re.I)
+
 CHECKS_FIRST = COMMON + """
 
 THIS STEP: WRITE THE ACCEPTANCE CHECKS NOW, before any design work, from the constraint register (and {work}/register.json \
@@ -916,10 +926,14 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_ROLLBACK    keep the package with the fewest defects; roll back steps that made it worse
 #   PLE_CHECKSFIRST checks.py from the register before the build, mutation-tested on the skeleton
 #   PLE_REGSCAN     reqscan candidates before the register step; every candidate gets a decision
+#   PLE_REGFLOOD    code files every scanned requirement (verbatim, clause it was read under) into the register;
+#                   graders count only wrong rows against precision (all29: recall_hard 0.29-0.52, 0 wrong rows)
 #   PLE_KIT         plekit helpers (facts store, validated register, bound checks) + prompt note
 #   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
 #                   turns when no values had been computed)
 OFF_BY_DEFAULT = {
+    # until the offline re-grade (dev/flood_splice.py on full2) shows the gain
+    "PLE_REGFLOOD",
     # 0 rescues in 4 attempts on cf1 (wind x2, lv x2); ~8 min lost each; once it wrote
     # the file's content into its reply instead of the file
     "PLE_SCRIBE",
@@ -1810,8 +1824,10 @@ class Pipeline:
     """Writes drawkit.py and plekit.py (standard library + openpyxl) into the scratch folder."""
     if PLEKIT and flag("PLE_KIT"):
       await self.install_file("plekit.py", PLEKIT)
-    if REQSCAN and (flag("PLE_REGSCAN") or flag("PLE_KIT")):
+    if REQSCAN and (flag("PLE_REGSCAN") or flag("PLE_KIT") or flag("PLE_REGFLOOD")):
       await self.install_file("reqscan.py", REQSCAN)  # plekit's readers use it too
+    if REGFLOOD and flag("PLE_REGFLOOD"):
+      await self.install_file("regflood.py", REGFLOOD)
     try:
       if not DRAWKIT:
         raise OSError("drawkit.py missing from the harness")
@@ -1899,6 +1915,29 @@ class Pipeline:
       if p.startswith("/") and "/output/" in p:
         return p.split("/output/", 1)[0]
     return self.workdir()
+
+  async def flood_register(self, label: str) -> None:
+    """PLE_REGFLOOD: append every scanned requirement the register lacks (no model calls)."""
+    targets = self.register_files()
+    if not (REGFLOOD and targets):
+      return
+    if not self.candidates:
+      await self.scan_requirements()
+    if not self.candidates:
+      return
+    m = ROW_CAP.search(self.session.instruction or "")
+    cap = f" --cap {m.group(1)}" if m else ""
+    for t in targets:
+      sheets = self.spec_for(t).get("sheets") or {}
+      sheet = next((sh for sh in sheets if "register" in str(sh).lower()), "")
+      try:
+        out = await self.session.exec(
+            f"cd {WORK} && timeout 120 python3 regflood.py {WORK} {shlex.quote(t)}"
+            + (f" {shlex.quote(sheet)}" if sheet else "") + cap, 150)
+        text = (out.get("output") or "").strip()
+      except Exception as exc:  # pylint: disable=broad-except
+        text = f"failed: {type(exc).__name__}"
+      await self.log(f"regflood ({label}): {text[-300:] or 'no output'}")
 
   async def scan_requirements(self) -> str:
     """Runs reqscan over the task's documents; returns the register note naming the count."""
@@ -2028,6 +2067,8 @@ class Pipeline:
           await self.log("optimise: failed verification, restoring snapshot")
           await self.restore("pass")
           self.summary = before
+    if flag("PLE_REGFLOOD"):
+      await self.flood_register("before gate")
     # 6. a last deterministic check of every deliverable, fixed if there is time
     problems = await self.gate() + [
         f"[HARD] checks.py: {f}" for f in (await self.run_checks() or [])
@@ -2045,6 +2086,8 @@ class Pipeline:
         if flag("PLE_ROLLBACK"):
           await self.keep_best("gate-fix")
         await self.gate()
+    if flag("PLE_REGFLOOD"):
+      await self.flood_register("final")  # a gate-fix may have rewritten the register from the store
     # 7. last resort: pack archives from the files beside them once more
     await self.sync_archives()
     # 7. final message

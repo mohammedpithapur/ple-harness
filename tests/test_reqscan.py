@@ -58,3 +58,24 @@ def test_pipeline_scan_and_decision_coverage(tmp_path, monkeypatch):
     json.dump({f"C{i:04d}": "H1" for i in range(1, 20)}, open(tmp_path / "work" / "decisions.json", "w"))
     assert await p.register_complete("") is None  # 19/20 decided: above 90%
   asyncio.run(go())
+
+
+def test_regflood_appends_verbatim_rows_and_skips_superseded(tmp_path):
+  import csv, subprocess, sys
+  root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+  proj, work = tmp_path / "proj", tmp_path / "work"
+  proj.mkdir()
+  (proj / "UFC_3-520-01.md").write_text("3.2.1 Voltage drop\nVoltage drop in feeders shall not exceed 3 percent.\n")
+  (proj / "Spec_old.md").write_text("SUPERSEDED\n1.1 Drop shall not exceed 5 percent.\n")
+  subprocess.run([sys.executable, os.path.join(root, "reqscan.py"), str(proj), str(work)], check=True, capture_output=True)
+  reg = tmp_path / "reg.csv"
+  reg.write_text("ID,Document,Clause,Requirement,Value\nR1,UFC 3-520-01,9.9,Other limit shall apply,1\n")
+  out = subprocess.run([sys.executable, os.path.join(root, "regflood.py"), str(work), str(reg)],
+                       check=True, capture_output=True, text=True).stdout
+  rows = list(csv.reader(open(reg)))
+  assert "REGFLOOD added 1 rows" in out
+  assert rows[-1][1:4] == ["UFC 3-520-01", "3.2.1", "Voltage drop in feeders shall not exceed 3 percent."]
+  assert not any("Spec old" in r[1] for r in rows)
+  again = subprocess.run([sys.executable, os.path.join(root, "regflood.py"), str(work), str(reg)],
+                         check=True, capture_output=True, text=True).stdout
+  assert "REGFLOOD added 0 rows" in again  # idempotent
