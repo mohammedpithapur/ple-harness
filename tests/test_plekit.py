@@ -177,3 +177,19 @@ def test_thin_margin_flag(kit, tmp_path, capsys):
   f.write_text("circuit,vd\nF1,2.5\n")
   kit.check("H1", kit.csv_column(str(f), "vd"), "<=", 3, "%")
   assert "THIN" not in capsys.readouterr().out
+
+
+def test_reserve_fails_a_thin_pass_but_not_a_count(tmp_path, monkeypatch):
+  import importlib
+  monkeypatch.chdir(tmp_path)
+  monkeypatch.setenv("PLE_RESERVE", "0.05")
+  import plekit
+  importlib.reload(plekit)
+  try:
+    v = plekit.Value(6000, "leg")
+    assert not plekit.check("R1", v, ">=", 5900, "lb")        # 1.7% over the demand: under the reserve
+    assert plekit.check("R2", plekit.Value(7000, "leg"), ">=", 5900, "lb")
+    assert plekit.check("R3", plekit.Value(8, "gangs"), "<=", 8)  # a count at its limit is fine
+  finally:
+    monkeypatch.delenv("PLE_RESERVE")
+    importlib.reload(plekit)

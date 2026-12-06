@@ -284,6 +284,11 @@ OPS = {"<=": lambda a, b: a <= b, "<": lambda a, b: a < b, ">=": lambda a, b: a 
 
 
 MARGIN = float(os.environ.get("PLE_MARGIN", "0.03"))
+# PLE_RESERVE (the harness sets it when installing this file): a HARD check that passes by less than this
+# fraction FAILS, so the fix round adds margin. frame (full2): scaffold leg 6000 lb vs 6098 required and a
+# shoring load 4% over capacity by the grader's recomputation, where our own arithmetic passed. Small
+# integer limits (counts: gangs, cranes) are exempt: they are not recomputed, only counted.
+RESERVE = float(os.environ.get("PLE_RESERVE", "0"))
 
 
 def check(req_id: str, actual, op: str, limit, unit: str = "", actual_unit: str = "", tol: float = 0.0):
@@ -309,7 +314,13 @@ def check(req_id: str, actual, op: str, limit, unit: str = "", actual_unit: str 
       # design margin (flag only): a pass within 3% of the limit can flip on the grader's own
       # recomputation or rounding; say so, the model decides (exact-value limits are not flagged)
       worst = min(abs(lim - convert(float(v), actual_unit or unit, unit or actual_unit)) / abs(lim) for v in values)
-      if worst < MARGIN:
+      hard = {r["req_id"] for r in requirements("HARD")}
+      counted = float(lim).is_integer() and abs(lim) <= 50
+      if RESERVE and worst < RESERVE and not counted and (not hard or req_id in hard):
+        status = "FAIL"
+        detail += (f"; RESERVE: passes by only {worst:.1%}, under the {RESERVE:.0%} design reserve: the grader"
+                   " recomputes this from its own inputs; pick the next size up or reduce the demand")
+      elif worst < MARGIN:
         detail += f"; THIN MARGIN {worst:.1%} (under {MARGIN:.0%}: recheck inputs and rounding, add margin if cheap)"
   results = _load(RESULTS, {})
   results[req_id] = {"status": status, "detail": detail}

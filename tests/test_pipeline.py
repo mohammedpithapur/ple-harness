@@ -731,3 +731,16 @@ def test_scribe_cannot_read_and_writes_the_workbook():
   assert replies[0] == ["edit_file", "write_file", "write_workbook"], replies[0]
   wb = openpyxl.load_workbook(target)
   assert wb["Register"]["C2"].value == "26.10"
+
+
+def test_supnote_names_missing_superseded_documents(tmp_path):
+  import json, subprocess, sys
+  import harness
+  (tmp_path / "out").mkdir()
+  json.dump([{"doc": "rules/TWP-09_rev_B_SUPERSEDED.md", "superseded": True},
+             {"doc": "90_archive/A-101_Roof_Plan_RevA_SUPERSEDED.dxf", "superseded": True},
+             {"doc": "rules/current.md", "superseded": False}], open(tmp_path / "idx.json", "w"))
+  (tmp_path / "out" / "design_basis.md").write_text("TWP-09 rev B is superseded by rev C; the design follows rev C.")
+  out = subprocess.run([sys.executable, "-c", harness.SUPNOTE_SCRIPT, str(tmp_path / "idx.json"),
+                        json.dumps([str(tmp_path / "out")])], capture_output=True, text=True, check=True).stdout
+  assert json.loads(out.split("SUPNOTE", 1)[1]) == ["90_archive/A-101_Roof_Plan_RevA_SUPERSEDED.dxf"]
