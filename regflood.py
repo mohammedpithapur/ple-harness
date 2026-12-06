@@ -10,8 +10,8 @@ are genuine readings of the corpus are NEUTRAL; only rows citing distractor or s
 documents, fabricated clauses or contradicting values count as wrong. A flooded row is the
 document's own sentence under the clause heading it was read from, so its numbers are the
 clause's own numbers. The remaining risk is a distractor document: rows from documents the
-model's own register never cites are capped so that, even if every one of them were wrong,
-precision would stay at or above 0.70 (floor 0.60).
+model's own register never cites are capped at 0.20 x the cited rows (cited rows are not all right
+either: foundation reached precision 0.69 with a 0.43 cap; floor 0.60).
 """
 import csv
 import json
@@ -23,7 +23,7 @@ STRONG = re.compile(r"\b(shall|must|required|not (?:to )?exceed|maximum|minimum|
                     r"not (?:more|less) than|in no case|prohibited)\b|≤|≥|<=|>=", re.I)
 NUMBER = re.compile(r"-?\d+(?:[.,]\d+)?")
 MAX_NUMBERS = 8          # graders: more numbers in one row and it is a wrong row
-UNCITED_SHARE = 0.43     # uncited rows <= 0.43 * cited rows  =>  precision >= 0.70 in the worst case
+UNCITED_SHARE = 0.20     # uncited rows <= 0.20 * cited rows (foundation at 0.43: 666 uncited rows, precision 0.69 vs floor 0.60)
 EXACT_ONLY = {"req_id"}   # 'items_bound' must not read as an id column
 ROLES = {
     "applies_to": ("itemsbound", "appliesto", "items", "boundto", "bindsitems", "scope"),

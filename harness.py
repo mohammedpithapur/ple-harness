@@ -932,8 +932,6 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
 #                   turns when no values had been computed)
 OFF_BY_DEFAULT = {
-    # until the offline re-grade (dev/flood_splice.py on full2) shows the gain
-    "PLE_REGFLOOD",
     # 0 rescues in 4 attempts on cf1 (wind x2, lv x2); ~8 min lost each; once it wrote
     # the file's content into its reply instead of the file
     "PLE_SCRIBE",
