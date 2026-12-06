@@ -23,7 +23,7 @@ STRONG = re.compile(r"\b(shall|must|required|not (?:to )?exceed|maximum|minimum|
                     r"not (?:more|less) than|in no case|prohibited)\b|≤|≥|<=|>=", re.I)
 NUMBER = re.compile(r"-?\d+(?:[.,]\d+)?")
 MAX_NUMBERS = 8          # graders: more numbers in one row and it is a wrong row
-UNCITED_SHARE = 0.20     # uncited rows <= 0.20 * cited rows (foundation at 0.43: 666 uncited rows, precision 0.69 vs floor 0.60)
+UNCITED_SHARE = 0.10     # uncited rows <= 0.10 * cited rows (real runs at 0.20: foundation precision 0.684, wind 0.696; floor 0.60)
 EXACT_ONLY = {"req_id"}   # 'items_bound' must not read as an id column
 ROLES = {
     "applies_to": ("itemsbound", "appliesto", "items", "boundto", "bindsitems", "scope"),
@@ -134,7 +134,10 @@ def main(work, path, sheet=None, cap=None, dry=False):
     if key in seen or key in have:
       continue
     seen.add(key)
-    picked[is_cited(c["doc"])].append(c)
+    cited_doc = is_cited(c["doc"])
+    if not cited_doc and not STRONG.search(text):
+      continue  # from a document the model never cited, only an explicit obligation is worth the precision risk
+    picked[cited_doc].append(c)
   safe = len(body) + len(picked[True])
   uncited = picked[False][: int(UNCITED_SHARE * safe)]
   add = picked[True] + uncited
