@@ -1724,6 +1724,10 @@ class Pipeline:
       if path.endswith(".py") and path not in runs:
         runs[path] = f"python3 {os.path.basename(path)}"
     for path, cmd in runs.items():
+      # frame (full2): the packing instruction 'cd output && zip -r submission.zip <the deliverable files>' was
+      # dry-run as if graded; the shell failed on the '<...>' placeholder, a false [HARD] that took the last fix round
+      if path.lower().endswith((".zip", ".tar", ".gz")) or re.search(r"<[^<>]{2,60}>", cmd):
+        continue
       assumed = path not in self.runs
       try:  # data-hall-mep-routing-offset (all29): the graded script exited 1 at once
         src = (await self.session.exec(f"cat {shlex.quote(path)} 2>/dev/null | head -c 200000", 30)).get("output") or ""
