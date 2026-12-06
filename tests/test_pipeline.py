@@ -744,3 +744,18 @@ def test_supnote_names_missing_superseded_documents(tmp_path):
   out = subprocess.run([sys.executable, "-c", harness.SUPNOTE_SCRIPT, str(tmp_path / "idx.json"),
                         json.dumps([str(tmp_path / "out")])], capture_output=True, text=True, check=True).stdout
   assert json.loads(out.split("SUPNOTE", 1)[1]) == ["90_archive/A-101_Roof_Plan_RevA_SUPERSEDED.dxf"]
+
+
+def test_conventions_flags_fraction_in_percent_column_and_zero_size(tmp_path):
+  import json, subprocess, sys
+  import harness
+  p = tmp_path / "items.csv"
+  p.write_text("item,jooh_pct,conduit_size_in,markup_frac\nA,0.095,4,0.1\nB,0.095,0,0.1\n")
+  ok = tmp_path / "ok.csv"
+  ok.write_text("item,jooh_pct,conduit_size_in\nA,9.5,4\nB,9.5,4\n")
+  run = lambda f: json.loads(subprocess.run([sys.executable, "-c", harness.CONVENTIONS, json.dumps([str(f)])],
+                                            capture_output=True, text=True, check=True).stdout.split("CONV ", 1)[1])
+  probs = run(p)
+  assert any("jooh_pct" in x for x in probs) and any("conduit_size_in" in x for x in probs)
+  assert not any("markup_frac" in x for x in probs)
+  assert run(ok) == []

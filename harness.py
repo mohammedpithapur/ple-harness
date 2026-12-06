@@ -697,6 +697,54 @@ SUPNOTE_SCRIPT = (
     "  if ident and ident not in t: miss.append(d['doc'])\n"
     "print('SUPNOTE '+json.dumps(miss))\n")
 
+CONVENTIONS = r"""
+import csv, json, re, sys
+PCT = re.compile(r"pct|percent|%", re.I)
+FRAC = re.compile(r"frac|ratio|factor|share", re.I)
+SIZE = re.compile(r"size|diam|width|area|capacity|rating|ampacity|thick|depth|length|span|section", re.I)
+def num(c):
+    if isinstance(c, bool) or c is None: return None
+    if isinstance(c, (int, float)): return float(c)
+    s = str(c).strip().replace(",", "")
+    if s.startswith("="): return None
+    try: return float(s.rstrip("%"))
+    except ValueError: return None
+def tables(path):
+    if path.lower().endswith(".csv"):
+        yield path, list(csv.reader(open(path, newline="", encoding="utf-8-sig", errors="replace")))
+        return
+    import openpyxl
+    wb = openpyxl.load_workbook(path, read_only=True)
+    for ws in wb.worksheets:
+        yield f"{path}[{ws.title}]", [list(r) for r in ws.iter_rows(values_only=True)]
+problems = []
+for path in json.loads(sys.argv[1]):
+    try:
+        for name, rows in tables(path):
+            rows = [r for r in rows if any(c not in (None, "") for c in r)]
+            hi = next((i for i, r in enumerate(rows[:10]) if sum(1 for c in r if isinstance(c, str) and c.strip()) >= 2), None)
+            if hi is None: continue
+            head, body = [str(c or "").strip() for c in rows[hi]], rows[hi + 1:]
+            for j, h in enumerate(head):
+                vals = [(n, num(r[j])) for n, r in enumerate(body, start=hi + 2) if j < len(r)]
+                nums = [(n, v) for n, v in vals if v is not None]
+                if len(nums) < 1: continue
+                raw = [str(body[n - hi - 2][j]) for n, _ in nums]
+                if PCT.search(h) and not FRAC.search(h) and not any("%" in x for x in raw) \
+                   and all(0 <= v <= 1 for _, v in nums) and any(v > 0 for _, v in nums):
+                    problems.append(f"[CHECK] {name} column '{h}': every value is between 0 and 1 ({nums[0][1]:g} ...),"
+                                    " a fraction in a percent column; graders read 9.5 for 9.5% (row(s) "
+                                    f"{[n for n, _ in nums[:5]]})")
+                if SIZE.search(h) and len(nums) >= 2:
+                    zeros = [n for n, v in nums if v == 0]
+                    if zeros and len(zeros) < len(nums):
+                        problems.append(f"[CHECK] {name} column '{h}': zero in row(s) {zeros[:8]} while other rows"
+                                        " have sizes; a zero size is an unsized item the grader fails")
+    except Exception as exc:
+        problems.append(f"[CHECK] {path} could not be read for convention checks: {type(exc).__name__}")
+print("CONV " + json.dumps(problems[:20]))
+"""
+
 TRACE = r"""
 import csv, json, os, re, sys
 work, files = sys.argv[1], json.loads(sys.argv[2])
@@ -955,6 +1003,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_ROLLBACK    keep the package with the fewest defects; roll back steps that made it worse
 #   PLE_CHECKSFIRST checks.py from the register before the build, mutation-tested on the skeleton
 #   PLE_REGSCAN     reqscan candidates before the register step; every candidate gets a decision
+#   PLE_CONVENTIONS gate: fractions in percent columns, zero sizes beside sized rows
 #   PLE_SUPNOTE     gate: every superseded document reqscan found is named in a deliverable note
 #   PLE_RESERVE     a HARD check passing by under PLE_RESERVE_FRACTION (0.05) fails, so fix rounds add margin
 #   PLE_REGFLOOD    code files every scanned requirement (verbatim, clause it was read under) into the register;
@@ -966,6 +1015,7 @@ OFF_BY_DEFAULT = {
     # hypothesis from frame (full2: 1.6% and 4% shortfalls on the grader's recomputation); A/B first
     "PLE_RESERVE",
     "PLE_SUPNOTE",
+    "PLE_CONVENTIONS",
     # 0 rescues in 4 attempts on cf1 (wind x2, lv x2); ~8 min lost each; once it wrote
     # the file's content into its reply instead of the file
     "PLE_SCRIBE",
@@ -1578,8 +1628,25 @@ class Pipeline:
         for p in await self.untouched()
     ]
     return (problems + stale + await self.placeholders() + await self.lint_register() + await self.trace()
-            + await self.superseded_notes()
+            + await self.superseded_notes() + await self.conventions()
             + await self.dry_runs())
+
+  async def conventions(self) -> list[str]:
+    """PLE_CONVENTIONS: fractions in percent columns (mv: markup 0.095 where the grader reads 9.5) and zero
+    sizes beside sized rows (mv: conduit size 0) in every data deliverable."""
+    if not flag("PLE_CONVENTIONS"):
+      return []
+    files = [p for p in [*self.paths, *self.member_files()] if p.lower().endswith((".csv", ".xlsx", ".xlsm"))
+             and "register" not in os.path.basename(p).lower()]
+    if not files:
+      return []
+    command = (f"cat > {WORK}/conv.py <<'PLE_CONV'\n{CONVENTIONS}\nPLE_CONV\n"
+               f"python3 {WORK}/conv.py {shlex.quote(json.dumps(sorted(set(files))))}")
+    try:
+      out = (await self.session.exec(command, 120)).get("output") or ""
+      return json.loads(out.rsplit("CONV ", 1)[1].strip()) if "CONV " in out else []
+    except Exception:  # pylint: disable=broad-except
+      return []
 
   async def superseded_notes(self) -> list[str]:
     """PLE_SUPNOTE: every document reqscan found superseded is named in the deliverables, with what replaces
