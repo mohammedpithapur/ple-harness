@@ -100,8 +100,14 @@ def lines_of(path):
     yield "error", f"[unreadable: {type(exc).__name__}]"
 
 
+# a symbol defined with a value ('Kzt = 1.0', 'Ke = 1.00', 'Cd = 4.0'): design factors are stated this way, not with 'shall'
+DEFINES = re.compile(r"(?<![\w.])[A-Za-z][A-Za-z0-9_,]{0,5}\s*(?:=|is taken as|shall be taken as|shall be)\s*-?\d+(?:\.\d+)?\b")
+
+
 def score_of(text):
   s = 0
+  if DEFINES.search(text):
+    s += 3
   if MODAL.search(text):
     s += 2
   if NUMUNIT.search(text):

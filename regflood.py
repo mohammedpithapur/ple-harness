@@ -84,6 +84,15 @@ def read_register(path: str, sheet: str | None):
   return header, body, write
 
 
+def doc_id(name) -> tuple[str, str]:
+  """('dc', '023') for 'DC-02 Rev3': the first word's letters and every digit, so a citation by
+  document ID ('RFP Sec 01 11 00 Amd 0002') matches its file ('RFP_Section_011100_Amendment_0002.pdf')."""
+  s = str(name or "").lower()
+  first = re.match(r"\W*([a-z]{2,})", s)
+  digits = "".join(re.findall(r"\d+", s))
+  return (first.group(1) if first else ""), (digits if len(digits) >= 3 else "")
+
+
 def doc_cell(doc: str) -> str:
   stem = os.path.splitext(os.path.basename(doc))[0]
   return stem.replace("_", " ").strip()
@@ -102,9 +111,14 @@ def main(work, path, sheet=None, cap=None, dry=False):
   have = {(norm(r[col["document"]]), norm(r[col["clause"]]), norm(r[col["requirement"]]) if "requirement" in col else "")
           for r in body if max(col["document"], col["clause"]) < len(r)}
 
+  cited_ids = [doc_id(r[col["document"]]) for r in body if col["document"] < len(r)]
+
   def is_cited(doc):
     d = norm(doc_cell(doc))
-    return any(d and c and (d in c or c in d) for c in cited)
+    if any(d and c and (d in c or c in d) for c in cited):
+      return True
+    letters, digits = doc_id(doc_cell(doc))
+    return any(cd and cd in digits and cl and cl in letters for cl, cd in cited_ids)
 
   picked = {True: [], False: []}
   seen = set()
