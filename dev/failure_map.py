@@ -95,7 +95,7 @@ def classify(trial: str) -> dict:
 def main(runs):
   rows = {}
   for run in runs:
-    for trial in sorted(glob.glob(os.path.join(run, "attempt1", "jobs", "*", "*__*/"))):
+    for trial in sorted(glob.glob(os.path.join(run, "attempt*", "jobs", "*", "*__*/"))):  # later attempts retry faults
       r = classify(trial)
       if r["cause"] not in ("RUNNING", "NOT_RUN") or r["task"] not in rows:
         rows[r["task"]] = r
