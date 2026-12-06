@@ -272,6 +272,8 @@ def test_gate_flags_ifc_schema_violations():
   f.write(bad)
   g = ifcopenshell.file(schema="IFC4")
   g.create_entity("IfcWall", GlobalId=ifcopenshell.guid.new())
+  for kind in ("IfcProject", "IfcSite", "IfcBuilding", "IfcBuildingStorey"):
+    g.create_entity(kind, GlobalId=ifcopenshell.guid.new())
   g.write(good)
   os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"]
   p = pipeline.Pipeline(FakeSession(root))

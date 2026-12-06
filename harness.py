@@ -391,6 +391,7 @@ for p in paths:
         elif ext == ".ifc":
             if b"ISO-10303-21" not in open(p, "rb").read(200):
                 raise ValueError("no ISO-10303-21 header")
+
             try:
                 import ifcopenshell, ifcopenshell.validate as iv
             except Exception:
@@ -404,6 +405,12 @@ for p in paths:
                        if not isinstance(st, dict) or st.get("level", "error") == "error"]
                 if bad:
                     raise ValueError(f"{len(bad)} IFC schema violation(s), first: {bad[0][:300]}")
+            body = open(p, "rb").read().upper()
+            gone = [e for e in (b"IFCPROJECT(", b"IFCSITE(", b"IFCBUILDING(", b"IFCBUILDINGSTOREY(") if e not in body]
+            if gone:  # data-center-site-model (all29): no IfcBuilding, extraction failed, score 0
+                raise ValueError("spatial structure incomplete, missing " + ", ".join(g.decode()[:-1] for g in gone)
+                                 + ": a model needs IfcProject > IfcSite > IfcBuilding > IfcBuildingStorey,"
+                                 " linked by IfcRelAggregates, with elements in a storey (IfcRelContainedInSpatialStructure)")
     except Exception as e:
         problems.append(f"[FORMAT] {p} does not open as {ext or 'its format'}: {e}")
         continue
@@ -711,6 +718,32 @@ if hard:
                         f" that reads the delivered value: no check {none[:15]}, literal values {unbound[:15]}."
                         f" Add check_read(<id>, lambda: <read the deliverable>, op, limit, unit) to {work}/checks.py for each")
 print("TRACE " + json.dumps(problems))
+"""
+
+IFC_PRODUCED = r"""
+import os, sys
+for root, _, files in os.walk(sys.argv[1]):
+    for f in files:
+        if not f.lower().endswith(".ifc"):
+            continue
+        p = os.path.join(root, f); rel = os.path.relpath(p, sys.argv[1])
+        body = open(p, "rb").read()
+        if b"ISO-10303-21" not in body[:200]:
+            print(f"IFCBAD {rel}: no ISO-10303-21 header"); continue
+        up = body.upper()
+        gone = [e.decode()[:-1] for e in (b"IFCPROJECT(", b"IFCSITE(", b"IFCBUILDING(", b"IFCBUILDINGSTOREY(") if e not in up]
+        if gone:
+            print(f"IFCBAD {rel}: spatial structure incomplete, missing {', '.join(gone)}"); continue
+        try:
+            import ifcopenshell, ifcopenshell.validate as iv
+        except Exception:
+            continue
+        log = iv.json_logger(); iv.validate(ifcopenshell.open(p), log)
+        bad = [st for st in getattr(log, "statements", []) if not isinstance(st, dict) or st.get("level", "error") == "error"]
+        if bad:
+            st = bad[0]
+            first = f"{st.get('message')} ({st.get('attribute') or st.get('type')})" if isinstance(st, dict) else str(st)
+            print(f"IFCBAD {rel}: {len(bad)} schema violation(s), first: {first[:300]}")
 """
 
 UNTOUCHED = r"""
@@ -1521,19 +1554,36 @@ class Pipeline:
         runs[path] = f"python3 {os.path.basename(path)}"
     for path, cmd in runs.items():
       assumed = path not in self.runs
+      try:  # data-hall-mep-routing-offset (all29): the graded script exited 1 at once
+        src = (await self.session.exec(f"cat {shlex.quote(path)} 2>/dev/null | head -c 200000", 30)).get("output") or ""
+      except Exception:  # pylint: disable=broad-except
+        src = ""
+      if WORK in src:
+        problems.append(f"[HARD] {path} reads from {WORK}, the harness's scratch folder, which does not exist when"
+                        " the grader runs it: copy what it needs into the script or read the task's own files")
+      fixed = sorted(set(re.findall(r"['\"](/(?:app|filesystem|workdir|tmp)/[^'\"\s]+)['\"]", src)) - {WORK})
+      if fixed:
+        problems.append(f"[CHECK] {path} hard-codes paths {fixed[:4]}: the grader may run it on other inputs or"
+                        " from another folder; take inputs from its command-line arguments or paths relative to itself")
       cmd, place = dry_run_layout(cmd, path)
       script = (
           f"test -s {shlex.quote(path)} || exit 0; D=$(mktemp -d) &&"
           f" mkdir -p \"$D/{os.path.dirname(place) or '.'}\" &&"
           f" cp {shlex.quote(path)} \"$D/{place}\" && cd \"$D\" && mkdir -p output &&"
           f" timeout {CHECKS_SEC} sh -c {shlex.quote(cmd)} > out.txt 2>&1;"
-          " echo \"EXIT=$?\"; tail -n 15 out.txt; rm -rf \"$D\""
+          " echo \"EXIT=$?\"; tail -n 15 out.txt;"
+          f" python3 - \"$D\" <<'PLE_IFC'\n{IFC_PRODUCED}\nPLE_IFC\n"
+          " rm -rf \"$D\""
       )
       try:
         result = await self.session.exec(script, CHECKS_SEC + 60)
       except Exception:  # pylint: disable=broad-except
         continue
       out = result.get("output") or ""
+      for bad in re.findall(r"IFCBAD (.+)", out):
+        # data-hall-mep-routing (all29): the graded script wrote an IFC with 321 schema
+        # violations; the gate only saw the script, never the file it produces
+        problems.append(f"[HARD] {path}, run as `{cmd}`, produces an invalid IFC: {bad[:500]}")
       m = re.search(r"EXIT=(\d+)", out)
       if m and m.group(1) != "0":
         tail = " | ".join(out.split(m.group(0), 1)[1].strip().splitlines()[-6:])

@@ -330,7 +330,7 @@ def test_dry_run_finds_script_where_command_expects(tmp_path):
   sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
   from test_pipeline import FakeSession
   out = tmp_path / "output"; out.mkdir()
-  (out / "solution.py").write_text("import sys\nopen(sys.argv[1] if len(sys.argv) > 1 else 'output/model.ifc','w').write('x')\n")
+  (out / "solution.py").write_text("import sys\nopen(sys.argv[1] if len(sys.argv) > 1 else 'output/model.ifc','w').write('ISO-10303-21;IFCPROJECT(;IFCSITE(;IFCBUILDING(;IFCBUILDINGSTOREY(;')\n")
   p = harness.Pipeline(FakeSession(str(tmp_path)))
   p.paths = [str(out / "solution.py")]
   p.runs = {str(out / "solution.py"): "python3 output/solution.py [output/model.ifc]"}
@@ -398,3 +398,31 @@ def test_trace_flags_hard_rows_without_bound_checks(tmp_path):
   out = subprocess.run([sys.executable, str(script), str(work), json.dumps([str(reg)])], capture_output=True, text=True).stdout
   probs = json.loads(out.rsplit("TRACE", 1)[1])
   assert len(probs) == 1 and "1 of 2 HARD" in probs[0] and "'H2'" in probs[0] and "S1" not in probs[0]
+
+
+def test_dry_run_flags_invalid_ifc_the_script_produces(tmp_path, monkeypatch):
+  import asyncio
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "work"))
+  out = tmp_path / "output"; out.mkdir()
+  (out / "solution.py").write_text("open('output/model.ifc','w').write('ISO-10303-21;IFCPROJECT(;IFCSITE(;')\n")
+  p = harness.Pipeline(FakeSession(str(tmp_path)))
+  p.paths = [str(out / "solution.py")]
+  p.runs = {str(out / "solution.py"): "python3 output/solution.py"}
+  probs = asyncio.run(p.dry_runs())
+  assert len(probs) == 1 and "invalid IFC" in probs[0] and "IFCBUILDING" in probs[0]
+
+
+def test_dry_run_flags_scratch_and_hardcoded_paths(tmp_path, monkeypatch):
+  import asyncio
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "work"))
+  out = tmp_path / "output"; out.mkdir()
+  (out / "solution.py").write_text(f"import json\nd = json.load(open('{tmp_path / 'work'}/facts.json'))\nx = open('/app/files/grid.csv')\n")
+  p = harness.Pipeline(FakeSession(str(tmp_path)))
+  p.paths = [str(out / "solution.py")]; p.runs = {}
+  probs = asyncio.run(p.dry_runs())
+  assert any(x.startswith("[HARD]") and "scratch folder" in x for x in probs)
+  assert any(x.startswith("[CHECK]") and "/app/files/grid.csv" in x for x in probs)
