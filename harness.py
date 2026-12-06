@@ -997,6 +997,19 @@ document and the exact clause where it is stated, then rewrite the register with
 requirements (a limit, an obligation, a prohibition from a project document); never inputs, assumptions or \
 results. Do not change the design in this step. Reply with one line: how many rows you added."""
 
+RUBRIC_REVIEW = COMMON + """
+
+THIS STEP: REVIEW THE PROSE DELIVERABLE(S) THE WAY THE GRADER WILL. A reviewer scores each memo, letter or report \
+against a list of binary checks written from the request: the numbers the request turns on (a corrected subtotal, a \
+capacity, a date, a rounded figure) carry the most weight, then the statements the request asks for (a decision, a \
+recommendation, a condition, who signs, the date, the addressee), then the exact file name and place. First write \
+{work}/rubric.md: 10 to 25 such checks for this request, each one line, load-bearing numbers first, each with the \
+value your work supports and where it comes from. Then open each prose deliverable and test every check against it: \
+a number must be stated explicitly, with its unit, in the text (not only in a table elsewhere or implied); a decision \
+must be stated in one plain sentence; a required name, date or file name must match exactly. Fix every check that \
+fails in the deliverable itself. Do not redo the engineering; if a number in the memo disagrees with your calculation \
+files, use the calculation and say which. Reply with one line: checks written, checks that failed, checks fixed."""
+
 KEEP_CHECKS = """
 
 {work}/checks.py ALREADY EXISTS: it was written from the constraint register before the design, one check per HARD \
@@ -1041,6 +1054,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_ROLLBACK    keep the package with the fewest defects; roll back steps that made it worse
 #   PLE_CHECKSFIRST checks.py from the register before the build, mutation-tested on the skeleton
 #   PLE_REGSCAN     reqscan candidates before the register step; every candidate gets a decision
+#   PLE_RUBRIC      before optimise: write the reviewer's checks for the request and test every prose deliverable against them
 #   PLE_REQBRIEF    checks-first sees the strongest code-found requirement sentences and registers + checks the binding ones
 #   PLE_CONVENTIONS gate: fractions in percent columns, zero sizes beside sized rows
 #   PLE_SUPNOTE     gate: every superseded document reqscan found is named in a deliverable note
@@ -1056,6 +1070,7 @@ OFF_BY_DEFAULT = {
     "PLE_SUPNOTE",
     "PLE_CONVENTIONS",
     "PLE_REQBRIEF",
+    "PLE_RUBRIC",
     # 0 rescues in 4 attempts on cf1 (wind x2, lv x2); ~8 min lost each; once it wrote
     # the file's content into its reply instead of the file
     "PLE_SCRIBE",
@@ -2244,6 +2259,17 @@ class Pipeline:
       )
       if flag("PLE_ROLLBACK"):
         await self.keep_best("register-complete")
+    prose = [p for p in self.paths if p.lower().endswith(PROSE_EXT)]
+    if flag("PLE_RUBRIC") and prose and self.left() > 2 * MIN_ROUND_SEC:
+      # half the tasks are rubric-judged memos (paper: 44 of 85, load-bearing numbers weight 10)
+      await self.phase(
+          "rubric-review", RUBRIC_REVIEW,
+          self.task() + section("PROSE DELIVERABLE(S)", "\n".join(prose))
+          + section("SUMMARY", self.summary),
+          time.monotonic() + min(1200.0, 0.07 * self.total),
+      )
+      if flag("PLE_ROLLBACK"):
+        await self.keep_best("rubric-review")
     # 5. optimise only a passing design, with a snapshot to fall back on
     if (
         OPTIMISE and passed and self.left() > 2 * MIN_ROUND_SEC
