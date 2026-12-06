@@ -1059,6 +1059,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_WEIGHTED    share build time by each file's described size, not equally
 #   PLE_REGSHEET    a register sheet inside a workbook is a register target
 #   PLE_ANYTIME     packages write and run a build script early, then refine (E12)
+#   PLE_LEAN        (off by default) 3 model steps and a short shared prompt; same code gates
 #   PLE_POKAYOKE    write tools refuse new files in an output folder that are not deliverables
 #   PLE_REGCOMPLETE after verify, register every requirement the finished design is checked against
 #   PLE_HARDFIRST   fix rounds take the score-voiding defects first, 4 at a time, and skip re-review while checks fail
@@ -1089,6 +1090,8 @@ OFF_BY_DEFAULT = {
     # 0 rescues in 4 attempts on cf1 (wind x2, lv x2); ~8 min lost each; once it wrote
     # the file's content into its reply instead of the file
     "PLE_SCRIBE",
+    # lean variant (3 model steps, short prompt): A/B against the full pipeline
+    "PLE_LEAN",
 }
 
 
@@ -1113,6 +1116,37 @@ def hard_first(defects: str, keep: int = 4) -> tuple[str, int]:
     return defects, 0
   chosen = objective[:keep]
   return "\n".join(chosen), len(lines) - len(chosen)
+
+
+COMMON_LEAN = """You are a senior licensed engineer working in a Linux container with no internet. bash starts in \
+{workdir}. You have about {minutes} minutes for this step; the time left is shown after tool results.{mcp}
+
+How this work is graded and what matters:
+- Graders read only the deliverable files, at the exact paths, names, sheets, columns and formats the task \
+specifies; no placeholder text. Start from any template or starter file the task gives and keep its interface.
+- Hard requirements (code compliance, capacity, clearances, required formats) decide the score: one failure \
+caps it. Meet every one first, then improve the design objective.
+- Compute every number in python3 with units; cite the governing document and clause for each decision. Project \
+folders hold superseded revisions: use the governing one.
+- The constraint register lists requirements only (a limit, obligation or prohibition), each with document, \
+clause, value and unit. Inputs and assumptions go in {work}/facts.json instead.
+- A script the grader runs scores zero if it crashes: run it as the grader will, in a fresh directory. Produce \
+binary formats (xlsx, docx, pdf, ifc, zip) with code and reopen each to check it; validate IFC with \
+ifcopenshell.validate and give it IfcProject > IfcSite > IfcBuilding > IfcBuildingStorey.
+- Read drawings and binary files with code (pdftotext, openpyxl, ezdxf, ifcopenshell; {work}/drawkit.py for PNG \
+drawings). Check a library imports before relying on it; you cannot install packages.
+- Keep notes in {work}/notes.md and read them first in every step. Scratch work stays in {work}."""
+
+LEAN_DELIVER_NOTE = """
+
+ALSO IN THIS STEP: write {work}/checks.py, which reads the deliverables and prints "PASS <ID> ..." or \
+"FAIL <ID> <found> vs <limit>" for each HARD requirement; run it after each change and fix every FAIL before you \
+finish."""
+
+
+def lean(prompt: str) -> str:
+  """The same step instruction on the short shared prompt (PLE_LEAN)."""
+  return COMMON_LEAN + prompt[len(COMMON):] if prompt.startswith(COMMON) else prompt
 
 
 # phases that must produce deliverables (the soft watchdog runs only in these)
@@ -1276,7 +1310,7 @@ class Pipeline:
     )
     phase = PhaseSession(self.session, deadline)
     solve = SOLVE_NOTE if flag("PLE_SOLVE") and PLEKIT and flag("PLE_KIT") and name.split(":")[0].rstrip("0123456789+") in (
-        "package", "build", "fix", "gate-fix", "optimise") else ""
+        "package", "build", "deliver", "fix", "gate-fix", "optimise") else ""
     prompt = (system + (KIT_NOTE if PLEKIT and flag("PLE_KIT") else "") + solve).replace("{work}", WORK)
     agent = serve.Agent(
         phase, system=prompt, user=user, read_only=read_only, check=complete,
@@ -2191,8 +2225,68 @@ class Pipeline:
     except Exception:  # pylint: disable=broad-except
       pass
 
+  async def run_lean(self) -> str:
+    """PLE_LEAN: the same code gates, 3 model steps instead of 12, a 300-word shared prompt.
+    understand (survey + register + brief) -> deliver (build + own checks) -> gate-fix."""
+    compiled = contract.compile_contract(self.session.instruction) if flag("PLE_CONTRACT") else []
+    self.contract = [d for d in compiled if d["path"].startswith("/") or (d.get("in") or "").startswith("/")]
+    if self.contract:
+      self.apply_deliverables(self.contract)
+      await self.write_skeleton()
+    targets = self.register_files()
+    if flag("PLE_REGFLOOD") and REGFLOOD:
+      await self.flood_scan()
+    brief_reqs = await self.requirements_brief() if flag("PLE_REQBRIEF") else ""
+    reqs = section("REQUIREMENTS FOUND IN THE TASK DOCUMENTS (code scan)", brief_reqs) if brief_reqs else ""
+    understand = lean(RECON).replace(
+        "Do not create or change any project file (you may write notes in {work}). ",
+        "Do not change project files, except the constraint register if the task asks for one: write it in this step"
+        " (requirements only, with document, clause, value). ")
+    self.brief = await self.phase(
+        "understand", understand,
+        self.task() + (section("REGISTER FILE(S) TO WRITE", self.register_target_text(targets)) if targets else "") + reqs,
+        self.at(0.25), complete=self.brief_complete,
+    )
+    if self.fatal:
+      return f"Stopped: the model endpoint is unusable ({self.fatal})."
+    await self.keep("brief.md", self.brief)
+    self.apply_deliverables(contract.merge(self.contract, deliverables(self.brief, self.workdir())))
+    if flag("PLE_CONTRACT"):
+      await self.write_skeleton()
+    self.summary = await self.phase(
+        "deliver", lean(BUILD) + LEAN_DELIVER_NOTE + (REQBRIEF_NOTE if reqs else ""),
+        self.task() + section("BRIEF", self.brief) + reqs,
+        time.monotonic() + (self.left() - FINAL_SEC) * 0.8, complete=self.files_complete, milestone=0.30,
+    )
+    if flag("PLE_ROLLBACK"):
+      await self.keep_best("deliver")
+    prose = [p for p in self.paths if p.lower().endswith(PROSE_EXT)]
+    if flag("PLE_RUBRIC") and prose and self.left() > 2 * MIN_ROUND_SEC:
+      await self.phase("rubric-review", lean(RUBRIC_REVIEW),
+                       self.task() + section("PROSE DELIVERABLE(S)", "\n".join(prose)) + section("SUMMARY", self.summary),
+                       time.monotonic() + min(1200.0, 0.07 * self.total))
+      if flag("PLE_ROLLBACK"):
+        await self.keep_best("rubric-review")
+    problems = await self.gate() + [f"[HARD] checks.py: {f}" for f in (await self.run_checks() or [])]
+    if problems and self.left() > MIN_ROUND_SEC / 2:
+      await self.log(f"gate: {problems}")
+      self.summary = await self.phase(
+          "gate-fix", lean(FIX),
+          self.task() + section("BRIEF", self.brief) + section("LAST SUMMARY", self.summary)
+          + section("DEFECTS", "\n".join(problems)),
+          self.end - FINAL_SEC,
+      ) or self.summary
+      if flag("PLE_ROLLBACK"):
+        await self.keep_best("gate-fix")
+    if flag("PLE_REGFLOOD"):
+      await self.flood_register("final")
+    await self.sync_archives()
+    return await self.final()
+
   async def run(self) -> str:
     await self.install_tools()
+    if flag("PLE_LEAN"):
+      return await self.run_lean()
     # 0. contract first: the deliverables the instruction names, read by code,
     # and a starting file for each, packed, before the model does anything
     # only paths the instruction pins down (absolute, or members of an absolute

@@ -773,3 +773,12 @@ def test_reqbrief_lists_strong_requirements_without_superseded(tmp_path):
                        capture_output=True, text=True, check=True).stdout
   assert "[1926.451(b)(2)] each platform shall be at least 18 inches wide." in out
   assert "old.md" not in out and "Scope" not in out
+
+def test_lean_prompts_are_short_and_keep_step_instructions():
+  import harness
+  assert len(harness.COMMON_LEAN.split()) < 360 < len(harness.COMMON.split())
+  for name in ("RECON", "BUILD", "FIX"):
+    full = getattr(harness, name)
+    lean = harness.lean(full)
+    assert lean.startswith(harness.COMMON_LEAN) and lean.endswith(full[len(harness.COMMON):])
+  assert "PLE_LEAN" in harness.OFF_BY_DEFAULT and not harness.flag("PLE_LEAN")
