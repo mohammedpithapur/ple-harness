@@ -1199,7 +1199,8 @@ class Pipeline:
     self.fatal = ""  # set when the model endpoint is permanently unusable
     self.contract: list[dict[str, Any]] = []  # deliverables read from the instruction by code
     self.candidates = 0  # requirement candidates found by reqscan
-    self.flood_scanned = False  # PLE_REGFLOOD's wide scan is in {WORK}/flood
+    self.flood_scanned = False
+    self.best_bytes = None  # deliverable bytes of the 'best' snapshot (keep_best)  # PLE_REGFLOOD's wide scan is in {WORK}/flood
     self.checks_written = False  # checks.py written from the register before the build
     self.best_defects: int | None = None  # fewest defects seen (keep_best)
 
@@ -2106,13 +2107,30 @@ class Pipeline:
   async def keep_best(self, label: str) -> None:
     """Snapshot a new best package; roll back when a step made it worse."""
     now = await self.defect_count()
-    if self.best_defects is None or now < self.best_defects:
+    size = await self.deliverable_bytes()
+    # never roll back to a package with much less in it: a near-empty skeleton has few checks able to fail, so it
+    # 'won' against real work (heat, ladder runs: 'gate-fix left 28 defect(s), best was 24; restored' shipped a
+    # 49-byte register and a 15-byte design_basis.md, valid 0, for every model)
+    grown = self.best_bytes is not None and size >= 1.5 * self.best_bytes + 2000
+    if self.best_defects is None or now < self.best_defects or grown:
       if await self.snapshot("best"):
-        self.best_defects = now
-        await self.log(f"best: {now} defect(s) after {label}, snapshot kept")
+        why = "more content" if grown and not (self.best_defects is None or now < self.best_defects) else "fewer defects"
+        self.best_defects, self.best_bytes = now, size
+        await self.log(f"best: {now} defect(s), {size} bytes after {label} ({why}), snapshot kept")
     elif now > self.best_defects:
       await self.restore("best")
       await self.log(f"rollback: {label} left {now} defect(s), best was {self.best_defects}; restored")
+
+  async def deliverable_bytes(self) -> int:
+    """Total size of the deliverables and archive members (a proxy for how much work the package holds)."""
+    files = sorted(set([*self.paths, *self.member_files()]))
+    if not files:
+      return 0
+    try:
+      out = await self.session.exec("stat -c %s " + " ".join(shlex.quote(f) for f in files) + " 2>/dev/null", 30)
+      return sum(int(x) for x in (out.get("output") or "").split() if x.isdigit())
+    except Exception:  # pylint: disable=broad-except
+      return 0
 
   async def lenient_checks(self) -> list[str]:
     """IDs of checks that PASS right now (run while the deliverables are skeletons)."""
