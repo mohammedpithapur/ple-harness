@@ -426,3 +426,13 @@ def test_dry_run_flags_scratch_and_hardcoded_paths(tmp_path, monkeypatch):
   probs = asyncio.run(p.dry_runs())
   assert any(x.startswith("[HARD]") and "scratch folder" in x for x in probs)
   assert any(x.startswith("[CHECK]") and "/app/files/grid.csv" in x for x in probs)
+
+
+def test_hard_first_orders_and_limits_defects():
+  d = "\n".join(["1. [QUALITY] memo tone", "2. [HARD] checks.py: FAIL H3 vd 4.1 vs 3", "[FORMAT] x.ifc invalid",
+                 "[MISSING] calc.csv not found", "[HARD] checks.py: FAIL H1", "[HARD] checks.py: FAIL H2", "[HARD] H9"])
+  out, deferred = harness.hard_first(d)
+  lines = out.splitlines()
+  assert lines[0].startswith("[MISSING]") and lines[1].startswith("[FORMAT]") and len(lines) == 4
+  assert deferred == 3 and "QUALITY" not in out
+  assert harness.hard_first("[QUALITY] only style") == ("[QUALITY] only style", 0)

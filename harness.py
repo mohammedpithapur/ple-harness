@@ -910,6 +910,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_ANYTIME     packages write and run a build script early, then refine (E12)
 #   PLE_POKAYOKE    write tools refuse new files in an output folder that are not deliverables
 #   PLE_REGCOMPLETE after verify, register every requirement the finished design is checked against
+#   PLE_HARDFIRST   fix rounds take the score-voiding defects first, 4 at a time, and skip re-review while checks fail
 #   PLE_TRACE       gate: every HARD register row needs a check bound to the delivered value
 #   PLE_WATCHDOG    soft watchdog in writing phases: nudge after 25 calls with no deliverable change, pause reading at 50
 #   PLE_ROLLBACK    keep the package with the fewest defects; roll back steps that made it worse
@@ -923,6 +924,29 @@ OFF_BY_DEFAULT = {
     # the file's content into its reply instead of the file
     "PLE_SCRIBE",
 }
+
+
+HARDFIRST_NOTE = """
+
+ORDER OF WORK: the defects below are ordered, the ones that zero the score first (missing or unreadable files, \
+then failing hard requirements). Work on them one at a time: fix the first, rerun {work}/checks.py and the file \
+check, confirm it now passes, then the next. Do not start other improvements in this step."""
+
+PRIORITY = ("[MISSING]", "[FORMAT]", "[HARD]")
+
+
+def hard_first(defects: str, keep: int = 4) -> tuple[str, int]:
+  """PLE_HARDFIRST: the defects that void a task first ([MISSING] > [FORMAT] > [HARD]),
+  at most `keep` of them per round; softer ones wait until no objective failure is left."""
+  lines = [l.strip() for l in defects.splitlines() if l.strip()]
+  def rank(line: str) -> int:
+    body = line.lstrip("0123456789.) -")
+    return next((i for i, tag in enumerate(PRIORITY) if body.startswith(tag)), len(PRIORITY))
+  objective = sorted((l for l in lines if rank(l) < len(PRIORITY)), key=rank)
+  if not objective:
+    return defects, 0
+  chosen = objective[:keep]
+  return "\n".join(chosen), len(lines) - len(chosen)
 
 
 # phases that must produce deliverables (the soft watchdog runs only in these)
@@ -1719,11 +1743,17 @@ class Pipeline:
             "\n".join(before) or "no FAIL",
         )
       self.asked_checks = False
-      verdict = await self.phase(
-          f"verify{n}", VERIFY + (KEEP_CHECKS if self.checks_written else ""), context,
-          time.monotonic() + remaining * 0.4, read_only=True,
-          complete=self.verdict_complete,
-      )
+      if flag("PLE_HARDFIRST") and n > 0 and before:
+        # checks.py already names objective failures: spend the round fixing them,
+        # not on another full model review (each review took ~40% of the round)
+        verdict = ""
+        await self.log(f"verify{n}: skipped, {len(before)} failing check(s) to fix first")
+      else:
+        verdict = await self.phase(
+            f"verify{n}", VERIFY + (KEEP_CHECKS if self.checks_written else ""), context,
+            time.monotonic() + remaining * 0.4, read_only=True,
+            complete=self.verdict_complete,
+        )
       defects = verdict.strip()
       ran = await self.run_checks()
       fails = ran or []
@@ -1758,8 +1788,14 @@ class Pipeline:
         await self.log(f"verify{n}: no progress on {len(hard)} objective failure(s), stopping")
         return False
       last_hard = hard
+      prompt = FIX
+      if flag("PLE_HARDFIRST"):
+        defects, deferred = hard_first(defects)
+        if deferred:
+          await self.log(f"fix{n}: hard-first, {deferred} lower-priority defect(s) deferred")
+        prompt = FIX + HARDFIRST_NOTE
       fixed = await self.phase(
-          f"fix{n}", FIX,
+          f"fix{n}", prompt,
           self.task() + section("BRIEF", self.brief)
           + section("LAST SUMMARY", self.summary)
           + section("DEFECTS", defects),

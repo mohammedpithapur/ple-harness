@@ -283,7 +283,8 @@ def test_gate_flags_ifc_schema_violations():
   assert not any("ok.ifc" in x for x in problems), problems
 
 
-def test_verify_stops_when_fixes_make_no_progress():
+def test_verify_stops_when_fixes_make_no_progress(monkeypatch):
+  monkeypatch.setenv("PLE_HARDFIRST", "0")  # this test covers the re-review path
   root = tempfile.mkdtemp()
   pipeline.WORK = f"{root}/work"
   os.makedirs(pipeline.WORK)
