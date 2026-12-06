@@ -376,16 +376,44 @@ def ascii_art(w, h, rgb, box, width, colors, tol, height=None):
 
 # ---------------------------------------------------------------- commands
 
+def thumb(w, h, rgb, box, max_side):
+  """Crop to box, box-average down so the longer side is at most max_side, return PNG bytes
+  (standard library only). For handing a sheet or a region to a vision model."""
+  x0, y0, x1, y1 = box
+  cw, ch = x1 - x0, y1 - y0
+  f = max(1, -(-max(cw, ch) // max_side))  # integer downscale factor
+  ow, oh = cw // f or 1, ch // f or 1
+  out = bytearray()
+  for oy in range(oh):
+    out.append(0)  # filter: none
+    for ox in range(ow):
+      r = g = b = 0
+      for dy in range(f):
+        row = (y0 + oy * f + dy) * w
+        for dx in range(f):
+          i = (row + x0 + ox * f + dx) * 3
+          r += rgb[i]; g += rgb[i + 1]; b += rgb[i + 2]
+      n = f * f
+      out += bytes((r // n, g // n, b // n))
+  def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+  return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", ow, oh, 8, 2, 0, 0, 0))
+          + chunk(b"IDAT", zlib.compress(bytes(out), 9)) + chunk(b"IEND", b""))
+
+
 def main(argv=None):
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   sub = ap.add_subparsers(dest="cmd", required=True)
-  for name in ("info", "colors", "shapes", "lines", "ascii", "pixel"):
+  for name in ("info", "colors", "shapes", "lines", "ascii", "pixel", "thumb"):
     p = sub.add_parser(name)
     p.add_argument("file")
     if name == "pixel":
       p.add_argument("x", type=int)
       p.add_argument("y", type=int)
-    if name in ("shapes", "lines", "ascii"):
+    if name == "thumb":
+      p.add_argument("--max", type=int, default=1400, help="longest side of the output in pixels")
+      p.add_argument("--out", required=True, help="where to write the PNG")
+    if name in ("shapes", "lines", "ascii", "thumb"):
       p.add_argument("--box", type=int, nargs=4, metavar=("X0", "Y0", "X1", "Y1"))
       p.add_argument("--tol", "--merge", type=int, default=12, dest="tol",
                      help="colour tolerance per channel (anti-aliased lines: 40-80)")
@@ -408,6 +436,12 @@ def main(argv=None):
                      help="fold shades within this distance into one colour (anti-aliasing)")
   a = ap.parse_args(argv)
   w, h, rgb = load(a.file)
+
+  if a.cmd == "thumb":
+    data = thumb(w, h, rgb, box_of(a, w, h), a.max)
+    open(a.out, "wb").write(data)
+    print(json.dumps({"out": a.out, "bytes": len(data), "source": [w, h], "box": list(box_of(a, w, h))}))
+    return
 
   if a.cmd == "pixel":
     i = (a.y * w + a.x) * 3

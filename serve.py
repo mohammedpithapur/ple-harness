@@ -254,6 +254,18 @@ TOOLS = [
         },
     ),
     tool(
+        "view_image",
+        "Look at a drawing or image (PNG, JPG, or one page of a PDF) as a picture."
+        " Use it for layouts, plans, sections and callouts that text extraction"
+        " cannot show; ask for a region (box) to read small text. At most 2 per turn.",
+        ["path"],
+        path={"type": "string"},
+        box={"type": "array", "items": {"type": "integer"},
+             "description": "optional region x0, y0, x1, y1 in source pixels"},
+        page={"type": "integer", "description": "PDF page number (default 1)"},
+        max_side={"type": "integer", "description": "longest side in pixels, 400-2000 (default 1400)"},
+    ),
+    tool(
         "read_file",
         "Read a text file from the task container.",
         ["path"],
@@ -307,6 +319,9 @@ TOOLS = [
 ]
 if os.environ.get("PLE_APPLY_PATCH", "1") == "0":
   TOOLS = [t for t in TOOLS if t["function"]["name"] != "apply_patch"]
+if os.environ.get("PLE_VISION", "0") == "0":
+  # off until A/B-tested; a model without image input would get HTTP 400s
+  TOOLS = [t for t in TOOLS if t["function"]["name"] != "view_image"]
 MCP_TOOLS = [
     tool(
         "mcp_find",
@@ -1098,6 +1113,8 @@ class Agent:
     # mistake-proofing (PLE_POKAYOKE): the write tools may create files in an output
     # folder only at the exact deliverable / archive-member paths
     self.outputs: set[str] = set()
+    # view_image (PLE_VISION): images to show the model after this turn's tool results
+    self.images: list[tuple[str, str]] = []
     self.idle = 0
     self.snap: str | None = None
     self.locked = False
@@ -1277,8 +1294,23 @@ class Agent:
               f" exist by now, but {gap}. Write a complete, valid version now, even"
               " if rough, then improve it.]"
           )
+      if self.images:
+        self.attach_images()
       if self.prompt_tokens > self.compact_at():
         await self.compact()
+
+  def attach_images(self) -> None:
+    """Sends the images view_image prepared as one user message, and turns images sent
+    earlier into text placeholders (each image is paid for once, not on every turn)."""
+    for m in self.messages:
+      if m.get("role") == "user" and isinstance(m.get("content"), list):
+        m["content"] = " ".join(p.get("text", "") for p in m["content"] if p.get("type") == "text") \
+            + " [image shown earlier, no longer attached]"
+    parts = [{"type": "text", "text": "The image(s) you asked to view with view_image:"}]
+    for label, url in self.images:
+      parts += [{"type": "text", "text": label}, {"type": "image_url", "image_url": {"url": url}}]
+    self.messages.append({"role": "user", "content": parts})
+    self.images = []
 
   async def trace_turn(self, reply: Any, arguments: list[Any]) -> None:
     """Appends one turn (text and tool calls, shortened) to the trace file."""
@@ -1945,6 +1977,7 @@ class Agent:
           return (f"error: {target} is not a deliverable. The output folder holds only the deliverables ({names});"
                   " put scratch files and scripts in /tmp/ple_work")
       handler = {
+          "view_image": self.view_image,
           "bash": self.bash,
           "read_file": self.read_file,
           "write_file": self.write_file,
@@ -1970,6 +2003,43 @@ class Agent:
         RuntimeError,
     ) as exc:
       return f"error: {type(exc).__name__}: {exc}"
+
+  async def view_image(self, path: str, box: list | None = None, page: int = 1, max_side: int = 1400) -> str:
+    """Shows a drawing (PNG/JPG, or one page of a PDF) to the model as an image,
+    optionally a region of it (box = x0, y0, x1, y1 in source pixels)."""
+    if len(self.images) >= 2:
+      return "error: at most 2 images per turn; view the next one after this turn"
+    max_side = max(400, min(int(max_side or 1400), 2000))
+    q = shlex.quote(path)
+    work = "/tmp/ple_work"
+    tag = abs(hash((path, str(box), page))) % 10**8
+    out = f"{work}/view_{tag}.png"
+    src = q
+    if path.lower().endswith(".pdf"):
+      png = f"{work}/view_page_{tag}"
+      prep = (f"mkdir -p {work} && {{ command -v pdftoppm >/dev/null || {{ echo NO_PDFTOPPM; exit 3; }}; }}"
+              f" && pdftoppm -png -r 110 -f {int(page)} -l {int(page)} {q} {png} && ls {png}*.png | head -1")
+      r = await self.session.exec(prep, 120)
+      text = (r.get("output") or "").strip()
+      if "NO_PDFTOPPM" in text or not text.endswith(".png"):
+        return f"error: could not render {path} page {page} (read its text with pdftotext instead): {text[-300:]}"
+      src = shlex.quote(text.splitlines()[-1])
+    boxarg = f" --box {' '.join(str(int(v)) for v in box)}" if box and len(box) == 4 else ""
+    cmd = (f"mkdir -p {work} && python3 {work}/drawkit.py thumb {src} --max {max_side}{boxarg} --out {out}"
+           f" && echo B64MARK && base64 -w0 {out}")
+    r = await self.session.exec(cmd, 180)
+    text = r.get("output") or ""
+    if "B64MARK" not in text:
+      return f"error: could not prepare {path}: {text[-400:]}"
+    info, _, b64 = text.partition("B64MARK")
+    b64 = "".join(b64.split())
+    b64 = b64[:b64.find("exit_code")] if "exit_code" in b64 else b64
+    if len(b64) > 4_000_000:
+      return "error: image too large to send; ask for a region (box) or a smaller max_side"
+    label = path + (f" page {page}" if path.lower().endswith(".pdf") else "") + (f" region {list(box)}" if boxarg else "")
+    self.images.append((label, "data:image/png;base64," + b64))
+    return (f"ok: {label} will be shown to you as an image after this turn ({info.strip()[-200:]}). Box"
+            " coordinates are pixels of the source image; ask for a region to read small text.")
 
   async def deliverable_state(self) -> str:
     """Sizes and modification times of the watched deliverables (and archive members)."""
