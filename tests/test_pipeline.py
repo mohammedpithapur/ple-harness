@@ -731,3 +731,13 @@ def test_scribe_cannot_read_and_writes_the_workbook():
   assert replies[0] == ["edit_file", "write_file", "write_workbook"], replies[0]
   wb = openpyxl.load_workbook(target)
   assert wb["Register"]["C2"].value == "26.10"
+
+
+def test_lean_prompts_are_short_and_keep_step_instructions():
+  import harness
+  assert len(harness.COMMON_LEAN.split()) < 360 < len(harness.COMMON.split())
+  for name in ("RECON", "BUILD", "FIX"):
+    full = getattr(harness, name)
+    lean = harness.lean(full)
+    assert lean.startswith(harness.COMMON_LEAN) and lean.endswith(full[len(harness.COMMON):])
+  assert "PLE_LEAN" in harness.OFF_BY_DEFAULT and not harness.flag("PLE_LEAN")
