@@ -636,6 +636,9 @@ for path in json.loads(sys.argv[1]):
     if len(body) == 0:
         problems.append(f"[MISSING] register {path} has a header but no rows")
         continue
+    body = [r for r in body if not any("(code scan)" in str(c) for c in r)]  # PLE_REGFLOOD rows: verbatim, not the model's
+    if not body:
+        continue
     seen, bad, notes = set(), [], []
     for n, r in enumerate(body, start=2):
         cell = lambda i: (str(r[i]).strip() if i is not None and i < len(r) else "")
@@ -700,6 +703,8 @@ else:
         idc = next((i for i, h in enumerate(head) if h in ("id", "req_id", "requirement id", "req id", "ref") or h.endswith(" id")), None)
         kc = next((i for i, h in enumerate(head) if any(k in h for k in ("kind", "type", "class", "hard", "category", "severity"))), None)
         for r in rows[1:]:
+            if any("(code scan)" in str(c) for c in r):  # PLE_REGFLOOD rows carry no design check of their own
+                continue
             rid = str(r[idc]).strip() if idc is not None and idc < len(r) else ""
             kind = str(r[kc]).strip().upper() if kc is not None and kc < len(r) else ""
             if rid and (kind.startswith("HARD") or (kc is None and re.match(r"^H\d", rid))):
@@ -2071,8 +2076,6 @@ class Pipeline:
           await self.log("optimise: failed verification, restoring snapshot")
           await self.restore("pass")
           self.summary = before
-    if flag("PLE_REGFLOOD"):
-      await self.flood_register("before gate")
     # 6. a last deterministic check of every deliverable, fixed if there is time
     problems = await self.gate() + [
         f"[HARD] checks.py: {f}" for f in (await self.run_checks() or [])
@@ -2091,7 +2094,8 @@ class Pipeline:
           await self.keep_best("gate-fix")
         await self.gate()
     if flag("PLE_REGFLOOD"):
-      await self.flood_register("final")  # a gate-fix may have rewritten the register from the store
+      # after the gate and its fix round, so the gate's lint/trace never act on code-filed rows
+      await self.flood_register("final")
     # 7. last resort: pack archives from the files beside them once more
     await self.sync_archives()
     # 7. final message
