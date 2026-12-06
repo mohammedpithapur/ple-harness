@@ -100,6 +100,68 @@ def lines_of(path):
     yield "error", f"[unreadable: {type(exc).__name__}]"
 
 
+BREAK = re.compile(r"^\s*(#|\||[-*•]\s|\(\w{1,4}\)\s|(?:\d+(?:\.\d+){1,4}|[A-Z]\.|\d+-\d+(?:\.\d+)*)\s)")
+SENTENCE_END = re.compile(r"(?<=[.;])\s+(?=\(\w{1,4}\)\s|[A-Z])")
+
+
+def units_of(path):
+  """(where, sentence) pairs: hard-wrapped lines joined into paragraphs, then split into sentences, so
+  'shall be at least' and the '18 inches' on the next line are one candidate (frame, 1926.451)."""
+  ext = os.path.splitext(path)[1].lower()
+  if ext not in (".pdf", ".md", ".txt"):
+    yield from lines_of(path)
+    return
+  buf, at = [], None
+
+  def flush():
+    text = " ".join(buf).strip()
+    if text:
+      for sent in SENTENCE_END.split(text):
+        if sent.strip():
+          yield at, sent.strip()
+
+  for where, line in lines_of(path):
+    t = str(line).strip()
+    if not t or "table" in where or t.startswith("|") or BREAK.match(t) \
+       or (buf and re.search(r"[.;:!?]$", buf[-1])):
+      yield from flush()
+      buf, at = [], None
+      if not t:
+        continue
+      if "table" in where or t.startswith("|"):
+        yield where, t
+        continue
+    if at is None:
+      at = where
+    buf.append(t)
+    if t.startswith("#") or len(" ".join(buf)) > 1500:  # a markdown heading never runs on
+      yield from flush()
+      buf, at = [], None
+  yield from flush()
+
+
+def csv_rows(path):
+  """Candidates from a parameter table that names its clause per row (parameter,value,unit,clause)."""
+  import csv
+  try:
+    with open(path, newline="", encoding="utf-8-sig", errors="replace") as fh:
+      rows = list(csv.reader(fh))
+  except OSError:
+    return []
+  if len(rows) < 2:
+    return []
+  head = [h.strip().lower() for h in rows[0]]
+  ci = next((i for i, h in enumerate(head) if h in ("clause", "section", "clause_ref", "reference", "ref")), None)
+  if ci is None:
+    return []
+  out = []
+  for n, r in enumerate(rows[1:], start=2):
+    if ci < len(r) and r[ci].strip():
+      text = ", ".join(f"{h} = {v}" for h, v in zip(rows[0], r) if v.strip() and h.strip().lower() != head[ci])
+      out.append((f"row{n}", r[ci].strip(), text))
+  return out
+
+
 # a symbol defined with a value ('Kzt = 1.0', 'Ke = 1.00', 'Cd = 4.0'): design factors are stated this way, not with 'shall'
 DEFINES = re.compile(r"(?<![\w.])[A-Za-z][A-Za-z0-9_,]{0,5}\s*(?:=|is taken as|shall be taken as|shall be)\s*-?\d+(?:\.\d+)?\b")
 
@@ -134,7 +196,9 @@ def scan(root, max_candidates=600):
       m = REV.search(f)
       if m:
         rev = next(g for g in m.groups() if g)
-      for where, text in lines_of(path):
+      for where, cl, text in (csv_rows(path) if ext == ".csv" else []):
+        cands.append({"doc": rel, "where": where, "clause": cl, "text": text[:400], "score": 4})
+      for where, text in units_of(path):
         t = " ".join(str(text).split())
         if not t:
           continue

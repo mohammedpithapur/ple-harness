@@ -74,8 +74,26 @@ def test_regflood_appends_verbatim_rows_and_skips_superseded(tmp_path):
                        check=True, capture_output=True, text=True).stdout
   rows = list(csv.reader(open(reg)))
   assert "REGFLOOD added 1 rows" in out
-  assert rows[-1][1:4] == ["UFC 3-520-01", "3.2.1", "Voltage drop in feeders shall not exceed 3 percent."]
+  assert rows[-1][1:3] == ["UFC 3-520-01", "3.2.1"]
+  assert rows[-1][3].endswith("Voltage drop in feeders shall not exceed 3 percent.")
   assert not any("Spec old" in r[1] for r in rows)
   again = subprocess.run([sys.executable, os.path.join(root, "regflood.py"), str(work), str(reg)],
                          check=True, capture_output=True, text=True).stdout
   assert "REGFLOOD added 0 rows" in again  # idempotent
+
+
+def test_reqscan_joins_wrapped_lines_and_reads_cfr_paragraphs(tmp_path):
+  import json, subprocess, sys
+  root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+  (tmp_path / "p").mkdir()
+  (tmp_path / "p" / "29_CFR_1926_451.md").write_text(
+      "# 29 CFR 1926.451 — Scaffolds\n(b) Scaffold platform construction. (1)\nEach platform shall be fully planked.\n"
+      "(2) Except as provided in paragraphs\n(b)(2)(i) and (b)(2)(ii) of this section,\neach platform shall\n"
+      "be at least 18 inches (46 cm) wide.\n")
+  (tmp_path / "p" / "params.csv").write_text("parameter,value,unit,clause\nplatform_min_width_in,18,in,4.2\n")
+  subprocess.run([sys.executable, os.path.join(root, "reqscan.py"), str(tmp_path / "p"), str(tmp_path / "w")],
+                 check=True, capture_output=True)
+  c = {(x["clause"], x["text"]) for x in json.load(open(tmp_path / "w" / "candidates.json"))}
+  assert any(cl == "1926.451(b)(2)" and "at least 18 inches" in tx for cl, tx in c)
+  assert any(cl == "1926.451(b)(1)" for cl, _ in c)
+  assert any(cl == "4.2" and "18" in tx for cl, tx in c)
