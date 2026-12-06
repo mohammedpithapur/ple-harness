@@ -448,3 +448,100 @@ def write_dxf_table(path: str, columns: list[str], rows: list[list], layer: str 
     msp.add_line((j * w, 0), (j * w, y), dxfattribs={"layer": layer})
   doc.saveas(path)
   return f"wrote {path}: layer {layer}, {len(rows)} rows x {len(columns)} columns"
+
+
+# ---------------------------------------------------------------- generate and filter (PLE_SOLVE)
+# Engineers do not design and then check: they list the options, drop every one that breaks a hard
+# rule, and take the cheapest survivor. frame/mv (full2, all29): designs picked by hand failed hard
+# limits their own checks never tested (scaffold leg 6000 lb vs 6098 lb; ampacity 280 A x 2 vs 640 A).
+SOLVED = os.path.join(WORK, "solved.json")
+MAX_COMBINATIONS = 200000
+
+
+class NoFeasible(Exception):
+  """No option passes every hard check; the message names the checks that block and the closest option."""
+
+
+def _combos(options):
+  if isinstance(options, dict):  # {"size": [...], "frame": [...]} -> every combination
+    import itertools
+    keys = list(options)
+    n = 1
+    for k in keys:
+      n *= max(1, len(options[k]))
+    if n > MAX_COMBINATIONS:
+      raise ValueError(f"{n} combinations: narrow the option lists or choose per item with choose_each")
+    return [dict(zip(keys, vals)) for vals in itertools.product(*(options[k] for k in keys))]
+  return list(options)
+
+
+def _passes(result, reserve):
+  """A check returns True/False, or (actual, op, limit): then the design reserve applies to non-counts."""
+  if isinstance(result, tuple) and len(result) == 3:
+    actual, op, limit = result
+    a, lim = _num(actual), _num(limit)
+    ok = OPS[op](a, lim)
+    if ok and reserve and op in ("<=", "<", ">=", ">") and lim and not (float(lim).is_integer() and abs(lim) <= 50):
+      ok = abs(lim - a) / abs(lim) >= reserve
+    return ok
+  return bool(result)
+
+
+def choose(options, checks: dict, cost=None, name: str = "choice", reserve: float | None = None):
+  """The cheapest option that passes EVERY check in `checks`.
+  options: a list of candidate dicts (catalogue rows, sizes), or a dict of lists (every combination).
+  checks: {req_id: fn(option)} returning True/False or (actual, op, limit), e.g.
+          {"H04_ampacity": lambda o: (o["ampacity_A"] * derate, ">=", load_A)}.
+  cost:   fn(option) -> number, lower is better (installed cost, length, weight); None = first that passes.
+  reserve: margin for (actual, op, limit) checks; defaults to PLE_RESERVE (0 = none).
+  Raises NoFeasible naming the checks that eliminate most options and the option failing fewest checks."""
+  reserve = RESERVE if reserve is None else reserve
+  cands = _combos(options)
+  if not cands:
+    raise NoFeasible(f"{name}: no options given")
+  blocked, best, closest = {}, None, None
+  for o in cands:
+    fails = []
+    for rid, fn in checks.items():
+      try:
+        ok = _passes(fn(o), reserve)
+      except Exception as exc:  # a check that cannot evaluate an option rules it out
+        ok = False
+        rid = f"{rid} (error: {type(exc).__name__})"
+      if not ok:
+        fails.append(rid)
+    for rid in fails:
+      blocked[rid] = blocked.get(rid, 0) + 1
+    if not fails:
+      c = float(cost(o)) if cost else 0.0
+      if best is None or c < best[0]:
+        best = (c, o)
+    elif closest is None or len(fails) < len(closest[1]):
+      closest = (o, fails)
+  log = _load(SOLVED, {})
+  log[name] = {"options": len(cands), "feasible": best is not None, "cost": best[0] if best else None,
+               "blocked_by": dict(sorted(blocked.items(), key=lambda kv: -kv[1])[:10])}
+  _save(SOLVED, log)
+  if best is None:
+    raise NoFeasible(f"{name}: none of {len(cands)} options passes every check; most blocking: "
+                     f"{log[name]['blocked_by']}; closest option {closest[0]} fails {closest[1]}. "
+                     "Add larger options from the catalogue, or recheck the blocking check's inputs")
+  print(f"CHOSEN {name}: {best[1]} (cost {best[0]:g}; {len(cands)} options checked)")
+  return best[1]
+
+
+def choose_each(items, options_for, checks_for, cost=None, name: str = "item", reserve: float | None = None):
+  """choose() for every item independently (each circuit, zone, member): returns {item_key: option}.
+  items: list of dicts with a 'key' (or 'id'); options_for(item) -> options; checks_for(item) -> {req_id: fn(option)}.
+  Items with no feasible option are listed together in one NoFeasible at the end, after all others are chosen."""
+  out, failed = {}, []
+  for it in items:
+    key = it.get("key", it.get("id")) if isinstance(it, dict) else it
+    try:
+      out[key] = choose(options_for(it), checks_for(it), cost, f"{name}:{key}", reserve)
+    except NoFeasible as exc:
+      failed.append(str(exc))
+  if failed:
+    raise NoFeasible(f"{len(failed)} of {len(items)} {name}s have no feasible option (the others are chosen): "
+                     + " | ".join(failed[:5]))
+  return out

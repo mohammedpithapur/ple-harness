@@ -1026,6 +1026,18 @@ the scan cannot see (drawing notes in images, requirements stated without number
 write_register(<the register file>)."""
 
 
+SOLVE_NOTE = """
+
+SIZE AND SELECT BY SEARCH, NOT BY HAND. For every sizing or selection decision (a cable, conduit, member, deck, \
+frame, shore, pump, tower, pipe, route option ...): (1) write each HARD requirement that limits it as a check \
+function returning (actual, op, limit), computed the way the governing clause states it (its load case, factors and \
+units); (2) list the candidate options from the task's own catalogue, schedule or price book (read_table), not from \
+memory; (3) call choose(options, checks, cost) or choose_each(items, options_for, checks_for, cost) from \
+{work}/plekit.py, with the cost the task asks you to minimise; (4) write the deliverable rows from the chosen options \
+in your build script. A size typed into a deliverable that did not come out of choose() is a defect. If choose raises \
+NoFeasible, read which check blocks: recheck that check's inputs and the option list before relaxing anything. Keep \
+the build script runnable: fix rounds rerun it."""
+
 KIT_NOTE = """
 
 HELPERS: {work}/plekit.py is a tested library for your scripts (import sys; sys.path.insert(0, "{work}"); from plekit import *):
@@ -1033,6 +1045,7 @@ HELPERS: {work}/plekit.py is a tested library for your scripts (import sys; sys.
 - add_requirement(req_id, document, clause, requirement, value, unit, kind="HARD"|"SOFT", applies_to, resolution): one requirement per row; it refuses rows the graders penalise (several clauses or values, no source, placeholders, superseded documents) and says why. write_register(path) then writes them in the task's exact columns (a .csv, or the register sheet of a workbook, keeping its other sheets).
 - check(req_id, actual, op, limit, unit, actual_unit=...) with actual read from the deliverable by cell(path, sheet, row_key, column) / csv_value(path, row_key, column) / csv_column(path, column): prints PASS/FAIL per requirement; a literal number fails as UNBOUND. summary() lists HARD requirements with no check yet. check_read(req_id, lambda: <read>, op, limit, unit) is the same but an unreadable value is a FAIL, not a crash.
 - read_text(path) (pdf/docx/xlsx/dxf with page/cell locations), find_value(root, regex) (search every document; gives doc + location to cite), read_table(path, sheet) (csv/xlsx rows as dicts): read source documents in one call instead of many reads.
+- choose(options, checks={req_id: lambda o: (actual, op, limit)}, cost=lambda o: ...) returns the cheapest option passing every hard check (raises NoFeasible naming the blocking checks); choose_each(items, options_for, checks_for, cost) does it per item (each circuit, zone, member).
 - write_md(path, title, sections=dict heading->text, min_words) refuses empty sections; write_dxf_table(path, columns, rows, layer, title) draws a schedule as DXF text in a grid on one layer, keeping the file's other layers."""
 
 
@@ -1054,6 +1067,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_ROLLBACK    keep the package with the fewest defects; roll back steps that made it worse
 #   PLE_CHECKSFIRST checks.py from the register before the build, mutation-tested on the skeleton
 #   PLE_REGSCAN     reqscan candidates before the register step; every candidate gets a decision
+#   PLE_SOLVE       package/fix prompts: every size or selection comes from plekit.choose() over the task's catalogue with all hard checks
 #   PLE_RUBRIC      before optimise: write the reviewer's checks for the request and test every prose deliverable against them
 #   PLE_REQBRIEF    checks-first sees the strongest code-found requirement sentences and registers + checks the binding ones
 #   PLE_CONVENTIONS gate: fractions in percent columns, zero sizes beside sized rows
@@ -1071,6 +1085,7 @@ OFF_BY_DEFAULT = {
     "PLE_CONVENTIONS",
     "PLE_REQBRIEF",
     "PLE_RUBRIC",
+    "PLE_SOLVE",
     # 0 rescues in 4 attempts on cf1 (wind x2, lv x2); ~8 min lost each; once it wrote
     # the file's content into its reply instead of the file
     "PLE_SCRIBE",
@@ -1260,7 +1275,9 @@ class Pipeline:
         f"{name}: start, {int((deadline - time.monotonic()) / 60)} min"
     )
     phase = PhaseSession(self.session, deadline)
-    prompt = (system + (KIT_NOTE if PLEKIT and flag("PLE_KIT") else "")).replace("{work}", WORK)
+    solve = SOLVE_NOTE if flag("PLE_SOLVE") and PLEKIT and flag("PLE_KIT") and name.split(":")[0].rstrip("0123456789+") in (
+        "package", "build", "fix", "gate-fix", "optimise") else ""
+    prompt = (system + (KIT_NOTE if PLEKIT and flag("PLE_KIT") else "") + solve).replace("{work}", WORK)
     agent = serve.Agent(
         phase, system=prompt, user=user, read_only=read_only, check=complete,
         only_tools=only_tools,

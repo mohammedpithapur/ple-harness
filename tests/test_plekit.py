@@ -193,3 +193,25 @@ def test_reserve_fails_a_thin_pass_but_not_a_count(tmp_path, monkeypatch):
   finally:
     monkeypatch.delenv("PLE_RESERVE")
     importlib.reload(plekit)
+
+
+def test_choose_picks_cheapest_feasible_and_reports_blockers(tmp_path, monkeypatch):
+  import importlib
+  monkeypatch.setenv("PLE_WORK", str(tmp_path))
+  import plekit
+  importlib.reload(plekit)
+  cables = [{"size": "#4", "amp": 85, "cost": 1}, {"size": "#2", "amp": 115, "cost": 2}, {"size": "1/0", "amp": 150, "cost": 3}]
+  checks = {"H04_ampacity": lambda o: (o["amp"] * 0.8, ">=", 90)}
+  assert plekit.choose(cables, checks, cost=lambda o: o["cost"], name="c1", reserve=0.05)["size"] == "1/0"  # 92 vs 90 is 2% < 5%
+  assert plekit.choose(cables, checks, cost=lambda o: o["cost"], name="c1", reserve=0)["size"] == "#2"
+  try:
+    plekit.choose(cables, {"H04_ampacity": lambda o: (o["amp"], ">=", 500)}, name="c2")
+    raise AssertionError("expected NoFeasible")
+  except plekit.NoFeasible as exc:
+    assert "H04_ampacity" in str(exc) and "closest" in str(exc)
+  got = plekit.choose_each([{"key": "A", "load": 50}, {"key": "B", "load": 100}], lambda it: cables,
+                           lambda it: {"amp": lambda o, L=it["load"]: (o["amp"], ">=", L)}, cost=lambda o: o["cost"], reserve=0)
+  assert got == {"A": cables[0], "B": cables[1]}
+  grid = plekit.choose({"w": [1, 2, 3], "h": [1, 2]}, {"area": lambda o: (o["w"] * o["h"], ">=", 4)}, cost=lambda o: o["w"] + o["h"], reserve=0)
+  assert grid in ({"w": 2, "h": 2},)
+  importlib.reload(plekit)
