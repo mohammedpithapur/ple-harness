@@ -97,3 +97,18 @@ def test_reqscan_joins_wrapped_lines_and_reads_cfr_paragraphs(tmp_path):
   assert any(cl == "1926.451(b)(2)" and "at least 18 inches" in tx for cl, tx in c)
   assert any(cl == "1926.451(b)(1)" for cl, _ in c)
   assert any(cl == "4.2" and "18" in tx for cl, tx in c)
+
+
+def test_regflood_fills_an_empty_register(tmp_path):
+  import csv, subprocess, sys
+  root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+  proj = tmp_path / "proj"
+  proj.mkdir()
+  (proj / "EM_1110-2-2000.md").write_text("2.4 Cover\nConcrete cover shall be at least 3 inches.\n")
+  subprocess.run([sys.executable, os.path.join(root, "reqscan.py"), str(proj), str(tmp_path / "w")], check=True, capture_output=True)
+  reg = tmp_path / "reg.csv"
+  reg.write_text("ID,Document,Clause,Requirement,Value\n")
+  out = subprocess.run([sys.executable, os.path.join(root, "regflood.py"), str(tmp_path / "w"), str(reg)],
+                       check=True, capture_output=True, text=True).stdout
+  assert "REGFLOOD added 1 rows" in out
+  assert list(csv.reader(open(reg)))[-1][2] == "2.4"

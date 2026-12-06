@@ -114,6 +114,8 @@ def main(work, path, sheet=None, cap=None, dry=False):
   cited_ids = [doc_id(r[col["document"]]) for r in body if col["document"] < len(r)]
 
   def is_cited(doc):
+    if not cited:  # an empty register (hygiene foundation): no judgment of the model's to protect, every document counts
+      return True
     d = norm(doc_cell(doc))
     if any(d and c and (d in c or c in d) for c in cited):
       return True
