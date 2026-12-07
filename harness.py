@@ -2333,6 +2333,18 @@ class Pipeline:
     superseded documents excluded), for the checks-first step. frame (full2): the model's 35-row register left out the
     1926.451 scaffold rules, so no check covered capacity x4, platform width or base plates, and checks.py reported
     0 FAIL while the grader failed 5 hard families."""
+    # s29a (c5a1e97): the wide scan moved to the background, flood_scanned stayed False here, WORK/candidates.json
+    # never existed in lean mode, and every task logged "requirements brief: 0 lines" (lv 0.796 -> 0.250: 60 -> 21
+    # model-written register rows). Wait for the background scan, else run a quick foreground scan.
+    if not self.flood_scanned and self.flood_started:
+      await self.flood_ready(max(0.0, min(300.0, self.left() - 900)))
+    if not self.flood_scanned:
+      try:
+        await self.session.exec(
+            f"test -s {WORK}/candidates.json || (cd {WORK} && timeout 300 python3 reqscan.py"
+            f" {shlex.quote(self.task_root())} {WORK} 600 >/dev/null 2>&1)", 330)
+      except Exception:  # pylint: disable=broad-except
+        pass
     work = f"{WORK}/flood" if self.flood_scanned else WORK
     try:
       out = await self.session.exec(

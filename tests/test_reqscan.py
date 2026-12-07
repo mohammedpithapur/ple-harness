@@ -131,3 +131,26 @@ def test_flood_scan_runs_in_the_background(tmp_path):
   assert asyncio.run(p.flood_scan()) is False and p.flood_started
   assert asyncio.run(p.flood_ready(60)) and p.flood_scanned
   assert os.path.exists(os.path.join(harness.WORK, "flood", "candidates.json"))
+
+
+def test_requirements_brief_is_not_empty_while_the_scan_runs_in_the_background(tmp_path):
+  """s29a (c5a1e97): every task logged 'requirements brief: 0 lines' because the brief only read the
+  background scan's output once a flag said it had finished."""
+  import asyncio
+  sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
+  import harness
+  from test_pipeline import FakeSession
+  for background in (True, False):
+    root = tmp_path / ("bg" if background else "fg")
+    harness.WORK = str(root / "work")
+    os.makedirs(harness.WORK)
+    (root / "task" / "docs").mkdir(parents=True)
+    (root / "task" / "docs" / "spec.md").write_text(
+        "# Spec S-1\n\n3.2 The cable shall not exceed 40 m in length.\n")
+    open(os.path.join(harness.WORK, "reqscan.py"), "w").write(harness.REQSCAN)
+    p = harness.Pipeline(FakeSession(str(root)))
+    p.paths = [str(root / "task" / "output" / "register.csv")]
+    if background:
+      asyncio.run(p.flood_scan())
+    brief = asyncio.run(p.requirements_brief())
+    assert "shall not exceed 40 m" in brief, (background, brief)
