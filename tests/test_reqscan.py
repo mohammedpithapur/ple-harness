@@ -112,3 +112,22 @@ def test_regflood_fills_an_empty_register(tmp_path):
                        check=True, capture_output=True, text=True).stdout
   assert "REGFLOOD added 1 rows" in out
   assert list(csv.reader(open(reg)))[-1][2] == "2.4"
+
+
+def test_flood_scan_runs_in_the_background(tmp_path):
+  """3strong mv/heat: the foreground scan outran its 600 s limit and the register got no flood rows."""
+  import asyncio
+  sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
+  import harness
+  from test_pipeline import FakeSession
+  harness.WORK = str(tmp_path / "work")
+  os.makedirs(harness.WORK)
+  (tmp_path / "task" / "docs").mkdir(parents=True)
+  (tmp_path / "task" / "docs" / "spec.md").write_text(
+      "# Spec S-1\n\n3.2 The cable shall not exceed 40 m in length.\n")
+  open(os.path.join(harness.WORK, "reqscan.py"), "w").write(harness.REQSCAN)
+  p = harness.Pipeline(FakeSession(str(tmp_path)))
+  p.paths = [str(tmp_path / "task" / "output" / "register.csv")]
+  assert asyncio.run(p.flood_scan()) is False and p.flood_started
+  assert asyncio.run(p.flood_ready(60)) and p.flood_scanned
+  assert os.path.exists(os.path.join(harness.WORK, "flood", "candidates.json"))
