@@ -868,6 +868,7 @@ CLASH = r"""
 # exact AABB overlap of box-shaped meshes. Native crashes stay in a child process.
 import json, multiprocessing, os, sys, time
 TOL_M = 0.002
+CAP = 200000  # stop counting pairs here: the count only has to show the model is wrong
 def solid(model):
     return [e for e in model.by_type("IfcElement") if not e.is_a("IfcFeatureElement")]
 def label(e):
@@ -933,8 +934,26 @@ def check(path, budget):
         b = boxes(model)
     except Exception as exc:
         b = {}; print(f"CLASHNOTE AABB failed: {exc}")
+    scale = None
+    if len(b) >= 10:
+        import numpy as np
+        lo = np.min([v[0] for v in b.values()], axis=0); hi = np.max([v[1] for v in b.values()], axis=0)
+        span = hi - lo
+        built = [e for e in els.values() if e.is_a("IfcBuildingElement") or e.is_a("IfcFurnishingElement")
+                 or e.is_a("IfcCovering") or e.is_a("IfcDistributionElement")]
+        if built and max(span[0], span[1]) < 1000.0:
+            # data-hall (3pipe, 3strong): 1,845 entities inside a 30 mm cube, metres written into a millimetre model
+            scale = (f"the whole model spans only {span[0]:.0f} x {span[1]:.0f} x {span[2]:.0f} mm: lengths are probably"
+                     " in metres while the IFC length unit is millimetres (or a placement drops the unit conversion);"
+                     " every element then overlaps every other")
+        elif built and max(span) > 5.0e6:
+            scale = (f"the model spans {span[0]/1000:.0f} x {span[1]/1000:.0f} x {span[2]/1000:.0f} m: lengths are probably"
+                     " in millimetres while the IFC length unit is metres")
     keys = sorted(b, key=lambda k: b[k][0][0]); where = {}
+    capped = False
     for i, a in enumerate(keys):
+        if len(found) >= CAP:
+            capped = True; break
         la, ha, boxa = b[a]
         for c in keys[i + 1:]:
             lc, hc, boxc = b[c]
@@ -951,7 +970,7 @@ def check(path, budget):
         if a in els and c in els:
             key = f"{els[a].is_a()} x {els[c].is_a()}"
             by.setdefault(key, []).append(f"{label(els[a])} x {label(els[c])} at {where.get(pair, '?')} mm")
-    return len(found), by
+    return len(found), by, scale, capped
 if __name__ == "__main__":
     t0 = time.time()
     for root, _, files in os.walk(sys.argv[1]):
@@ -959,12 +978,14 @@ if __name__ == "__main__":
             if f.lower().endswith(".ifc"):
                 p = os.path.join(root, f)
                 try:
-                    n, by = check(p, max(20.0, float(sys.argv[2]) - (time.time() - t0)))
+                    n, by, scale, capped = check(p, max(20.0, float(sys.argv[2]) - (time.time() - t0)))
                 except Exception as exc:
                     print(f"CLASHNOTE {f}: {exc}"); continue
+                if scale:
+                    print(f"IFCSCALE {os.path.relpath(p, sys.argv[1])}: {scale}")
                 if n:
                     kinds = "; ".join(f"{k}: {len(v)} (e.g. {v[0]})" for k, v in sorted(by.items(), key=lambda kv: -len(kv[1]))[:6])
-                    print(f"IFCCLASH {os.path.relpath(p, sys.argv[1])}: {n} hard clashes (solids overlapping by more than 2 mm). {kinds}")
+                    print(f"IFCCLASH {os.path.relpath(p, sys.argv[1])}: {'at least ' if capped else ''}{n} hard clashes (solids overlapping by more than 2 mm). {kinds}")
 """
 
 UNTOUCHED = r"""
@@ -1905,14 +1926,15 @@ class Pipeline:
     command = (f"D=$(mktemp -d) && mkdir -p \"$D/o\" && for f in {' '.join(shlex.quote(p) for p in ifcs)};"
                f" do test -s \"$f\" && cp \"$f\" \"$D/o/\"; done;"
                f" cat > \"$D/clash.py\" <<'PLE_CLASH'\n{CLASH}\nPLE_CLASH\n"
-               f" timeout {CLASH_SEC + 30} python3 \"$D/clash.py\" \"$D/o\" {CLASH_SEC} 2>&1 | grep -E '^(IFCCLASH|CLASHNOTE)';"
+               f" timeout {CLASH_SEC + 30} python3 \"$D/clash.py\" \"$D/o\" {CLASH_SEC} 2>&1 | grep -E '^(IFCCLASH|IFCSCALE|CLASHNOTE)';"
                " rm -rf \"$D\"")
     try:
       out = (await self.session.exec(command, CLASH_SEC + 60)).get("output") or ""
     except Exception:  # pylint: disable=broad-except
       return []
-    return [f"{self.clash_tag()} {bad[:900]}. Move the new elements (route around, change elevation) rather than"
-            " resizing existing ones" for bad in re.findall(r"IFCCLASH (.+)", out)]
+    return ([f"[HARD] wrong scale in {bad[:500]}" for bad in re.findall(r"IFCSCALE (.+)", out)]
+            + [f"{self.clash_tag()} {bad[:900]}. Move the new elements (route around, change elevation) rather than"
+               " resizing existing ones" for bad in re.findall(r"IFCCLASH (.+)", out)])
 
   async def dry_runs(self) -> list[str]:
     """Runs each executed deliverable as the grader would: a copy, in a fresh directory."""
@@ -1943,7 +1965,7 @@ class Pipeline:
       cmd, place = dry_run_layout(cmd, path)
       clash = (f" cat > \"$D.clash.py\" <<'PLE_CLASH'\n{CLASH}\nPLE_CLASH\n"
                f" timeout {CLASH_SEC + 30} python3 \"$D.clash.py\" \"$D\" {CLASH_SEC} 2>&1"
-               " | grep -E '^(IFCCLASH|CLASHNOTE)'; rm -f \"$D.clash.py\";") if flag("PLE_CLASH") else ""
+               " | grep -E '^(IFCCLASH|IFCSCALE|CLASHNOTE)'; rm -f \"$D.clash.py\";") if flag("PLE_CLASH") else ""
       script = (
           f"test -s {shlex.quote(path)} || exit 0; D=$(mktemp -d) &&"
           f" mkdir -p \"$D/{os.path.dirname(place) or '.'}\" &&"
@@ -1963,6 +1985,8 @@ class Pipeline:
         # data-hall-mep-routing (all29): the graded script wrote an IFC with 321 schema
         # violations; the gate only saw the script, never the file it produces
         problems.append(f"[HARD] {path}, run as `{cmd}`, produces an invalid IFC: {bad[:500]}")
+      for bad in re.findall(r"IFCSCALE (.+)", out):
+        problems.append(f"[HARD] {path}, run as `{cmd}`, writes an IFC at the wrong scale: {bad[:500]}")
       for bad in re.findall(r"IFCCLASH (.+)", out):
         # data-hall-mep-routing (3pipe/3strong): valid IFC, 54,910 to 1.65 million clashes, scored 0 (ERR_CLASH)
         problems.append(f"{self.clash_tag()} {path}, run as `{cmd}`, produces an IFC whose elements clash: {bad[:900]}."
