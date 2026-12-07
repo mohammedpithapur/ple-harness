@@ -283,6 +283,50 @@ def test_gate_flags_ifc_schema_violations():
   assert not any("ok.ifc" in x for x in problems), problems
 
 
+def test_gate_counts_ifc_clashes():
+  """data-hall (3pipe/3strong): a valid IFC with clashing routes scored 0 (ERR_CLASH); the gate must say so."""
+  try:
+    import ifcopenshell, ifcopenshell.api as api, numpy as np
+  except ImportError:
+    return
+  root = tempfile.mkdtemp()
+  path = f"{root}/out/model.ifc"
+  os.makedirs(os.path.dirname(path))
+  m = ifcopenshell.file(schema="IFC4")
+  proj = api.run("root.create_entity", m, ifc_class="IfcProject", name="P")
+  api.run("unit.assign_unit", m)
+  ctx = api.run("context.add_context", m, context_type="Model")
+  body = api.run("context.add_context", m, context_type="Model", context_identifier="Body",
+                 target_view="MODEL_VIEW", parent=ctx)
+  parent = proj
+  for kind in ("IfcSite", "IfcBuilding", "IfcBuildingStorey"):
+    child = api.run("root.create_entity", m, ifc_class=kind)
+    api.run("aggregate.assign_object", m, relating_object=parent, products=[child])
+    parent = child
+  def box(cls, name, x, y, z, dx, dy, dz):
+    e = api.run("root.create_entity", m, ifc_class=cls, name=name)
+    rep = api.run("geometry.add_wall_representation", m, context=body, length=dx, height=dz, thickness=dy)
+    api.run("geometry.assign_representation", m, product=e, representation=rep)
+    mat = np.eye(4); mat[:3, 3] = [x, y, z]
+    api.run("geometry.edit_object_placement", m, product=e, matrix=mat)
+    api.run("spatial.assign_container", m, relating_structure=parent, products=[e])
+  box("IfcWall", "WALL-1", 0, 0, 0, 5, 0.2, 3)
+  box("IfcCableCarrierSegment", "TRAY-1", 2, -0.5, 1, 0.3, 1.2, 0.1)  # through the wall
+  box("IfcPipeSegment", "PIPE-1", 10, 10, 2, 1, 0.1, 0.1)  # clear of everything
+  box("IfcDuctSegment", "DUCT-1", 5.001, 0, 1, 1, 0.2, 0.2)  # 1 mm overlap: within tolerance
+  m.write(path)
+  os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"]
+  session = FakeSession(root)
+  session.instruction += " Route the trays so that nothing clashes."
+  p = pipeline.Pipeline(session)
+  p.paths = [path]
+  problems = [x for x in asyncio.run(p.gate()) if "clash" in x]
+  assert len(problems) == 1 and problems[0].startswith("[HARD]"), problems
+  assert "1 hard clashes" in problems[0] and "TRAY-1 x WALL-1" in problems[0], problems
+  session.instruction = "Model the wall."
+  assert all(x.startswith("[CHECK]") for x in asyncio.run(p.gate()) if "clash" in x)
+
+
 def test_verify_stops_when_fixes_make_no_progress(monkeypatch):
   monkeypatch.setenv("PLE_HARDFIRST", "0")  # this test covers the re-review path
   root = tempfile.mkdtemp()
