@@ -864,6 +864,25 @@ for root, _, files in os.walk(sys.argv[1]):
             print(f"IFCBAD {rel}: {len(bad)} schema violation(s), first: {first[:300]}")
 """
 
+IFC_ATTRS = r"""
+# data-hall-mep-routing-offset (s29a): solution.py built entities positionally with one argument too many
+# ("IfcBuildingStorey has only 10 attributes but 11 were provided"); the fix round re-read the script and
+# gave up. Print the schema's attribute order so the fix can be exact.
+import re, sys
+try:
+    text = open(sys.argv[1], errors="replace").read()
+    import ifcopenshell.ifcopenshell_wrapper as w
+except Exception:
+    sys.exit(0)
+for schema, name in sorted(set(re.findall(r"type '(IFC[0-9A-Z_]+)\.(Ifc\w+)' has only", text))):
+    try:
+        decl = w.schema_by_name(schema).declaration_by_name(name)
+        print(f"IFCATTRS {name} in {schema} takes, in order: "
+              + ", ".join(a.name() for a in decl.all_attributes()))
+    except Exception:
+        pass
+"""
+
 CLASH = r"""
 # Hard clashes in an IFC, the way ifcclash/Bonsai finds them: every IfcElement except
 # feature elements (openings), BVH protrusion > 2 mm and same-elevation collisions, plus
@@ -2009,6 +2028,7 @@ class Pipeline:
           f" cp {shlex.quote(path)} \"$D/{place}\" && cd \"$D\" && mkdir -p output &&"
           f" timeout {CHECKS_SEC} sh -c {shlex.quote(cmd)} > out.txt 2>&1;"
           " echo \"EXIT=$?\"; tail -n 15 out.txt;"
+          f" python3 - out.txt <<'PLE_ATTRS'\n{IFC_ATTRS}\nPLE_ATTRS\n"
           f" python3 - \"$D\" <<'PLE_IFC'\n{IFC_PRODUCED}\nPLE_IFC\n"
           + clash +
           " rm -rf \"$D\""
@@ -2030,13 +2050,19 @@ class Pipeline:
                         " Move the new elements (route around, change elevation) rather than resizing existing ones")
       m = re.search(r"EXIT=(\d+)", out)
       if m and m.group(1) != "0":
-        tail = " | ".join(out.split(m.group(0), 1)[1].strip().splitlines()[-6:])
+        lines = [x for x in out.split(m.group(0), 1)[1].strip().splitlines()
+                 if not x.startswith(("IFCATTRS", "IFCSCALE", "IFCCLASH", "CLASHNOTE"))]
+        tail = " | ".join(lines[-6:])
         problems.append(
             (f"[CHECK] {path} crashes when run as `{cmd}` from a fresh directory (an"
              " assumed command: fix it if the grader runs it this way)"
              if assumed else
              f"[HARD] {path} crashes when run as the grader runs it ({cmd}),")
             + f" exit {m.group(1)}: {tail[:600]}"
+            + "".join(f". {a}" for a in re.findall(r"IFCATTRS (.+)", out)[:3])
+            + (". Prefer ifcopenshell.api (root.create_entity, geometry.*, spatial.*) or keyword arguments"
+               " (f.create_entity('IfcX', GlobalId=..., Name=...)) over positional create calls"
+               if "IFCATTRS" in out else "")
         )
     return problems
 

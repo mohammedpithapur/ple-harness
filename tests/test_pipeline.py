@@ -396,6 +396,26 @@ def test_paths_in_task_text_fallback():
       "/filesystem/job/output/submission.zip", "/filesystem/job/output/memo.docx"]
 
 
+def test_gate_names_ifc_attributes_when_a_constructor_crashes():
+  """s29a data-hall-mep-routing-offset: IfcBuildingStorey built with 11 positional arguments, fix round gave up."""
+  try:
+    import ifcopenshell  # noqa: F401
+  except ImportError:
+    return
+  root = tempfile.mkdtemp()
+  bad = f"{root}/out/solution.py"
+  os.makedirs(os.path.dirname(bad))
+  open(bad, "w").write("import ifcopenshell\nf = ifcopenshell.file(schema='IFC4')\n"
+                       "f.createIfcBuildingStorey(*([None] * 11))\n")
+  os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"]
+  p = pipeline.Pipeline(FakeSession(root))
+  p.paths = [bad]
+  p.runs = {bad: "python3 solution.py"}
+  problems = [x for x in asyncio.run(p.gate()) if "crashes" in x]
+  assert len(problems) == 1 and "IfcBuildingStorey in IFC4 takes, in order: GlobalId, OwnerHistory, Name" in problems[0], problems
+  assert "ifcopenshell.api" in problems[0]
+
+
 def test_gate_runs_executed_deliverables_like_the_grader():
   root = tempfile.mkdtemp()
   good = f"{root}/out/ok.py"
