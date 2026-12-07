@@ -27,6 +27,7 @@ single broken hard constraint (G = 0) costs most of the score.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
@@ -68,6 +69,7 @@ OPTIMISE = os.environ.get("OPTIMISE", "1") == "1"
 FINAL_SEC = 240
 WORK = os.environ.get("PLE_WORK", "/tmp/ple_work")  # scratch space in the task container
 CHECKS_SEC = 300  # time limit for one run of checks.py
+FLOOD_SCAN_SEC = 2700  # the background requirement scan's time limit
 CLASH_SEC = 120  # time limit for the BVH part of one IFC clash check
 
 COMMON = """You are a senior licensed engineer (structural, civil, electrical and mechanical) working in a Linux \
@@ -1327,6 +1329,7 @@ class Pipeline:
     self.contract: list[dict[str, Any]] = []  # deliverables read from the instruction by code
     self.candidates = 0  # requirement candidates found by reqscan
     self.flood_scanned = False
+    self.flood_started = False
     self.best_bytes = None  # deliverable bytes of the 'best' snapshot (keep_best)  # PLE_REGFLOOD's wide scan is in {WORK}/flood
     self.checks_written = False  # checks.py written from the register before the build
     self.best_defects: int | None = None  # fewest defects seen (keep_best)
@@ -2345,18 +2348,41 @@ class Pipeline:
     return self.workdir()
 
   async def flood_scan(self) -> bool:
-    """The wide requirement scan for PLE_REGFLOOD (3000 candidates; the model's decision list stays at
-    600). Run early: it reads every document and can take minutes."""
+    """Starts the wide requirement scan for PLE_REGFLOOD (3000 candidates; the model's decision list
+    stays at 600) in the background: it reads every document, and on large tasks it outran a
+    600 s foreground limit (3strong mv and heat, 3pipe heat: 'no output', no flood)."""
+    if self.flood_started:
+      return self.flood_scanned
     try:
       out = await self.session.exec(
-          f"mkdir -p {WORK}/flood && cd {WORK} && timeout 600 python3 reqscan.py "
-          f"{shlex.quote(self.task_root())} {WORK}/flood 3000", 660)
-      text = out.get("output") or ""
+          f"mkdir -p {WORK}/flood && cd {WORK} && rm -f flood/scan.out && (setsid nohup timeout {FLOOD_SCAN_SEC}"
+          f" python3 reqscan.py {shlex.quote(self.task_root())} {WORK}/flood 3000 > flood/scan.out 2>&1 & echo $! > flood/scan.pid)"
+          " ; sleep 2; test -e flood/scan.out && echo STARTED", 60)
+      self.flood_started = "STARTED" in (out.get("output") or "")
     except Exception as exc:  # pylint: disable=broad-except
-      text = f"failed: {type(exc).__name__}"
-    self.flood_scanned = "REQSCAN" in text
-    await self.log(f"regflood scan: {text.strip()[-200:] or 'no output'}")
-    return self.flood_scanned
+      await self.log(f"regflood scan: could not start ({type(exc).__name__})")
+    await self.log(f"regflood scan: {'started in the background' if self.flood_started else 'not started'}")
+    return False
+
+  async def flood_ready(self, wait: float) -> bool:
+    """Whether the background scan has finished, waiting up to `wait` seconds for it."""
+    end = time.monotonic() + max(0.0, wait)
+    while True:
+      try:
+        out = (await self.session.exec(
+            f"tail -c 400 {WORK}/flood/scan.out 2>/dev/null; kill -0 $(cat {WORK}/flood/scan.pid 2>/dev/null) 2>/dev/null"
+            " && echo RUNNING", 30)
+               ).get("output") or ""
+      except Exception:  # pylint: disable=broad-except
+        out = ""
+      if "REQSCAN" in out:
+        self.flood_scanned = True
+        await self.log(f"regflood scan: {out.split('REQSCAN', 1)[1].splitlines()[0][:200]}")
+        return True
+      if "RUNNING" not in out or time.monotonic() >= end:
+        await self.log(f"regflood scan: not finished ({out.strip()[-200:] or 'no output'})")
+        return False
+      await asyncio.sleep(min(30.0, max(1.0, end - time.monotonic())))
 
   async def flood_register(self, label: str) -> None:
     """PLE_REGFLOOD: append every scanned requirement the register lacks (no model calls)."""
@@ -2364,9 +2390,12 @@ class Pipeline:
     if not (REGFLOOD and targets):
       return
     flood = f"{WORK}/flood"
-    if not self.flood_scanned and not (self.left() > 900 and await self.flood_scan()):
-      await self.log(f"regflood ({label}): no scan, skipped")
-      return
+    if not self.flood_scanned:
+      if not self.flood_started and self.left() > 900:
+        await self.flood_scan()
+      if not (self.flood_started and await self.flood_ready(min(600.0, self.left() - 300))):
+        await self.log(f"regflood ({label}): no scan, skipped")
+        return
     m = ROW_CAP.search(self.session.instruction or "")
     cap = f" --cap {m.group(1)}" if m else ""
     for t in targets:
