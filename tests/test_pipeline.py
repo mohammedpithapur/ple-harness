@@ -283,15 +283,9 @@ def test_gate_flags_ifc_schema_violations():
   assert not any("ok.ifc" in x for x in problems), problems
 
 
-def test_gate_counts_ifc_clashes():
-  """data-hall (3pipe/3strong): a valid IFC with clashing routes scored 0 (ERR_CLASH); the gate must say so."""
-  try:
-    import ifcopenshell, ifcopenshell.api as api, numpy as np
-  except ImportError:
-    return
-  root = tempfile.mkdtemp()
-  path = f"{root}/out/model.ifc"
-  os.makedirs(os.path.dirname(path))
+def _ifc_with_boxes(path, boxes):
+  """A minimal IFC4 model (metres) holding one extruded box per (class, name, x, y, z, dx, dy, dz)."""
+  import ifcopenshell, ifcopenshell.api as api, numpy as np
   m = ifcopenshell.file(schema="IFC4")
   proj = api.run("root.create_entity", m, ifc_class="IfcProject", name="P")
   api.run("unit.assign_unit", m)
@@ -303,18 +297,31 @@ def test_gate_counts_ifc_clashes():
     child = api.run("root.create_entity", m, ifc_class=kind)
     api.run("aggregate.assign_object", m, relating_object=parent, products=[child])
     parent = child
-  def box(cls, name, x, y, z, dx, dy, dz):
+  for cls, name, x, y, z, dx, dy, dz in boxes:
     e = api.run("root.create_entity", m, ifc_class=cls, name=name)
     rep = api.run("geometry.add_wall_representation", m, context=body, length=dx, height=dz, thickness=dy)
     api.run("geometry.assign_representation", m, product=e, representation=rep)
     mat = np.eye(4); mat[:3, 3] = [x, y, z]
     api.run("geometry.edit_object_placement", m, product=e, matrix=mat)
     api.run("spatial.assign_container", m, relating_structure=parent, products=[e])
-  box("IfcWall", "WALL-1", 0, 0, 0, 5, 0.2, 3)
-  box("IfcCableCarrierSegment", "TRAY-1", 2, -0.5, 1, 0.3, 1.2, 0.1)  # through the wall
-  box("IfcPipeSegment", "PIPE-1", 10, 10, 2, 1, 0.1, 0.1)  # clear of everything
-  box("IfcDuctSegment", "DUCT-1", 5.001, 0, 1, 1, 0.2, 0.2)  # 1 mm overlap: within tolerance
+  os.makedirs(os.path.dirname(path), exist_ok=True)
   m.write(path)
+
+
+def test_gate_counts_ifc_clashes():
+  """data-hall (3pipe/3strong): a valid IFC with clashing routes scored 0 (ERR_CLASH); the gate must say so."""
+  try:
+    import ifcopenshell, numpy  # noqa: F401
+  except ImportError:
+    return
+  root = tempfile.mkdtemp()
+  path = f"{root}/out/model.ifc"
+  _ifc_with_boxes(path, [
+      ("IfcWall", "WALL-1", 0, 0, 0, 5, 0.2, 3),
+      ("IfcCableCarrierSegment", "TRAY-1", 2, -0.5, 1, 0.3, 1.2, 0.1),  # through the wall
+      ("IfcPipeSegment", "PIPE-1", 10, 10, 2, 1, 0.1, 0.1),  # clear of everything
+      ("IfcDuctSegment", "DUCT-1", 4.999, 0, 1, 1, 0.2, 0.2),  # 1 mm overlap: within tolerance
+  ])
   os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"]
   session = FakeSession(root)
   session.instruction += " Route the trays so that nothing clashes."
@@ -325,6 +332,11 @@ def test_gate_counts_ifc_clashes():
   assert "1 hard clashes" in problems[0] and "TRAY-1 x WALL-1" in problems[0], problems
   session.instruction = "Model the wall."
   assert all(x.startswith("[CHECK]") for x in asyncio.run(p.gate()) if "clash" in x)
+  # data-hall (3pipe/3strong): metres written into a millimetre model put 1,845 entities in a 30 mm cube
+  _ifc_with_boxes(path, [("IfcFurniture", f"RACK-{i}", 0.002 * i, 0.001, 0, 0.0006, 0.0012, 0.002)
+                         for i in range(10)])
+  scale = [x for x in asyncio.run(p.gate()) if "wrong scale" in x]
+  assert len(scale) == 1 and scale[0].startswith("[HARD]") and "millimetres" in scale[0], scale
 
 
 def test_verify_stops_when_fixes_make_no_progress(monkeypatch):
