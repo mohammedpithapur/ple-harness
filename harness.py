@@ -68,6 +68,7 @@ OPTIMISE = os.environ.get("OPTIMISE", "1") == "1"
 FINAL_SEC = 240
 WORK = os.environ.get("PLE_WORK", "/tmp/ple_work")  # scratch space in the task container
 CHECKS_SEC = 300  # time limit for one run of checks.py
+CLASH_SEC = 120  # time limit for the BVH part of one IFC clash check
 
 COMMON = """You are a senior licensed engineer (structural, civil, electrical and mechanical) working in a Linux \
 container with no internet access. bash starts in {workdir}. You have about {minutes} minutes for this step; the time \
@@ -859,6 +860,111 @@ for root, _, files in os.walk(sys.argv[1]):
             st = bad[0]
             first = f"{st.get('message')} ({st.get('attribute') or st.get('type')})" if isinstance(st, dict) else str(st)
             print(f"IFCBAD {rel}: {len(bad)} schema violation(s), first: {first[:300]}")
+"""
+
+CLASH = r"""
+# Hard clashes in an IFC, the way ifcclash/Bonsai finds them: every IfcElement except
+# feature elements (openings), BVH protrusion > 2 mm and same-elevation collisions, plus
+# exact AABB overlap of box-shaped meshes. Native crashes stay in a child process.
+import json, multiprocessing, os, sys, time
+TOL_M = 0.002
+def solid(model):
+    return [e for e in model.by_type("IfcElement") if not e.is_a("IfcFeatureElement")]
+def label(e):
+    return (e.Name or e.is_a())[:40]
+def bvh(path, out):
+    import ifcopenshell, ifcopenshell.geom
+    model = ifcopenshell.open(path); els = solid(model); pairs = []
+    if els:
+        tree = ifcopenshell.geom.tree()
+        it = ifcopenshell.geom.iterator(ifcopenshell.geom.settings(), model, 1, include=els)
+        if it.initialize():
+            while True:
+                tree.add_element(it.get())
+                if not it.next():
+                    break
+            for res in (tree.clash_intersection_many(els, els, tolerance=TOL_M, check_all=False),
+                        tree.clash_collision_many(els, els, allow_touching=False)):
+                for c in res:
+                    pairs.append([c.a.GlobalId, c.b.GlobalId])
+    json.dump(pairs, open(out, "w"))
+def boxes(model):
+    import ifcopenshell.geom, numpy as np
+    s = ifcopenshell.geom.settings(); s.set("use-world-coords", True)
+    out = {}
+    it = ifcopenshell.geom.iterator(s, model, 1, include=solid(model))
+    if not it.initialize():
+        return out
+    while True:
+        g = it.get(); v = np.array(g.geometry.verts, dtype=float).reshape(-1, 3) * 1000.0
+        if len(v):
+            lo, hi = v.min(0), v.max(0); f = np.array(g.geometry.faces).reshape(-1, 3)
+            vol = abs(float(np.einsum('ij,ij->i', v[f[:, 0]], np.cross(v[f[:, 1]], v[f[:, 2]])).sum())) / 6.0 if len(f) else 0.0
+            box = float(np.prod(np.maximum(hi - lo, 1e-9)))
+            isbox = vol / box > 0.98 if box > 0 else False
+            if not isbox:
+                # a round pipe or duct: keep the square inscribed in its cross-section
+                # (0.707 of the diameter), so AABB overlap means the solids overlap
+                d = hi - lo; small = np.argsort(d)[:2]; cut = np.zeros(3); cut[small] = d[small] * 0.1465
+                lo, hi = lo + cut, hi - cut
+            out[g.guid] = (lo, hi, isbox)
+        if not it.next():
+            break
+    return out
+def check(path, budget):
+    import ifcopenshell
+    model = ifcopenshell.open(path)
+    els = {e.GlobalId: e for e in solid(model)}
+    found = set()
+    tmp = path + ".clash.json"
+    try:
+        p = multiprocessing.get_context("spawn").Process(target=bvh, args=(path, tmp)); p.start()
+        p.join(budget)
+        if p.is_alive():
+            p.terminate(); print("CLASHNOTE BVH timed out; AABB only")
+        elif os.path.exists(tmp):
+            found |= {frozenset(x) for x in json.load(open(tmp)) if x[0] != x[1]}
+    except Exception as exc:
+        print(f"CLASHNOTE BVH failed: {exc}")
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    try:
+        b = boxes(model)
+    except Exception as exc:
+        b = {}; print(f"CLASHNOTE AABB failed: {exc}")
+    keys = sorted(b, key=lambda k: b[k][0][0]); where = {}
+    for i, a in enumerate(keys):
+        la, ha, boxa = b[a]
+        for c in keys[i + 1:]:
+            lc, hc, boxc = b[c]
+            if lc[0] >= ha[0] - 2.0:
+                break
+            ov = [min(ha[k], hc[k]) - max(la[k], lc[k]) for k in range(3)]
+            if min(ov) > 2.0:
+                pair = frozenset((a, c))
+                where[pair] = [round((max(la[k], lc[k]) + min(ha[k], hc[k])) / 2) for k in range(3)]
+                found.add(pair)
+    by = {}
+    for pair in found:
+        a, c = sorted(pair, key=lambda g: label(els[g]) if g in els else g)
+        if a in els and c in els:
+            key = f"{els[a].is_a()} x {els[c].is_a()}"
+            by.setdefault(key, []).append(f"{label(els[a])} x {label(els[c])} at {where.get(pair, '?')} mm")
+    return len(found), by
+if __name__ == "__main__":
+    t0 = time.time()
+    for root, _, files in os.walk(sys.argv[1]):
+        for f in files:
+            if f.lower().endswith(".ifc"):
+                p = os.path.join(root, f)
+                try:
+                    n, by = check(p, max(20.0, float(sys.argv[2]) - (time.time() - t0)))
+                except Exception as exc:
+                    print(f"CLASHNOTE {f}: {exc}"); continue
+                if n:
+                    kinds = "; ".join(f"{k}: {len(v)} (e.g. {v[0]})" for k, v in sorted(by.items(), key=lambda kv: -len(kv[1]))[:6])
+                    print(f"IFCCLASH {os.path.relpath(p, sys.argv[1])}: {n} hard clashes (solids overlapping by more than 2 mm). {kinds}")
 """
 
 UNTOUCHED = r"""
@@ -1736,7 +1842,7 @@ class Pipeline:
     ]
     return (problems + stale + await self.placeholders() + await self.lint_register() + await self.trace()
             + await self.superseded_notes() + await self.conventions()
-            + await self.dry_runs())
+            + await self.dry_runs() + await self.ifc_clashes())
 
   async def conventions(self) -> list[str]:
     """PLE_CONVENTIONS: fractions in percent columns (mv: markup 0.095 where the grader reads 9.5) and zero
@@ -1821,6 +1927,27 @@ class Pipeline:
     except Exception:  # pylint: disable=broad-except
       return []
 
+  def clash_tag(self) -> str:
+    """[HARD] when the task asks for a clash-free model, else [CHECK]."""
+    return "[HARD]" if re.search(r"clash|collid|collision|interfer", self.session.instruction or "", re.I) else "[CHECK]"
+
+  async def ifc_clashes(self) -> list[str]:
+    """PLE_CLASH: clash-check IFC files delivered as files (script outputs are checked in dry_runs)."""
+    ifcs = [p for p in self.paths if p.lower().endswith(".ifc")]
+    if not flag("PLE_CLASH") or not ifcs:
+      return []
+    command = (f"D=$(mktemp -d) && mkdir -p \"$D/o\" && for f in {' '.join(shlex.quote(p) for p in ifcs)};"
+               f" do test -s \"$f\" && cp \"$f\" \"$D/o/\"; done;"
+               f" cat > \"$D/clash.py\" <<'PLE_CLASH'\n{CLASH}\nPLE_CLASH\n"
+               f" timeout {CLASH_SEC + 30} python3 \"$D/clash.py\" \"$D/o\" {CLASH_SEC} 2>&1 | grep -E '^(IFCCLASH|CLASHNOTE)';"
+               " rm -rf \"$D\"")
+    try:
+      out = (await self.session.exec(command, CLASH_SEC + 60)).get("output") or ""
+    except Exception:  # pylint: disable=broad-except
+      return []
+    return [f"{self.clash_tag()} {bad[:900]}. Move the new elements (route around, change elevation) rather than"
+            " resizing existing ones" for bad in re.findall(r"IFCCLASH (.+)", out)]
+
   async def dry_runs(self) -> list[str]:
     """Runs each executed deliverable as the grader would: a copy, in a fresh directory."""
     problems = []
@@ -1848,6 +1975,9 @@ class Pipeline:
         problems.append(f"[CHECK] {path} hard-codes paths {fixed[:4]}: the grader may run it on other inputs or"
                         " from another folder; take inputs from its command-line arguments or paths relative to itself")
       cmd, place = dry_run_layout(cmd, path)
+      clash = (f" cat > \"$D.clash.py\" <<'PLE_CLASH'\n{CLASH}\nPLE_CLASH\n"
+               f" timeout {CLASH_SEC + 30} python3 \"$D.clash.py\" \"$D\" {CLASH_SEC} 2>&1"
+               " | grep -E '^(IFCCLASH|CLASHNOTE)'; rm -f \"$D.clash.py\";") if flag("PLE_CLASH") else ""
       script = (
           f"test -s {shlex.quote(path)} || exit 0; D=$(mktemp -d) &&"
           f" mkdir -p \"$D/{os.path.dirname(place) or '.'}\" &&"
@@ -1855,10 +1985,11 @@ class Pipeline:
           f" timeout {CHECKS_SEC} sh -c {shlex.quote(cmd)} > out.txt 2>&1;"
           " echo \"EXIT=$?\"; tail -n 15 out.txt;"
           f" python3 - \"$D\" <<'PLE_IFC'\n{IFC_PRODUCED}\nPLE_IFC\n"
+          + clash +
           " rm -rf \"$D\""
       )
       try:
-        result = await self.session.exec(script, CHECKS_SEC + 60)
+        result = await self.session.exec(script, CHECKS_SEC + CLASH_SEC + 90)
       except Exception:  # pylint: disable=broad-except
         continue
       out = result.get("output") or ""
@@ -1866,6 +1997,10 @@ class Pipeline:
         # data-hall-mep-routing (all29): the graded script wrote an IFC with 321 schema
         # violations; the gate only saw the script, never the file it produces
         problems.append(f"[HARD] {path}, run as `{cmd}`, produces an invalid IFC: {bad[:500]}")
+      for bad in re.findall(r"IFCCLASH (.+)", out):
+        # data-hall-mep-routing (3pipe/3strong): valid IFC, 54,910 to 1.65 million clashes, scored 0 (ERR_CLASH)
+        problems.append(f"{self.clash_tag()} {path}, run as `{cmd}`, produces an IFC whose elements clash: {bad[:900]}."
+                        " Move the new elements (route around, change elevation) rather than resizing existing ones")
       m = re.search(r"EXIT=(\d+)", out)
       if m and m.group(1) != "0":
         tail = " | ".join(out.split(m.group(0), 1)[1].strip().splitlines()[-6:])
