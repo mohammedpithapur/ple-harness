@@ -2342,7 +2342,7 @@ class Pipeline:
       try:
         await self.session.exec(
             f"test -s {WORK}/candidates.json || (cd {WORK} && timeout 300 python3 reqscan.py"
-            f" {shlex.quote(self.task_root())} {WORK} 600 >/dev/null 2>&1)", 330)
+            f" {shlex.quote(self.task_root())} {WORK} 600 240 >/dev/null 2>&1)", 330)
       except Exception:  # pylint: disable=broad-except
         pass
     work = f"{WORK}/flood" if self.flood_scanned else WORK
@@ -2394,7 +2394,7 @@ class Pipeline:
     try:
       out = await self.session.exec(
           f"mkdir -p {WORK}/flood && cd {WORK} && rm -f flood/scan.out && (setsid nohup timeout {FLOOD_SCAN_SEC}"
-          f" python3 reqscan.py {shlex.quote(self.task_root())} {WORK}/flood 3000 > flood/scan.out 2>&1 & echo $! > flood/scan.pid)"
+          f" python3 reqscan.py {shlex.quote(self.task_root())} {WORK}/flood 3000 {FLOOD_SCAN_SEC - 300} > flood/scan.out 2>&1 & echo $! > flood/scan.pid)"
           " ; sleep 2; test -e flood/scan.out && echo STARTED", 60)
       self.flood_started = "STARTED" in (out.get("output") or "")
     except Exception as exc:  # pylint: disable=broad-except
@@ -2452,7 +2452,7 @@ class Pipeline:
     """Runs reqscan over the task's documents; returns the register note naming the count."""
     try:
       out = await self.session.exec(
-          f"cd {WORK} && timeout 600 python3 reqscan.py {shlex.quote(self.task_root())} {WORK} 600", 660)
+          f"cd {WORK} && timeout 600 python3 reqscan.py {shlex.quote(self.task_root())} {WORK} 600 540", 660)
       text = out.get("output") or ""
     except Exception:  # pylint: disable=broad-except
       text = ""

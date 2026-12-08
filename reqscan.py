@@ -11,6 +11,7 @@ number and a unit. Recall first: the model decides each candidate afterwards.
 """
 import json
 import os
+import time
 import re
 import sys
 
@@ -179,16 +180,33 @@ def score_of(text):
   return s
 
 
-def scan(root, max_candidates=600):
-  docs, cands = [], []
+# Cheap formats first, so a time-limited scan covers specs and notes before large PDFs and drawings.
+COST = {".md": 0, ".txt": 0, ".csv": 0, ".docx": 1, ".xlsx": 2, ".xlsm": 2, ".pdf": 3, ".dxf": 4}
+
+
+def scan(root, max_candidates=600, budget=None):
+  """budget: seconds; when spent, stop opening new documents and rank what was found
+  (sub10a: on task folders with 60+ documents a 300 s scan returned nothing at all)."""
+  docs, cands, skipped = [], [], 0
+  start = time.monotonic()
+  todo = []
   for base, dirs, files in os.walk(root):
     dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
     for f in sorted(files):
-      path = os.path.join(base, f)
-      rel = os.path.relpath(path, root)
       ext = os.path.splitext(f)[1].lower()
-      if ext not in (".pdf", ".docx", ".xlsx", ".xlsm", ".dxf") + TEXT_EXT:
+      if ext in (".pdf", ".docx", ".xlsx", ".xlsm", ".dxf") + TEXT_EXT:
+        path = os.path.join(base, f)
+        try:
+          size = os.path.getsize(path)
+        except OSError:
+          size = 0
+        todo.append((COST.get(ext, 1), size, path, f, ext))
+  for _, _, path, f, ext in sorted(todo):
+    if True:
+      if budget and time.monotonic() - start > budget:
+        skipped += 1
         continue
+      rel = os.path.relpath(path, root)
       clause, head_text, superseded, why, rev = "", [], bool(SUPERSEDED_NAME.search(f)), [], None
       section, paras = "", []
       if superseded:
@@ -243,19 +261,20 @@ def scan(root, max_candidates=600):
     out.append({"id": f"C{n:04d}", **uniq[i]})
   for d in docs:
     d["candidates"] = sum(1 for c in out if c["doc"] == d["doc"])
-  return out, docs, len(uniq)
+  return out, docs, len(uniq), skipped
 
 
-def main(root, work, max_candidates=600):
+def main(root, work, max_candidates=600, budget=0):
   os.makedirs(work, exist_ok=True)
-  cands, docs, total = scan(root, int(max_candidates))
+  cands, docs, total, skipped = scan(root, int(max_candidates), float(budget) or None)
   json.dump(cands, open(os.path.join(work, "candidates.json"), "w"), indent=0)
   json.dump(docs, open(os.path.join(work, "doc_index.json"), "w"), indent=1)
   sup = [os.path.basename(d["doc"]) for d in docs if d["superseded"]]
   sup += [os.path.splitext(s)[0] for s in sup]
   json.dump(sorted(set(sup)), open(os.path.join(work, "superseded.json"), "w"))
   print(f"REQSCAN {len(cands)} candidates kept of {total} found in {len(docs)} documents; "
-        f"{sum(d['superseded'] for d in docs)} flagged superseded")
+        f"{sum(d['superseded'] for d in docs)} flagged superseded"
+        + (f"; time budget spent, {skipped} documents not scanned" if skipped else ""))
 
 
 if __name__ == "__main__":
