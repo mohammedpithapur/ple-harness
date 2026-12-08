@@ -154,3 +154,15 @@ def test_requirements_brief_is_not_empty_while_the_scan_runs_in_the_background(t
       asyncio.run(p.flood_scan())
     brief = asyncio.run(p.requirements_brief())
     assert "shall not exceed 40 m" in brief, (background, brief)
+
+
+def test_scan_with_a_time_budget_returns_what_it_found(tmp_path):
+  """sub10a: on folders with 60+ documents the brief's 300 s scan returned nothing; a budget keeps partial results,
+  cheap formats first."""
+  import reqscan
+  (tmp_path / "a_spec.md").write_text("3.2 The cable shall not exceed 40 m in length.\n")
+  (tmp_path / "z_big.pdf").write_bytes(b"%PDF-1.4 not really")
+  cands, docs, total, skipped = reqscan.scan(str(tmp_path), 600, budget=1e-9)
+  assert skipped >= 1 and cands == [] or any("40 m" in c["text"] for c in cands)
+  cands, docs, total, skipped = reqscan.scan(str(tmp_path), 600)
+  assert skipped == 0 and any("40 m" in c["text"] for c in cands)
