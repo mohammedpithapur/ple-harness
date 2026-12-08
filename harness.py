@@ -424,7 +424,8 @@ for p in paths:
             if gone:  # data-center-site-model (all29): no IfcBuilding, extraction failed, score 0
                 raise ValueError("spatial structure incomplete, missing " + ", ".join(g.decode()[:-1] for g in gone)
                                  + ": a model needs IfcProject > IfcSite > IfcBuilding > IfcBuildingStorey,"
-                                 " linked by IfcRelAggregates, with elements in a storey (IfcRelContainedInSpatialStructure)")
+                                 " linked by IfcRelAggregates, with elements in a storey (IfcRelContainedInSpatialStructure)."
+                                 + ' Minimal fix with ifcopenshell.api: f = ifcopenshell.api.run("root.create_file"); proj = run("root.create_entity", f, ifc_class="IfcProject"); run("unit.assign_unit", f); site, bldg, storey = (run("root.create_entity", f, ifc_class=c) for c in ("IfcSite", "IfcBuilding", "IfcBuildingStorey")); run("aggregate.assign_object", f, relating_object=proj, products=[site]) (then site>bldg, bldg>storey); run("spatial.assign_container", f, relating_structure=storey, products=elements)')
     except Exception as e:
         problems.append(f"[FORMAT] {p} does not open as {ext or 'its format'}: {e}")
         continue
