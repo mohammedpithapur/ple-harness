@@ -937,3 +937,31 @@ def test_thin_gate_message_after_empty_reply():
   again = harness.thin_gate_message(probs, "", "All deliverables complete.")
   assert "empty" in again and "All deliverables complete." in again
   assert "a.xlsx" in again and "b.ifc" not in again
+
+
+def test_new_requirements_only_unseen_lines():
+  import harness
+  first = "spec.md:\n  [3.1] Pressure shall not exceed 150 psi."
+  later = ("spec.md:\n  [3.1] Pressure shall not exceed 150 psi.\n  [3.2] Flow shall be at least 40 gpm.\n"
+           "drawings.pdf:\n  [N4] Clearance shall be at least 36 in.\nother.md:\n  [1] Pressure shall not exceed 150 psi.")
+  out = harness.new_requirements(first, later)
+  assert out.splitlines() == ["spec.md:", "  [3.2] Flow shall be at least 40 gpm.", "drawings.pdf:",
+                              "  [N4] Clearance shall be at least 36 in.", "other.md:",
+                              "  [1] Pressure shall not exceed 150 psi."]
+  assert harness.new_requirements(later, later) == ""
+  assert len(harness.new_requirements("", later, cap=1).splitlines()) == 2
+
+
+def test_agent_inject_polled_once(monkeypatch):
+  import asyncio, serve
+  calls = []
+  async def inject():
+    calls.append(1)
+    return None if len(calls) < 2 else "[extra]"
+  a = serve.Agent.__new__(serve.Agent)
+  a.inject, a.inject_at = inject, 0.0
+  a.messages = [{"role": "tool", "content": "ok"}]
+  monkeypatch.setattr(serve, "INJECT_EVERY", 0.0)
+  for _ in range(4):
+    asyncio.run(a.poll_inject())
+  assert len(calls) == 2 and a.messages[-1]["content"] == "ok\n[extra]" and a.inject is None

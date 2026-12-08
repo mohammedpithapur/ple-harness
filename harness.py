@@ -76,6 +76,25 @@ THIN_GATE_FRAC = 0.15  # share of the budget kept for them (thinsmoke: a fixed 1
 THIN_GATE_CAP = 2700
 
 
+def new_requirements(brief: str, later: str, cap: int = 40) -> str:
+  """Lines of a later requirements brief (same 'doc:' / '  [clause] text' layout) that the first brief lacks,
+  grouped under their documents, at most `cap` requirement lines."""
+  have = {" ".join(l.split()).lower() for l in brief.splitlines() if l.startswith("  ")}
+  out, doc, n = [], None, 0
+  for line in later.splitlines():
+    if not line.startswith("  "):
+      doc = line
+      continue
+    if " ".join(line.split()).lower() in have or n >= cap:
+      continue
+    if doc is not None:
+      out.append(doc)
+      doc = None
+    out.append(line)
+    n += 1
+  return "\n".join(out)
+
+
 def thin_gate_reserve(total: float) -> float:
   """Seconds kept for the code-gate rounds: 15% of the budget, at least 1500 s unless that is over a third of a
   short budget, at most 2700 s."""
@@ -1273,6 +1292,8 @@ FATAL_STATUS = (401, 403, 404, 410)
 #                   turns when no values had been computed)
 OFF_BY_DEFAULT = {
     # hypothesis from frame (full2: 1.6% and 4% shortfalls on the grader's recomputation); A/B first
+    # mid-run note with requirements the background scan found later (Dec 8); on in r3 via EXTRA_ENV
+    "PLE_FLOODNOTE",
     "PLE_RESERVE",
     "PLE_SUPNOTE",
     "PLE_CONVENTIONS",
@@ -1362,6 +1383,8 @@ class Pipeline:
     self.candidates = 0  # requirement candidates found by reqscan
     self.flood_scanned = False
     self.flood_started = False
+    self.flood_alive = True
+    self.on_agent: Any = None  # called with the next phase's agent before it runs
     self.best_bytes = None  # deliverable bytes of the 'best' snapshot (keep_best)  # PLE_REGFLOOD's wide scan is in {WORK}/flood
     self.checks_written = False  # checks.py written from the register before the build
     self.best_defects: int | None = None  # fewest defects seen (keep_best)
@@ -1487,6 +1510,9 @@ class Pipeline:
     if flag("PLE_POKAYOKE") and self.paths:
       agent.outputs = {os.path.normpath(p.rstrip("/")) for p in
                        [*self.paths, *self.member_files(), *self.register_files()]}
+    if self.on_agent is not None:
+      self.on_agent(agent)
+      self.on_agent = None
     if flag("PLE_WATCHDOG") and not read_only and name.startswith(WRITING_PHASES):
       agent.watch = list(dict.fromkeys([p.rstrip("/") for p in self.paths] + self.member_files()))
     self.last = (agent, phase)
@@ -2415,7 +2441,28 @@ class Pipeline:
     await self.log(f"regflood scan: {'started in the background' if self.flood_started else 'not started'}")
     return False
 
-  async def flood_ready(self, wait: float) -> bool:
+  async def flood_note(self, brief: str) -> str | None:
+    """PLE_FLOODNOTE: once the background scan finishes, the requirements it found that the first brief lacked
+    (large PDFs the quick scan skipped, documents past its budget), sent into the running conversation.
+    None while the scan is still running."""
+    if not self.flood_scanned:
+      if not await self.flood_ready(0, quiet=True):
+        return None if self.flood_alive else ""
+    try:
+      out = await self.session.exec(
+          f"test -s {WORK}/flood/candidates.json && python3 -c {shlex.quote(REQBRIEF_SCRIPT)} {WORK}/flood"
+          f" {REQBRIEF_CAP * 3}", 60)
+      extra = new_requirements(brief, (out.get("output") or "").strip())
+    except Exception:  # pylint: disable=broad-except
+      extra = ""
+    await self.log(f"floodnote: {extra.count(chr(10)) + 1 if extra else 0} new lines sent")
+    if not extra:
+      return ""
+    return ("[The harness's full scan of the task documents just finished. Requirements it found that were not in"
+            " the first list (check each against its source; add the ones that apply to your work and register):\n"
+            + extra[:REQBRIEF_CHARS // 2] + "]")
+
+  async def flood_ready(self, wait: float, quiet: bool = False) -> bool:
     """Whether the background scan has finished, waiting up to `wait` seconds for it."""
     end = time.monotonic() + max(0.0, wait)
     while True:
@@ -2430,7 +2477,10 @@ class Pipeline:
         self.flood_scanned = True
         await self.log(f"regflood scan: {out.split('REQSCAN', 1)[1].splitlines()[0][:200]}")
         return True
+      self.flood_alive = "RUNNING" in out
       if "RUNNING" not in out or time.monotonic() >= end:
+        if quiet:
+          return False
         await self.log(f"regflood scan: not finished ({out.strip()[-200:] or 'no output'})")
         return False
       await asyncio.sleep(min(30.0, max(1.0, end - time.monotonic())))
@@ -2504,6 +2554,8 @@ class Pipeline:
             + (section("REGISTER FILE(S) THE TASK ASKS FOR", self.register_target_text(targets)) if targets else "")
             + (section("REQUIREMENTS FOUND IN THE TASK DOCUMENTS (code scan; check each against the source)",
                        brief_reqs) if brief_reqs else ""))
+    if self.flood_started and flag("PLE_FLOODNOTE"):
+      self.on_agent = lambda agent: setattr(agent, "inject", lambda: self.flood_note(brief_reqs))
     self.summary = await self.phase(
         "work", serve.SYSTEM + THIN_NOTE, user,
         self.end - FINAL_SEC - thin_gate_reserve(self.total), complete=self.files_complete, milestone=0.25,
