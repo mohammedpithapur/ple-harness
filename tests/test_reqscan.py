@@ -177,3 +177,21 @@ def test_budget_skips_huge_pdf(tmp_path, monkeypatch):
   cands, docs, total, skipped = reqscan.scan(str(tmp_path), 600, 60)
   assert skipped == 1
   assert any("40 m" in str(c) for c in cands)
+
+
+def test_budget_stops_inside_slow_document(tmp_path, monkeypatch):
+  import time, reqscan
+  (tmp_path / "a.md").write_text("Pressure shall not exceed 150 psi.\n")
+  (tmp_path / "b.txt").write_text("slow " * 200)
+  real = reqscan.units_of
+  def slow(path):
+    if path.endswith("b.txt"):
+      while True:
+        time.sleep(0.05)
+        yield ("p1", "nothing")
+    yield from real(path)
+  monkeypatch.setattr(reqscan, "units_of", slow)
+  t = time.monotonic()
+  cands, docs, total, skipped = reqscan.scan(str(tmp_path), 600, 1)
+  assert time.monotonic() - t < 5
+  assert skipped >= 1 and any("150 psi" in c["text"] for c in cands)

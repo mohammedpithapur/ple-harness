@@ -1290,6 +1290,10 @@ class Agent:
           gap = await self.check("")
         except Exception:  # pylint: disable=broad-except
           gap = None
+        try:  # thinsmoke: the forced draft left no trace in the harness log
+          await self.session.log("milestone: " + (f"forced-draft note sent, {str(gap)[:160]}" if gap else "deliverables complete"))
+        except Exception:  # pylint: disable=broad-except
+          pass
         if gap:
           # still missing: check again halfway through what is left
           rest = self.session.time_left()
