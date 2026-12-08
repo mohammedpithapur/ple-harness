@@ -71,7 +71,28 @@ WORK = os.environ.get("PLE_WORK", "/tmp/ple_work")  # scratch space in the task 
 CHECKS_SEC = 300  # time limit for one run of checks.py
 FLOOD_SCAN_SEC = 2700  # the background requirement scan's time limit
 THIN_GATE_ROUNDS = 3  # code-gate rounds after the work step, in the same conversation, then submit
-THIN_GATE_SEC = 1500  # time kept after the work step for those rounds
+THIN_GATE_SEC = 1500  # floor of the time kept after the work step for those rounds
+THIN_GATE_FRAC = 0.15  # share of the budget kept for them (thinsmoke: a fixed 1500 s was 60% of a 40-min run)
+THIN_GATE_CAP = 2700
+
+
+def thin_gate_reserve(total: float) -> float:
+  """Seconds kept for the code-gate rounds: 15% of the budget, at least 1500 s unless that is over a third of a
+  short budget, at most 2700 s."""
+  return max(min(THIN_GATE_SEC, total / 3), min(THIN_GATE_CAP, THIN_GATE_FRAC * total))
+
+
+def thin_gate_message(problems: list[str], last_answer: str, claim: str) -> str:
+  """The defects for one gate round. After an empty reply, ask for one defect at a time and quote the model's own
+  'complete' claim back (thinsmoke heat: three empty gate replies, score 0)."""
+  if last_answer is not None and not last_answer.strip():
+    quote = " ".join(claim.split())[:300]
+    return ("your last reply was empty and nothing changed. "
+            + (f'You said: "{quote}". ' if quote else "")
+            + "The harness's code checks disagree. Fix only this one defect now, check it, and reply with what"
+            " you changed:\n" + problems[0])
+  return ("these defects found by the harness's code checks (fix each, then check it again):\n"
+          + "\n".join(problems[:15]))
 CLASH_SEC = 120  # time limit for the BVH part of one IFC clash check
 
 COMMON = """You are a senior licensed engineer (structural, civil, electrical and mechanical) working in a Linux \
@@ -426,7 +447,9 @@ for p in paths:
             if gone:  # data-center-site-model (all29): no IfcBuilding, extraction failed, score 0
                 raise ValueError("spatial structure incomplete, missing " + ", ".join(g.decode()[:-1] for g in gone)
                                  + ": a model needs IfcProject > IfcSite > IfcBuilding > IfcBuildingStorey,"
-                                 " linked by IfcRelAggregates, with elements in a storey (IfcRelContainedInSpatialStructure)")
+                                 " linked by IfcRelAggregates, with elements in a storey (IfcRelContainedInSpatialStructure)."
+                                 
+                                 + ' Minimal fix with ifcopenshell.api: f = ifcopenshell.api.run("root.create_file"); proj = run("root.create_entity", f, ifc_class="IfcProject"); run("unit.assign_unit", f); site, bldg, storey = (run("root.create_entity", f, ifc_class=c) for c in ("IfcSite", "IfcBuilding", "IfcBuildingStorey")); run("aggregate.assign_object", f, relating_object=proj, products=[site]) (then site>bldg, bldg>storey); run("spatial.assign_container", f, relating_structure=storey, products=elements)')
     except Exception as e:
         problems.append(f"[FORMAT] {p} does not open as {ext or 'its format'}: {e}")
         continue
@@ -2471,9 +2494,11 @@ class Pipeline:
     if self.paths:
       await self.write_skeleton()
     targets = self.register_files()
+    # the quick budgeted scan first, alone on the CPU; the wide background scan after it (thinsmoke heat: both at
+    # once, the brief waited 300 s for the flood and its own 240 s scan found 0 lines)
+    brief_reqs = await self.requirements_brief() if flag("PLE_REQBRIEF") else ""
     if flag("PLE_REGFLOOD") and REGFLOOD:
       await self.flood_scan()
-    brief_reqs = await self.requirements_brief() if flag("PLE_REQBRIEF") else ""
     await self.log(f"thin: deliverables {self.paths}; requirements brief {len(brief_reqs.splitlines())} lines")
     user = (self.task()
             + (section("REGISTER FILE(S) THE TASK ASKS FOR", self.register_target_text(targets)) if targets else "")
@@ -2481,20 +2506,21 @@ class Pipeline:
                        brief_reqs) if brief_reqs else ""))
     self.summary = await self.phase(
         "work", serve.SYSTEM + THIN_NOTE, user,
-        self.end - FINAL_SEC - THIN_GATE_SEC, complete=self.files_complete, milestone=0.25,
+        self.end - FINAL_SEC - thin_gate_reserve(self.total), complete=self.files_complete, milestone=0.25,
     )
     if self.fatal:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
+    claim, last = self.summary or "", None
     for n in range(THIN_GATE_ROUNDS):
       problems = await self.gate()
       await self.log(f"thin gate {n + 1}: {len(problems)} defect(s): {problems[:6]}")
       if not problems or self.left() < MIN_ROUND_SEC / 2:
         break
       resumed = await self.resume_in_context(
-          "work-gate", n, "these defects found by the harness's code checks (fix each, then check it again):\n"
-          + "\n".join(problems[:15]), self.end - FINAL_SEC)
+          "work-gate", n, thin_gate_message(problems, last, claim), self.end - FINAL_SEC)
       if resumed is None:
         break
+      last = resumed
       self.summary = resumed or self.summary
     if flag("PLE_REGFLOOD"):
       await self.flood_register("final")

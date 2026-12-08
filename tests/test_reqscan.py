@@ -166,3 +166,14 @@ def test_scan_with_a_time_budget_returns_what_it_found(tmp_path):
   assert skipped >= 1 and cands == [] or any("40 m" in c["text"] for c in cands)
   cands, docs, total, skipped = reqscan.scan(str(tmp_path), 600)
   assert skipped == 0 and any("40 m" in c["text"] for c in cands)
+
+
+def test_budget_skips_huge_pdf(tmp_path, monkeypatch):
+  import reqscan
+  (tmp_path / "spec.md").write_text("The cable shall not exceed 40 m in length.\n")
+  big = tmp_path / "drawings.pdf"
+  big.write_bytes(b"%PDF-1.4\n")
+  monkeypatch.setattr(reqscan, "BUDGET_MAX_PDF", 3)
+  cands, docs, total, skipped = reqscan.scan(str(tmp_path), 600, 60)
+  assert skipped == 1
+  assert any("40 m" in str(c) for c in cands)

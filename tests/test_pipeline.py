@@ -920,3 +920,20 @@ def test_fill_in_blanks_in_a_word_file_are_placeholders():
   d.save(path)
   out = subprocess.run([sys.executable, "-c", serve.WRITE_CHECK, path, "{}"], capture_output=True, text=True).stdout
   assert "1 placeholder" in out and "paragraph 1" in out, out
+
+
+def test_thin_gate_reserve_scales():
+  import harness
+  assert harness.thin_gate_reserve(2400) == 800  # 40-min smoke: a third, not 1500 s
+  assert harness.thin_gate_reserve(10800) == 1620  # 3 h: 15%
+  assert harness.thin_gate_reserve(21600) == 2700  # 6 h: capped
+
+
+def test_thin_gate_message_after_empty_reply():
+  import harness
+  probs = ["[HARD] a.xlsx missing sheet X", "[FORMAT] b.ifc bad"]
+  first = harness.thin_gate_message(probs, None, "All deliverables complete.")
+  assert "b.ifc" in first and "empty" not in first
+  again = harness.thin_gate_message(probs, "", "All deliverables complete.")
+  assert "empty" in again and "All deliverables complete." in again
+  assert "a.xlsx" in again and "b.ifc" not in again

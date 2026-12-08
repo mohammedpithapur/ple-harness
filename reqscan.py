@@ -181,6 +181,7 @@ def score_of(text):
 
 
 # Cheap formats first, so a time-limited scan covers specs and notes before large PDFs and drawings.
+BUDGET_MAX_PDF = 15_000_000  # bytes; larger PDFs are left to the unbudgeted background scan
 COST = {".md": 0, ".txt": 0, ".csv": 0, ".docx": 1, ".xlsx": 2, ".xlsm": 2, ".pdf": 3, ".dxf": 4}
 
 
@@ -205,6 +206,9 @@ def scan(root, max_candidates=600, budget=None):
     if True:
       if budget and time.monotonic() - start > budget:
         skipped += 1
+        continue
+      if budget and ext == ".pdf" and os.path.getsize(path) > BUDGET_MAX_PDF:
+        skipped += 1  # one drawing set can eat the whole quick-scan budget; the background scan reads it
         continue
       rel = os.path.relpath(path, root)
       clause, head_text, superseded, why, rev = "", [], bool(SUPERSEDED_NAME.search(f)), [], None
