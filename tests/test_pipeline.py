@@ -995,3 +995,27 @@ def test_register_gaps():
                   "memo.docx [] Noise shall not exceed 65 dBA at the property line."]
   assert harness.register_gaps(brief, reg + "noise shall not exceed 65 dba at the property line. 3.2", 5) == []
   assert len(harness.register_gaps(brief, "", cap=1)) == 1
+
+
+def test_gate_progress():
+  import harness
+  a, b = ["[HARD] x: 54946 hard clashes"], ["[HARD] x: 2 hard clashes"]
+  assert harness.gate_progress(0, None, a) and harness.gate_progress(2, a, a)
+  assert harness.gate_progress(3, a, b) and not harness.gate_progress(3, b, b)
+
+
+def test_thin_check_runs_gate_only_at_time_checks():
+  import asyncio, harness
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  calls = []
+  async def complete(answer):
+    return None
+  async def gate():
+    calls.append(1)
+    return ["[HARD] a.ifc missing IFCBUILDING", "[CHECK] soft thing"]
+  async def log(text):
+    pass
+  p.files_complete, p.gate, p.log = complete, gate, log
+  assert asyncio.run(p.thin_check("done")) is None and not calls
+  gap = asyncio.run(p.thin_check(""))
+  assert "IFCBUILDING" in gap and "soft thing" not in gap and calls

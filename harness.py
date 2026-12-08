@@ -74,6 +74,7 @@ THIN_GATE_ROUNDS = 3  # code-gate rounds after the work step, in the same conver
 THIN_GATE_SEC = 1500  # floor of the time kept after the work step for those rounds
 THIN_GATE_FRAC = 0.15  # share of the budget kept for them (thinsmoke: a fixed 1500 s was 60% of a 40-min run)
 THIN_GATE_CAP = 2700
+THIN_GATE_MAX = 8  # PLE_GATEMORE: rounds while the defects keep changing (r3 data-hall: 54946 -> 2 clashes at round 3)
 EARLYGAP_SHARE = 0.4  # share of the budget still left for the register-gap round to run
 
 
@@ -94,6 +95,12 @@ def new_requirements(brief: str, later: str, cap: int = 40) -> str:
     out.append(line)
     n += 1
   return "\n".join(out)
+
+
+def gate_progress(n: int, before: list[str] | None, now: list[str]) -> bool:
+  """Whether another gate round is worth it: always for the first THIN_GATE_ROUNDS, then only while the defect
+  list keeps changing (fewer defects, or the same defect with new numbers)."""
+  return n < THIN_GATE_ROUNDS or before is None or now != before
 
 
 def register_gaps(brief: str, register_text: str, cap: int = 15) -> list[str]:
@@ -1338,6 +1345,9 @@ OFF_BY_DEFAULT = {
     "PLE_FLOODNOTE",
     # register-gap round when the gate is clean with >40% of the time left (Dec 9); on in r4 via EXTRA_ENV
     "PLE_EARLYGAP",
+    # gate at the 25% time check, and gate rounds past 3 while defects change (Dec 9); on in r5
+    "PLE_EARLYGATE",
+    "PLE_GATEMORE",
     "PLE_RESERVE",
     "PLE_SUPNOTE",
     "PLE_CONVENTIONS",
@@ -1808,6 +1818,20 @@ class Pipeline:
         return (f"{m.group(1)} of {self.candidates} candidates in {WORK}/candidates.json have no decision in"
                 f" {WORK}/decisions.json yet (e.g.{m.group(2)})")
     return None
+
+  async def thin_check(self, answer: str) -> str | None:
+    """PLE_EARLYGATE: at the time checks (answer == "") the code gate runs too, so HARD/FORMAT defects reach the
+    model with most of the time left (r3 data-center: the gate's 'missing IfcBuilding' came with 22 min left and
+    got a 49-char reply; r3 data-hall: 54946 -> 2 clashes when the gate rounds ran out). End-of-turn checks stay
+    files-only."""
+    gap = await self.files_complete(answer)
+    if gap or answer:
+      return gap
+    problems = [p for p in await self.gate() if p.startswith(("[HARD]", "[FORMAT]"))]
+    await self.log(f"early gate: {len(problems)} defect(s): {problems[:4]}")
+    if not problems:
+      return None
+    return "the harness's code checks find these defects (fix them now, while there is time):\n" + "\n".join(problems[:8])
 
   async def files_complete(self, answer: str) -> str | None:
     gone = await self.missing()
@@ -2615,24 +2639,34 @@ class Pipeline:
       self.on_agent = lambda agent: setattr(agent, "inject", lambda: self.flood_note(brief_reqs))
     self.summary = await self.phase(
         "work", serve.SYSTEM + THIN_NOTE, user,
-        self.end - FINAL_SEC - thin_gate_reserve(self.total), complete=self.files_complete, milestone=0.25,
+        self.end - FINAL_SEC - thin_gate_reserve(self.total),
+        complete=self.thin_check if flag("PLE_EARLYGATE") else self.files_complete, milestone=0.25,
     )
     if self.fatal:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
-    claim, last = self.summary or "", None
-    for n in range(THIN_GATE_ROUNDS):
+    claim, last, before = self.summary or "", None, None
+    rounds = THIN_GATE_MAX if flag("PLE_GATEMORE") else THIN_GATE_ROUNDS
+    for n in range(rounds):
       problems = await self.gate()
       await self.log(f"thin gate {n + 1}: {len(problems)} defect(s): {problems[:6]}")
       if not problems or self.left() < MIN_ROUND_SEC / 2:
         break
+      if not gate_progress(n, before, problems):
+        await self.log("thin gate: no change since the last round, stopping")
+        break
+      before = problems
       resumed = await self.resume_in_context(
           "work-gate", n, thin_gate_message(problems, last, claim), self.end - FINAL_SEC)
       if resumed is None:
         break
       last = resumed
       self.summary = resumed or self.summary
-    if flag("PLE_EARLYGAP") and targets and self.left() > EARLYGAP_SHARE * self.total:
-      await self.early_gap_round(targets, brief_reqs + "\n" + self.flood_extra, claim)
+    if flag("PLE_EARLYGAP"):
+      if targets and self.left() > EARLYGAP_SHARE * self.total:
+        await self.early_gap_round(targets, brief_reqs + "\n" + self.flood_extra, claim)
+      else:
+        await self.log(f"earlygap: skipped ({'no register file' if not targets else 'time used'},"
+                       f" {int(self.left() / 60)} min left)")
     if flag("PLE_REGFLOOD"):
       await self.flood_register("final")
     await self.sync_archives()
