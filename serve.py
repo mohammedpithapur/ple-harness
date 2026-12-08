@@ -955,7 +955,8 @@ except Exception as exc:
     out.append(f"cannot be read back: {type(exc).__name__}: {str(exc)[:200]}")
 # placeholder text: graders count such a cell as missing
 import re as _re
-PH = _re.compile(r"^\s*(tbd|tbc|todo|n/?a|xxx+|\?+|placeholder|lorem ipsum.*|to be (determined|confirmed|completed))\s*$|\[(insert|tbd|todo)[^\]]*\]|\b(TBD|TODO|TBC)\b", _re.I)
+# s29a division-26: 63 unfilled "[_____]" blanks failed a hard family; fill-in blanks and "[...]" count too
+PH = _re.compile(r"^\s*(tbd|tbc|todo|n/?a|xxx+|\?+|placeholder|lorem ipsum.*|to be (determined|confirmed|completed))\s*$|\[(insert|tbd|todo)[^\]]*\]|\b(TBD|TODO|TBC)\b|\[\s*_{3,}\s*\]|\[\s*\.{3,}\s*\]|_{5,}", _re.I)
 cells = []
 try:
     if ext in (".xlsx", ".xlsm"):
@@ -963,6 +964,11 @@ try:
         for ws in openpyxl.load_workbook(path).worksheets:
             for row in ws.iter_rows():
                 cells += [f"{ws.title}!{c.coordinate}" for c in row if isinstance(c.value, str) and PH.search(c.value)]
+    elif ext == ".docx":
+        import docx
+        for n, para in enumerate(docx.Document(path).paragraphs, 1):
+            if PH.search(para.text or ""):
+                cells.append(f"paragraph {n}")
     elif ext in (".csv", ".md", ".json", ".txt"):
         for n, line in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
             if ext == ".csv":
