@@ -11,6 +11,8 @@ number and a unit. Recall first: the model decides each candidate afterwards.
 """
 import json
 import os
+import signal
+import threading
 import time
 import re
 import sys
@@ -181,6 +183,10 @@ def score_of(text):
 
 
 # Cheap formats first, so a time-limited scan covers specs and notes before large PDFs and drawings.
+class _Out(Exception):
+  """The time budget ran out in the middle of a document."""
+
+
 BUDGET_MAX_PDF = 15_000_000  # bytes; larger PDFs are left to the unbudgeted background scan
 COST = {".md": 0, ".txt": 0, ".csv": 0, ".docx": 1, ".xlsx": 2, ".xlsm": 2, ".pdf": 3, ".dxf": 4}
 
@@ -202,8 +208,14 @@ def scan(root, max_candidates=600, budget=None):
         except OSError:
           size = 0
         todo.append((COST.get(ext, 1), size, path, f, ext))
+  timed = bool(budget) and threading.current_thread() is threading.main_thread()
+  if timed:  # thinsmoke heat: one slow document ran past `timeout 300`, the scan was killed and wrote nothing
+    def _stop(*_):
+      raise _Out()
+    signal.signal(signal.SIGALRM, _stop)
+    signal.alarm(max(1, int(budget) + 1))
   for _, _, path, f, ext in sorted(todo):
-    if True:
+    try:
       if budget and time.monotonic() - start > budget:
         skipped += 1
         continue
@@ -252,6 +264,10 @@ def scan(root, max_candidates=600, budget=None):
         m = REV.search(head)
         rev = next((g for g in m.groups() if g), None) if m else None
       docs.append({"doc": rel, "kind": ext.lstrip("."), "revision": rev, "superseded": superseded, "why": why[:5]})
+    except _Out:
+      skipped += 1  # budget ran out inside this document: keep what it gave so far
+  if timed:
+    signal.alarm(0)
   # de-duplicate, rank, cap (keep document order within the cap)
   seen, uniq = set(), []
   for c in cands:
