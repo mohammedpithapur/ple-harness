@@ -70,6 +70,8 @@ FINAL_SEC = 240
 WORK = os.environ.get("PLE_WORK", "/tmp/ple_work")  # scratch space in the task container
 CHECKS_SEC = 300  # time limit for one run of checks.py
 FLOOD_SCAN_SEC = 2700  # the background requirement scan's time limit
+THIN_GATE_ROUNDS = 3  # code-gate rounds after the work step, in the same conversation, then submit
+THIN_GATE_SEC = 1500  # time kept after the work step for those rounds
 CLASH_SEC = 120  # time limit for the BVH part of one IFC clash check
 
 COMMON = """You are a senior licensed engineer (structural, civil, electrical and mechanical) working in a Linux \
@@ -889,6 +891,20 @@ for schema, name in sorted(set(re.findall(r"type '(IFC[0-9A-Z_]+)\.(Ifc\w+)' has
         pass
 """
 
+THIN_NOTE = """
+
+How this run is checked (the harness runs these checks in code, not the model):
+- Write a complete first version of every deliverable early (all files, every sheet and column filled, no \
+placeholders or blanks such as [_____] or TBD), then improve it in place. Code checks it at about a quarter of your \
+time and again when you finish.
+- Keep each file in the exact format, structure and data types of the template or specification it follows.
+- Every hard requirement (a limit with a value: maximum, minimum, at least, shall not exceed) must be met with a \
+margin, and checked with code that prints the computed value next to the limit.
+- If the task asks for a constraint register, list in it every requirement your design depends on (document, clause, \
+requirement text, value), after the design, from the documents you used.
+- When you finish, the harness checks every deliverable in code and sends you any defects to fix in this same \
+conversation."""
+
 CLASH = r"""
 # Hard clashes in an IFC, the way ifcclash/Bonsai finds them: every IfcElement except
 # feature elements (openings), BVH protrusion > 2 mm and same-elevation collisions, plus
@@ -1243,6 +1259,8 @@ OFF_BY_DEFAULT = {
     # 0 rescues in 4 attempts on cf1 (wind x2, lv x2); ~8 min lost each; once it wrote
     # the file's content into its reply instead of the file
     "PLE_SCRIBE",
+    # Dec 8 council: the thin loop; on for its own runs until it beats strong
+    "PLE_THIN",
 }
 
 
@@ -2441,8 +2459,52 @@ class Pipeline:
     except Exception:  # pylint: disable=broad-except
       pass
 
+  async def run_thin(self) -> str:
+    """PLE_THIN: one continuous conversation (the plain loop that won 8 of 12 paired tasks in the 3-way test),
+    with the harness's code checks around it: deliverable contract and starting files, requirements brief,
+    watchdog, a forced complete draft at 25% of the time, then code-gate rounds that resume the same conversation
+    (capped, then submit). No phase restarts, no model self-review, no keep-best (council, Dec 8)."""
+    compiled = contract.compile_contract(self.session.instruction) if flag("PLE_CONTRACT") else []
+    self.contract = [d for d in compiled if d["path"].startswith("/") or (d.get("in") or "").startswith("/")]
+    # no planning step names the files here: with no contract, fall back to output paths in the task text
+    self.apply_deliverables(self.contract)
+    if self.paths:
+      await self.write_skeleton()
+    targets = self.register_files()
+    if flag("PLE_REGFLOOD") and REGFLOOD:
+      await self.flood_scan()
+    brief_reqs = await self.requirements_brief() if flag("PLE_REQBRIEF") else ""
+    await self.log(f"thin: deliverables {self.paths}; requirements brief {len(brief_reqs.splitlines())} lines")
+    user = (self.task()
+            + (section("REGISTER FILE(S) THE TASK ASKS FOR", self.register_target_text(targets)) if targets else "")
+            + (section("REQUIREMENTS FOUND IN THE TASK DOCUMENTS (code scan; check each against the source)",
+                       brief_reqs) if brief_reqs else ""))
+    self.summary = await self.phase(
+        "work", serve.SYSTEM + THIN_NOTE, user,
+        self.end - FINAL_SEC - THIN_GATE_SEC, complete=self.files_complete, milestone=0.25,
+    )
+    if self.fatal:
+      return f"Stopped: the model endpoint is unusable ({self.fatal})."
+    for n in range(THIN_GATE_ROUNDS):
+      problems = await self.gate()
+      await self.log(f"thin gate {n + 1}: {len(problems)} defect(s): {problems[:6]}")
+      if not problems or self.left() < MIN_ROUND_SEC / 2:
+        break
+      resumed = await self.resume_in_context(
+          "work-gate", n, "these defects found by the harness's code checks (fix each, then check it again):\n"
+          + "\n".join(problems[:15]), self.end - FINAL_SEC)
+      if resumed is None:
+        break
+      self.summary = resumed or self.summary
+    if flag("PLE_REGFLOOD"):
+      await self.flood_register("final")
+    await self.sync_archives()
+    return await self.final()
+
   async def run(self) -> str:
     await self.install_tools()
+    if flag("PLE_THIN"):
+      return await self.run_thin()
     # 0. contract first: the deliverables the instruction names, read by code,
     # and a starting file for each, packed, before the model does anything
     # only paths the instruction pins down (absolute, or members of an absolute

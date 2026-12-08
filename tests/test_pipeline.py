@@ -849,3 +849,74 @@ def test_reqbrief_lists_strong_requirements_without_superseded(tmp_path):
                        capture_output=True, text=True, check=True).stdout
   assert "[1926.451(b)(2)] each platform shall be at least 18 inches wide." in out
   assert "old.md" not in out and "Scope" not in out
+
+
+class ThinScript:
+  """A scripted model for PLE_THIN: ends its first turn without writing anything (the s29a
+  data-center pattern), is sent back by the files check, then writes the memo; the gate passes."""
+
+  def __init__(self, root):
+    self.root, self.turns, self.systems = root, 0, []
+
+  def answer(self, messages):
+    system = messages[0]["content"]
+    system = system if isinstance(system, str) else system[0]["text"]
+    self.systems.append("THIN" if "How this run is checked" in system else system[:60])
+    memo = f"{self.root}/output/memo.txt"
+    if "How this run is checked" not in system:
+      return [chunk("Final: memo at out/memo.txt, W12x30.", finish="stop")]
+    self.turns += 1
+    last = messages[-1]
+    if self.turns == 1:
+      return [chunk("I have read the task and will now plan the design.", finish="stop")]
+    if last["role"] != "tool":
+      return [chunk(calls=[call("write_file", {"path": memo, "content": "W12x30: deflection 0.8 L/360 OK"})],
+                    finish="tool_calls")]
+    return [chunk("Memo written: W12x30, deflection check printed.", finish="stop")]
+
+
+def test_thin_loop_is_one_conversation_sent_back_until_files_exist(monkeypatch):
+  root = tempfile.mkdtemp()
+  monkeypatch.setattr(pipeline, "WORK", f"{root}/work")
+  monkeypatch.setenv("PLE_THIN", "1")
+  script = ThinScript(root)
+  serve.client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=FakeCompletions(script)))
+  monkeypatch.setattr(pipeline, "MIN_ROUND_SEC", 5)
+  session = FakeSession(root)
+  session.instruction = "Size a beam. Write the calculation memo to `output/memo.txt`. Minimise the steel weight."
+  answer = asyncio.run(pipeline.solve(session))
+  logs = "\n".join(session.logs)
+  assert open(f"{root}/output/memo.txt").read().startswith("W12x30"), logs
+  assert "thin gate 1: 0 defect(s)" in logs, logs
+  # no recon/register/verify phases: every model call but the final summary used the thin prompt
+  assert sum(s != "THIN" for s in script.systems) <= 1, script.systems
+  assert not any(p in logs for p in ("recon:", "register:", "verify")), logs
+  assert answer.startswith("Final"), answer
+
+
+def test_a_deliverable_shipped_as_a_stub_counts_as_missing_until_changed(monkeypatch):
+  """s29a data-center-site-model: model.ifc existed as the task's 1 KB stub and counted as delivered."""
+  root = tempfile.mkdtemp()
+  monkeypatch.setattr(pipeline, "WORK", f"{root}/work")
+  os.makedirs(f"{root}/output")
+  open(f"{root}/output/model.ifc", "w").write("ISO-10303-21;\nEND-ISO-10303-21;\n")
+  p = pipeline.Pipeline(FakeSession(root))
+  p.paths = [f"{root}/output/model.ifc"]
+  asyncio.run(p.write_skeleton())
+  assert asyncio.run(p.untouched()) == [f"{root}/output/model.ifc"]
+  open(f"{root}/output/model.ifc", "a").write("/* the model's own work */\n")
+  asyncio.run(p.write_skeleton())  # a later pass must not record the model's work as a starter
+  assert asyncio.run(p.untouched()) == []
+
+
+def test_fill_in_blanks_in_a_word_file_are_placeholders():
+  """s29a division-26: 63 unfilled [_____] blanks in the specs failed a hard family."""
+  import docx
+  root = tempfile.mkdtemp()
+  path = f"{root}/spec.docx"
+  d = docx.Document()
+  d.add_paragraph("Rated voltage: [_____] kV")
+  d.add_paragraph("Enclosure: NEMA 1")
+  d.save(path)
+  out = subprocess.run([sys.executable, "-c", serve.WRITE_CHECK, path, "{}"], capture_output=True, text=True).stdout
+  assert "1 placeholder" in out and "paragraph 1" in out, out
