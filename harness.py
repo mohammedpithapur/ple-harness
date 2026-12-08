@@ -542,6 +542,7 @@ def _json_values(text: str):
 SKELETON = r"""
 import hashlib, json, os, shutil, sys
 items, root, record = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+first = not os.path.exists(record)
 try:
     done = json.load(open(record))
 except Exception:
@@ -577,6 +578,11 @@ for old_path, h in list(done.items()):
 for it in items:
     p, ext = it["path"], it["path"].rsplit(".", 1)[-1].lower()
     if os.path.exists(p) and os.path.getsize(p) > 0:
+        # s29a data-center-site-model: the task shipped model.ifc as a 1 KB stub at the deliverable path, it was
+        # never recorded, and the stub counted as delivered. On the harness's first pass a deliverable that
+        # already exists is a starting file too (only then: later passes would record the model's own work).
+        if first and p not in done:
+            done[p] = hashlib.sha256(open(p, "rb").read()).hexdigest(); made.append(f"{p} (task's own starting file)")
         continue
     os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
     try:
@@ -1264,7 +1270,7 @@ def hard_first(defects: str, keep: int = 4) -> tuple[str, int]:
 
 
 # phases that must produce deliverables (the soft watchdog runs only in these)
-WRITING_PHASES = ("package", "build", "fix", "write", "scribe", "gate-fix")
+WRITING_PHASES = ("package", "build", "fix", "write", "scribe", "gate-fix", "work", "deliver")
 
 
 def flag(name: str) -> bool:
