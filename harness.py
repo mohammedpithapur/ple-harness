@@ -74,6 +74,7 @@ THIN_GATE_ROUNDS = 3  # code-gate rounds after the work step, in the same conver
 THIN_GATE_SEC = 1500  # floor of the time kept after the work step for those rounds
 THIN_GATE_FRAC = 0.15  # share of the budget kept for them (thinsmoke: a fixed 1500 s was 60% of a 40-min run)
 THIN_GATE_CAP = 2700
+EARLYGAP_SHARE = 0.4  # share of the budget still left for the register-gap round to run
 
 
 def new_requirements(brief: str, later: str, cap: int = 40) -> str:
@@ -93,6 +94,31 @@ def new_requirements(brief: str, later: str, cap: int = 40) -> str:
     out.append(line)
     n += 1
   return "\n".join(out)
+
+
+def register_gaps(brief: str, register_text: str, cap: int = 15) -> list[str]:
+  """Requirement lines of a brief ('doc:' / '  [clause] text') whose clause and text both appear nowhere in the
+  register: candidates the model has not registered (graders zero G for an unregistered hard requirement)."""
+  reg = " ".join(register_text.lower().split())
+  out, doc, seen = [], "", set()
+  for line in brief.splitlines():
+    if not line.startswith("  "):
+      doc = line.strip().rstrip(":")
+      continue
+    m = re.match(r"\s*\[([^\]]*)\]\s*(.*)", line)
+    if not m:
+      continue
+    clause, text = m.group(1).strip(), " ".join(m.group(2).split())
+    key = (clause.lower(), text.lower()[:60])  # the same requirement quoted in two documents counts once
+    if key in seen:
+      continue
+    seen.add(key)
+    if (clause and clause.lower() in reg) or text.lower()[:50] in reg:
+      continue
+    out.append(f"{doc} [{clause}] {text}")
+    if len(out) >= cap:
+      break
+  return out
 
 
 def thin_gate_reserve(total: float) -> float:
@@ -808,6 +834,22 @@ for path in json.loads(sys.argv[1]):
 print("CONV " + json.dumps(problems[:20]))
 """
 
+REGTEXT = r"""
+import csv, json, sys
+for p in json.loads(sys.argv[1]):
+    try:
+        if p.lower().endswith((".xlsx", ".xlsm")):
+            import openpyxl
+            wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
+            for ws in wb.worksheets:
+                for r in ws.iter_rows(values_only=True):
+                    print(" | ".join("" if c is None else str(c) for c in r))
+        else:
+            print(open(p, encoding="utf-8", errors="replace").read())
+    except Exception as e:
+        print(f"# unreadable {p}: {e}", file=sys.stderr)
+"""
+
 REQBRIEF_SCRIPT = r"""
 import json, os, re, sys
 work, cap = sys.argv[1], int(sys.argv[2])
@@ -1294,6 +1336,8 @@ OFF_BY_DEFAULT = {
     # hypothesis from frame (full2: 1.6% and 4% shortfalls on the grader's recomputation); A/B first
     # mid-run note with requirements the background scan found later (Dec 8); on in r3 via EXTRA_ENV
     "PLE_FLOODNOTE",
+    # register-gap round when the gate is clean with >40% of the time left (Dec 9); on in r4 via EXTRA_ENV
+    "PLE_EARLYGAP",
     "PLE_RESERVE",
     "PLE_SUPNOTE",
     "PLE_CONVENTIONS",
@@ -1384,6 +1428,7 @@ class Pipeline:
     self.flood_scanned = False
     self.flood_started = False
     self.flood_alive = True
+    self.flood_extra = ""  # requirement lines the floodnote sent
     self.on_agent: Any = None  # called with the next phase's agent before it runs
     self.best_bytes = None  # deliverable bytes of the 'best' snapshot (keep_best)  # PLE_REGFLOOD's wide scan is in {WORK}/flood
     self.checks_written = False  # checks.py written from the register before the build
@@ -2466,6 +2511,7 @@ class Pipeline:
       extra = new_requirements(brief, (out.get("output") or "").strip())
     except Exception:  # pylint: disable=broad-except
       extra = ""
+    self.flood_extra = extra
     await self.log(f"floodnote: {extra.count(chr(10)) + 1 if extra else 0} new lines sent")
     if not extra:
       return ""
@@ -2585,10 +2631,41 @@ class Pipeline:
         break
       last = resumed
       self.summary = resumed or self.summary
+    if flag("PLE_EARLYGAP") and targets and self.left() > EARLYGAP_SHARE * self.total:
+      await self.early_gap_round(targets, brief_reqs + "\n" + self.flood_extra, claim)
     if flag("PLE_REGFLOOD"):
       await self.flood_register("final")
     await self.sync_archives()
     return await self.final()
+
+  async def early_gap_round(self, targets: list[str], brief: str, claim: str) -> None:
+    """PLE_EARLYGAP: a clean gate with much time left (r2 les-mesh 72/180 min 0.110 vs 0.341 strong; r3 spillway
+    55 min 0.27 vs 0.568, fire-test 54 min 0.385 vs 0.615). Code lists brief requirements the register does not
+    mention; the model registers and checks each, then the gate runs again."""
+    try:
+      out = await self.session.exec(
+          f"python3 -c {shlex.quote(REGTEXT)} {shlex.quote(json.dumps(targets))}", 60)
+      gaps = register_gaps(brief, out.get("output") or "")
+    except Exception:  # pylint: disable=broad-except
+      gaps = []
+    await self.log(f"earlygap: {len(gaps)} unregistered requirement(s), {int(self.left() / 60)} min left")
+    if not gaps:
+      return
+    resumed = await self.resume_in_context(
+        "work-earlygap", 0,
+        f"{int(self.left() / 60)} minutes are left, and these requirements found in the task documents by code"
+        " appear nowhere in your register. For each: open the source, decide whether it applies; if it does, add a"
+        " register row (document, clause, requirement, value) and make sure the deliverable meets it and says so."
+        " Do not restart the work:\n" + "\n".join(gaps), self.end - FINAL_SEC)
+    if resumed is None:
+      return
+    self.summary = resumed or self.summary
+    problems = await self.gate()
+    await self.log(f"earlygap gate: {len(problems)} defect(s): {problems[:6]}")
+    if problems and self.left() > MIN_ROUND_SEC / 2:
+      resumed = await self.resume_in_context(
+          "work-gate", THIN_GATE_ROUNDS, thin_gate_message(problems, resumed, claim), self.end - FINAL_SEC)
+      self.summary = resumed or self.summary
 
   async def run(self) -> str:
     await self.install_tools()

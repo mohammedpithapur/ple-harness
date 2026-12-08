@@ -983,3 +983,15 @@ def test_start_flood_retries_once():
     return False
   p.flood_scan = never
   assert asyncio.run(p.start_flood(pause=0)) is False and len(tries) == 2
+
+
+def test_register_gaps():
+  import harness
+  brief = ("spec.md:\n  [3.1] Pressure shall not exceed 150 psi.\n  [3.2] Flow shall be at least 40 gpm.\n"
+           "memo.docx:\n  [] Noise shall not exceed 65 dBA at the property line.\n  [3.2] Flow shall be at least 40 gpm.")
+  reg = "ID,Document,Clause,Requirement\nH1,spec.md,3.1,Pressure <= 150 psi\n"
+  gaps = harness.register_gaps(brief, reg)
+  assert gaps == ["spec.md [3.2] Flow shall be at least 40 gpm.",
+                  "memo.docx [] Noise shall not exceed 65 dBA at the property line."]
+  assert harness.register_gaps(brief, reg + "noise shall not exceed 65 dba at the property line. 3.2", 5) == []
+  assert len(harness.register_gaps(brief, "", cap=1)) == 1
