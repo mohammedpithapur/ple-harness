@@ -2441,6 +2441,17 @@ class Pipeline:
     await self.log(f"regflood scan: {'started in the background' if self.flood_started else 'not started'}")
     return False
 
+  async def start_flood(self, tries: int = 2, pause: float = 5.0) -> bool:
+    """Starts the background scan, once more if the first start fails (r2 mv: "not started", and the final
+    register step started it late)."""
+    for n in range(tries):
+      await self.flood_scan()
+      if self.flood_started:
+        return True
+      if n + 1 < tries:
+        await asyncio.sleep(pause)
+    return False
+
   async def flood_note(self, brief: str) -> str | None:
     """PLE_FLOODNOTE: once the background scan finishes, the requirements it found that the first brief lacked
     (large PDFs the quick scan skipped, documents past its budget), sent into the running conversation.
@@ -2548,7 +2559,7 @@ class Pipeline:
     # once, the brief waited 300 s for the flood and its own 240 s scan found 0 lines)
     brief_reqs = await self.requirements_brief() if flag("PLE_REQBRIEF") else ""
     if flag("PLE_REGFLOOD") and REGFLOOD:
-      await self.flood_scan()
+      await self.start_flood()
     await self.log(f"thin: deliverables {self.paths}; requirements brief {len(brief_reqs.splitlines())} lines")
     user = (self.task()
             + (section("REGISTER FILE(S) THE TASK ASKS FOR", self.register_target_text(targets)) if targets else "")

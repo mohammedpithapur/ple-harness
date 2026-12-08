@@ -965,3 +965,21 @@ def test_agent_inject_polled_once(monkeypatch):
   for _ in range(4):
     asyncio.run(a.poll_inject())
   assert len(calls) == 2 and a.messages[-1]["content"] == "ok\n[extra]" and a.inject is None
+
+
+def test_start_flood_retries_once():
+  import asyncio, harness
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.flood_started, tries = False, []
+  async def scan():
+    tries.append(1)
+    p.flood_started = len(tries) == 2
+    return False
+  p.flood_scan = scan
+  assert asyncio.run(p.start_flood(pause=0)) is True and len(tries) == 2
+  p.flood_started, tries[:] = False, []
+  async def never():
+    tries.append(1)
+    return False
+  p.flood_scan = never
+  assert asyncio.run(p.start_flood(pause=0)) is False and len(tries) == 2
