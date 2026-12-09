@@ -219,3 +219,32 @@ def test_second_empty_turn_compacts(tmp_path):
   agent.complete, agent.compact = complete, compact
   out = asyncio.run(agent.run())
   assert compacted == [False] and "all done" in out
+
+
+def test_output_limit_stall_recovers(tmp_path):
+  import asyncio, os, sys
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  import serve
+  agent = serve.Agent(FakeSession(str(tmp_path)), system="s", user="u")
+  agent.effort = {"reasoning_effort": "max"}
+  seen = []
+  replies = []
+  for i in range(3):
+    r = serve.Reply(); r.text, r.finish, r.reasoning = "", "length", f"thinking {i} " * 50; replies.append(r)
+  call = serve.Reply(); call.text, call.finish = "", "tool_calls"
+  call.calls = {"c1": {"id": "c1", "name": "bash", "arguments": '{"command": "true"}', "extra": {},
+                       "function_extra": {}}}
+  done = serve.Reply(); done.text, done.finish = "all done", "stop"
+  replies += [call, done]
+  async def complete(*a, **k):
+    seen.append(dict(agent.effort))
+    return replies.pop(0)
+  async def run_tool(name, args):
+    return "ok"
+  agent.complete, agent.run_tool = complete, run_tool
+  out = asyncio.run(agent.run())
+  assert "all done" in out
+  assert [e["reasoning_effort"] for e in seen] == ["max", "high", "medium", "low", "max"]
+  notes = [m["content"] for m in agent.messages if m["role"] == "assistant" and "reasoning so far" in str(m.get("content"))]
+  assert len(notes) == 3 and "thinking 2" in notes[-1]

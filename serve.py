@@ -1084,6 +1084,9 @@ def apply_hunks(body: str, hunks: list[list[str]]) -> str:
 
 
 INJECT_EVERY = 120.0  # seconds between inject() polls
+STALL_KEEP_CHARS = 8000  # reasoning kept after an output-limit stall
+STALL_MAX = 6  # output-limit stalls recovered before they count as ordinary empty turns
+EFFORT_STEPS = ("max", "high", "medium", "low")
 
 class Agent:
   """Manages the conversation, tool execution, and context compaction loop."""
@@ -1150,6 +1153,8 @@ class Agent:
     self.token_limit = "max_completion_tokens"
     # empty once an endpoint refuses it
     self.effort = {"reasoning_effort": EFFORT}
+    self.effort_saved: str | None = None  # the level before a stall lowered it
+    self.stalls = 0
     # whether calls go to the Responses API rather than Chat Completions
     self.responses = MODEL.lower().startswith(RESPONSES_MODELS)
     self.finish_margin = FINISH_MARGIN_SEC
@@ -1263,9 +1268,15 @@ class Agent:
             continue
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
-        # r5 data-center/cooling: a run of empty turns (~10 min each, no tool call) after the model had read large
-        # files whole; the second in a row now shrinks the context before asking again
         await self.session.log(f"empty turn {nudges} (finish {reply.finish})")
+        if reply.finish == "length" and self.stalls < STALL_MAX:
+          # r5b/r7b data-center: every turn spent the whole output limit on hidden reasoning (finish=length, no text,
+          # no call), the turn was dropped with its reasoning and the same thinking restarted, ~10 min per cycle for
+          # 2.5 h. Keep the tail of the reasoning, lower the effort until the next tool call, demand an action now.
+          self.stalls += 1
+          nudges -= 1  # a recovered stall is not an empty turn
+          await self.stall_recover(reply, text)
+          continue
         if nudges >= 2:
           try:
             if await self.compact():
@@ -1281,6 +1292,7 @@ class Agent:
         })
         continue
       nudges, head = 0, ""
+      self.restore_effort()
       for call, args in zip(reply.calls.values(), arguments):
         result = (
             await self.run_tool(call["name"], args)
@@ -1324,6 +1336,43 @@ class Agent:
         self.attach_images()
       if self.prompt_tokens > self.compact_at():
         await self.compact()
+
+  async def stall_recover(self, reply: Any, text: str) -> None:
+    """After a turn that spent the whole output limit on reasoning: keep the reasoning's tail as an assistant note,
+    step the reasoning effort down one level (restored after the next tool call), and ask for a tool call now,
+    naming what is still missing when the step has a completion check."""
+    tail = (reply.reasoning or "").strip()[-STALL_KEEP_CHARS:]
+    if tail:
+      self.messages.append({"role": "assistant", "content": "(my reasoning so far, cut at the output limit) " + tail})
+    lowered = self.lower_effort()
+    gap = None
+    if self.check is not None and self.checks < MAX_CHECKS:
+      try:
+        gap = await self.check(text or "")
+      except Exception:  # pylint: disable=broad-except
+        gap = None
+    await self.session.log(f"stall: kept {len(tail)} reasoning chars, effort {lowered or 'unchanged'}")
+    self.messages.append({"role": "user", "content": (
+        f"Your last reply spent the whole {self.max_output}-token output on reasoning and made no tool call, so"
+        " nothing was done. Act now: within a few thousand tokens, call a tool. Write the simplest valid version of"
+        " the next missing deliverable with a script, run it, then improve it step by step."
+        + (f" Still missing: {gap}" if gap else ""))})
+
+  def lower_effort(self) -> str | None:
+    """Steps reasoning_effort down one level (max > high > medium > low); returns the new level."""
+    cur = self.effort.get("reasoning_effort") if self.effort else None
+    if cur not in EFFORT_STEPS or cur == EFFORT_STEPS[-1]:
+      return None
+    if self.effort_saved is None:
+      self.effort_saved = cur
+    new = EFFORT_STEPS[EFFORT_STEPS.index(cur) + 1]
+    self.effort["reasoning_effort"] = new
+    return new
+
+  def restore_effort(self) -> None:
+    if self.effort_saved is not None and self.effort:
+      self.effort["reasoning_effort"] = self.effort_saved
+    self.effort_saved = None
 
   async def poll_inject(self) -> None:
     """Asks inject() for text to add to the latest tool result, at most every INJECT_EVERY seconds."""
