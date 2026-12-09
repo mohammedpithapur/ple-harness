@@ -139,6 +139,24 @@ def binding_defects(hard: list[str], results: list[dict], binds: list[dict]) -> 
   return probs
 
 
+def net_defects(out: str) -> list[str]:
+  """Gate lines for distribution networks measured on the IFC's world geometry: one connected network per system,
+  inside the room (r7a data-hall: our gate had no connectivity check; the grader failed it on connectivity)."""
+  if not flag("PLE_IFCNET"):
+    return []
+  why = (" (measured from the written IFC's world geometry, as an IFC checker does; checks on your script's own"
+         " coordinate lists do not count)")
+  probs = [f"[HARD] disconnected network {bad[:500]}{why}: join the segments into one run from the service entry"
+           for bad in re.findall(r"IFCNET (.+)", out)]
+  probs += [f"[HARD] misplaced segments {bad[:500]}{why}: check the placement chain (ObjectPlacement relative to the"
+            " storey) and the units" for bad in re.findall(r"IFCPLACE (.+)", out)]
+  info = re.findall(r"IFCNETINFO (.+)", out)
+  if probs and info:
+    probs.append("[CHECK] network extents (compare with the service entry and rack rows on the drawings): "
+                 + "; ".join(i[:200] for i in info[:6]))
+  return probs
+
+
 def gate_progress(n: int, before: list[str] | None, now: list[str]) -> bool:
   """Whether another gate round is worth it: always for the first THIN_GATE_ROUNDS, then only while the defect
   list keeps changing (fewer defects, or the same defect with new numbers)."""
@@ -1233,7 +1251,7 @@ def boxes(model):
                 # (0.707 of the diameter), so AABB overlap means the solids overlap
                 d = hi - lo; small = np.argsort(d)[:2]; cut = np.zeros(3); cut[small] = d[small] * 0.1465
                 lo, hi = lo + cut, hi - cut
-            out[g.guid] = (lo, hi, isbox)
+            out[g.guid] = (lo, hi, isbox, v.min(0), v.max(0))
         if not it.next():
             break
     return out
@@ -1279,9 +1297,9 @@ def check(path, budget):
     for i, a in enumerate(keys):
         if len(found) >= CAP:
             capped = True; break
-        la, ha, boxa = b[a]
+        la, ha, boxa = b[a][:3]
         for c in keys[i + 1:]:
-            lc, hc, boxc = b[c]
+            lc, hc, boxc = b[c][:3]
             if lc[0] >= ha[0] - 2.0:
                 break
             ov = [min(ha[k], hc[k]) - max(la[k], lc[k]) for k in range(3)]
@@ -1295,7 +1313,73 @@ def check(path, budget):
         if a in els and c in els:
             key = f"{els[a].is_a()} x {els[c].is_a()}"
             by.setdefault(key, []).append(f"{label(els[a])} x {label(els[c])} at {where.get(pair, '?')} mm")
-    return len(found), by, scale, capped
+    return len(found), by, scale, capped, networks(model, b)
+JOINT_MM = 250.0  # segments closer than this count as joined
+def networks(model, b):
+    # Each distribution system (IfcFlowSegment grouped by class, PredefinedType, ObjectType) must form one connected
+    # network inside the room it serves, measured on the written IFC's world geometry (r7a data-hall: 0 clashes
+    # because the chilled-water pipes sat below the slab and outside the hall, in 6 separate pieces).
+    import numpy as np
+    raw = {g: (v[3], v[4]) for g, v in b.items()}
+    def gap(a, c):
+        return max(max(a[0][k], c[0][k]) - min(a[1][k], c[1][k]) for k in range(3))
+    def fmt(lo, hi):
+        return f"x {lo[0]:.0f}..{hi[0]:.0f}, y {lo[1]:.0f}..{hi[1]:.0f}, z {lo[2]:.0f}..{hi[2]:.0f} mm"
+    rb = []
+    spaces = model.by_type("IfcSpace")
+    if spaces:  # spaces are not IfcElements, so the clash boxes do not include them
+        try:
+            import ifcopenshell.geom
+            s = ifcopenshell.geom.settings(); s.set("use-world-coords", True)
+            it = ifcopenshell.geom.iterator(s, model, 1, include=spaces)
+            if it.initialize():
+                while True:
+                    v = np.array(it.get().geometry.verts, dtype=float).reshape(-1, 3) * 1000.0
+                    if len(v):
+                        rb.append((v.min(0), v.max(0)))
+                    if not it.next():
+                        break
+        except Exception:
+            rb = []
+    if not rb:
+        rb = [raw[e.GlobalId] for e in model.by_type("IfcWall") + model.by_type("IfcSlab") if e.GlobalId in raw]
+    env = (np.min([x[0] for x in rb], 0), np.max([x[1] for x in rb], 0)) if rb else None
+    systems = {}
+    for e in model.by_type("IfcFlowSegment"):
+        key = (e.is_a(), str(getattr(e, "PredefinedType", "") or ""), e.ObjectType or "")
+        systems.setdefault(key, []).append(e)
+    lines = []
+    for (cls, pt, ot), segs in sorted(systems.items()):
+        ids = [e.GlobalId for e in segs if e.GlobalId in raw]
+        if not ids:
+            continue
+        names = {e.GlobalId: (e.Name or cls)[:40] for e in segs}
+        parent = {i: i for i in ids}
+        def root(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]; i = parent[i]
+            return i
+        for i, a in enumerate(ids):
+            for c in ids[i + 1:]:
+                if gap(raw[a], raw[c]) < JOINT_MM:
+                    parent[root(a)] = root(c)
+        parts = {}
+        for i in ids:
+            parts.setdefault(root(i), []).append(i)
+        parts = sorted(parts.values(), key=len, reverse=True)
+        tag = f"{cls}/{ot or pt or 'segments'}"
+        if len(parts) > 1:
+            g = parts[1][0]
+            lines.append(f"IFCNET {tag}: {len(ids)} segments form {len(parts)} separate networks (segments more than"
+                         f" {JOINT_MM:.0f} mm apart are not joined); e.g. {names[g]} at {fmt(*raw[g])}")
+        if env is not None:
+            out = [i for i in ids if any(raw[i][0][k] < env[0][k] - 100 or raw[i][1][k] > env[1][k] + 100 for k in range(3))]
+            if out:
+                lines.append(f"IFCPLACE {tag}: {len(out)} of {len(ids)} segment(s) lie outside the room ({fmt(*env)});"
+                             f" e.g. {names[out[0]]} at {fmt(*raw[out[0]])}")
+        lo = np.min([raw[i][0] for i in ids], 0); hi = np.max([raw[i][1] for i in ids], 0)
+        lines.append(f"IFCNETINFO {tag}: {len(ids)} segments, extent {fmt(lo, hi)}")
+    return lines
 if __name__ == "__main__":
     t0 = time.time()
     for root, _, files in os.walk(sys.argv[1]):
@@ -1303,11 +1387,14 @@ if __name__ == "__main__":
             if f.lower().endswith(".ifc"):
                 p = os.path.join(root, f)
                 try:
-                    n, by, scale, capped = check(p, max(20.0, float(sys.argv[2]) - (time.time() - t0)))
+                    n, by, scale, capped, nets = check(p, max(20.0, float(sys.argv[2]) - (time.time() - t0)))
                 except Exception as exc:
                     print(f"CLASHNOTE {f}: {exc}"); continue
                 if scale:
                     print(f"IFCSCALE {os.path.relpath(p, sys.argv[1])}: {scale}")
+                for line in nets:
+                    k, rest = line.split(" ", 1)
+                    print(f"{k} {os.path.relpath(p, sys.argv[1])}: {rest}")
                 if n:
                     kinds = "; ".join(f"{k}: {len(v)} (e.g. {v[0]})" for k, v in sorted(by.items(), key=lambda kv: -len(kv[1]))[:6])
                     print(f"IFCCLASH {os.path.relpath(p, sys.argv[1])}: {'at least ' if capped else ''}{n} hard clashes (solids overlapping by more than 2 mm). {kinds}")
@@ -2283,7 +2370,7 @@ class Pipeline:
     command = (f"D=$(mktemp -d) && mkdir -p \"$D/o\" && for f in {' '.join(shlex.quote(p) for p in ifcs)};"
                f" do test -s \"$f\" && cp \"$f\" \"$D/o/\"; done;"
                f" cat > \"$D/clash.py\" <<'PLE_CLASH'\n{CLASH}\nPLE_CLASH\n"
-               f" timeout {CLASH_SEC + 30} python3 \"$D/clash.py\" \"$D/o\" {CLASH_SEC} 2>&1 | grep -E '^(IFCCLASH|IFCSCALE|CLASHNOTE)';"
+               f" timeout {CLASH_SEC + 30} python3 \"$D/clash.py\" \"$D/o\" {CLASH_SEC} 2>&1 | grep -E '^(IFCCLASH|IFCSCALE|IFCNET|IFCPLACE|CLASHNOTE)';"
                " rm -rf \"$D\"")
     try:
       out = (await self.session.exec(command, CLASH_SEC + 60)).get("output") or ""
@@ -2291,7 +2378,8 @@ class Pipeline:
       return []
     return ([f"[HARD] wrong scale in {bad[:500]}" for bad in re.findall(r"IFCSCALE (.+)", out)]
             + [f"{self.clash_tag()} {bad[:900]}. Move the new elements (route around, change elevation) rather than"
-               " resizing existing ones" for bad in re.findall(r"IFCCLASH (.+)", out)])
+               " resizing existing ones" for bad in re.findall(r"IFCCLASH (.+)", out)]
+            + net_defects(out))
 
   async def dry_runs(self) -> list[str]:
     """Runs each executed deliverable as the grader would: a copy, in a fresh directory."""
@@ -2322,7 +2410,7 @@ class Pipeline:
       cmd, place = dry_run_layout(cmd, path)
       clash = (f" cat > \"$D.clash.py\" <<'PLE_CLASH'\n{CLASH}\nPLE_CLASH\n"
                f" timeout {CLASH_SEC + 30} python3 \"$D.clash.py\" \"$D\" {CLASH_SEC} 2>&1"
-               " | grep -E '^(IFCCLASH|IFCSCALE|CLASHNOTE)'; rm -f \"$D.clash.py\";") if flag("PLE_CLASH") else ""
+               " | grep -E '^(IFCCLASH|IFCSCALE|IFCNET|IFCPLACE|CLASHNOTE)'; rm -f \"$D.clash.py\";") if flag("PLE_CLASH") else ""
       script = (
           f"test -s {shlex.quote(path)} || exit 0; D=$(mktemp -d) &&"
           f" mkdir -p \"$D/{os.path.dirname(place) or '.'}\" &&"
@@ -2349,10 +2437,11 @@ class Pipeline:
         # data-hall-mep-routing (3pipe/3strong): valid IFC, 54,910 to 1.65 million clashes, scored 0 (ERR_CLASH)
         problems.append(f"{self.clash_tag()} {path}, run as `{cmd}`, produces an IFC whose elements clash: {bad[:900]}."
                         " Move the new elements (route around, change elevation) rather than resizing existing ones")
+      problems.extend(f"{p} (from {path}, run as `{cmd}`)" for p in net_defects(out))
       m = re.search(r"EXIT=(\d+)", out)
       if m and m.group(1) != "0":
         lines = [x for x in out.split(m.group(0), 1)[1].strip().splitlines()
-                 if not x.startswith(("IFCATTRS", "IFCSCALE", "IFCCLASH", "CLASHNOTE"))]
+                 if not x.startswith(("IFCATTRS", "IFCSCALE", "IFCCLASH", "IFCNET", "IFCPLACE", "CLASHNOTE"))]
         tail = " | ".join(lines[-6:])
         problems.append(
             (f"[CHECK] {path} crashes when run as `{cmd}` from a fresh directory (an"

@@ -1086,3 +1086,49 @@ def test_hard_rows_and_binding_defects():
   binds[0]["limit"] = 150
   probs = harness.binding_defects(hard, [{"id": "H1", "status": "fail", "detail": "162 <= 150 is false"}], binds)
   assert any("H1: 162 <= 150 is false" in p for p in probs) and not any("not the value" in p for p in probs)
+
+
+def test_clash_script_reports_networks_and_placement(tmp_path):
+  import subprocess, sys
+  import ifcopenshell, ifcopenshell.api as api
+  import harness
+  f = api.run("project.create_file", version="IFC4")
+  proj = api.run("root.create_entity", f, ifc_class="IfcProject", name="P")
+  api.run("unit.assign_unit", f, length={"is_metric": True, "raw": "MILLIMETERS"})
+  ctx = api.run("context.add_context", f, context_type="Model")
+  body = api.run("context.add_context", f, context_type="Model", context_identifier="Body", target_view="MODEL_VIEW",
+                 parent=ctx)
+  site = api.run("root.create_entity", f, ifc_class="IfcSite", name="S")
+  bldg = api.run("root.create_entity", f, ifc_class="IfcBuilding", name="B")
+  storey = api.run("root.create_entity", f, ifc_class="IfcBuildingStorey", name="L1")
+  api.run("aggregate.assign_object", f, relating_object=proj, products=[site])
+  api.run("aggregate.assign_object", f, relating_object=site, products=[bldg])
+  api.run("aggregate.assign_object", f, relating_object=bldg, products=[storey])
+  def box(cls, name, x, y, z, dx, dy, dz, **kw):
+    e = api.run("root.create_entity", f, ifc_class=cls, name=name, **kw)
+    rep = api.run("geometry.add_wall_representation", f, context=body, length=dx / 1000, height=dz / 1000,
+                  thickness=dy / 1000)
+    api.run("geometry.assign_representation", f, product=e, representation=rep)
+    import numpy as np
+    m = np.eye(4); m[:3, 3] = [x / 1000, y / 1000, z / 1000]
+    api.run("geometry.edit_object_placement", f, product=e, matrix=m)
+    if cls == "IfcSpace":
+      api.run("aggregate.assign_object", f, relating_object=storey, products=[e])
+    else:
+      api.run("spatial.assign_container", f, relating_structure=storey, products=[e])
+    return e
+  sp = box("IfcSpace", "Hall", 0, 0, 0, 20000, 10000, 4000)
+  box("IfcPipeSegment", "CHW 01", 1000, 1000, 3000, 5000, 200, 200, predefined_type="RIGID")
+  box("IfcPipeSegment", "CHW 02", 6000, 1000, 3000, 5000, 200, 200, predefined_type="RIGID")
+  box("IfcPipeSegment", "CHW 03", 30000, 1000, -9000, 5000, 200, 200, predefined_type="RIGID")
+  out = tmp_path / "o"; out.mkdir()
+  f.write(str(out / "m.ifc"))
+  (tmp_path / "clash.py").write_text(harness.CLASH)
+  r = subprocess.run([sys.executable, str(tmp_path / "clash.py"), str(out), "60"], capture_output=True, text=True,
+                     timeout=300)
+  text = r.stdout + r.stderr
+  assert "IFCNET m.ifc: IfcPipeSegment/RIGID: 3 segments form 2 separate networks" in text, text[-2000:]
+  assert "IFCPLACE m.ifc: IfcPipeSegment/RIGID: 1 of 3 segment(s) lie outside the room" in text
+  probs = harness.net_defects(text)
+  assert any(p.startswith("[HARD] disconnected network") for p in probs)
+  assert any(p.startswith("[HARD] misplaced segments") for p in probs)
