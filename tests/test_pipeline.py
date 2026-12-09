@@ -1047,3 +1047,42 @@ def test_regfind_register_sheet_in_workbook(tmp_path):
   wb.save(out / "calc.xlsx")
   r = subprocess.run([sys.executable, "-c", harness.REGFIND, json.dumps([str(out)])], capture_output=True, text=True)
   assert "calc.xlsx::Constraint Register" in r.stdout and "150 psi" in r.stdout and "Summary" not in r.stdout
+
+
+def test_bindcheck_reads_and_compares(tmp_path):
+  import json, subprocess, sys, zipfile, openpyxl, harness
+  wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Loads"; ws["B14"] = 162.0; wb.save(tmp_path / "calc.xlsx")
+  (tmp_path / "sched.csv").write_text("ID,Run,Drop %\nC1,R1,2.4\n")
+  (tmp_path / "memo.md").write_text("Design noise level: 61 dBA at the line.\n")
+  with zipfile.ZipFile(tmp_path / "sub.zip", "w") as z:
+    z.writestr("out.json", json.dumps({"tower": {"approach_F": 7}}))
+  binds = [
+    {"id": "H1", "file": str(tmp_path / "calc.xlsx"), "where": "Loads!B14", "op": "<=", "limit": 150},
+    {"id": "H2", "file": str(tmp_path / "sched.csv"), "where": "C1|Drop %", "op": "<=", "limit": 3},
+    {"id": "H3", "file": str(tmp_path / "memo.md"), "where": r"noise level: (\d+)", "op": "<=", "limit": 65},
+    {"id": "H4", "file": str(tmp_path / "sub.zip") + "::out.json", "where": "tower.approach_F", "op": "range",
+     "limit": [5, 10]},
+    {"id": "H5", "file": str(tmp_path / "calc.xlsx"), "where": "Loads!Z99", "op": "<=", "limit": 1}]
+  (tmp_path / "b.json").write_text(json.dumps(binds))
+  r = subprocess.run([sys.executable, "-c", harness.BINDCHECK, str(tmp_path / "b.json")], capture_output=True, text=True)
+  res = {x["id"]: x for x in json.loads(r.stdout)}
+  assert res["H1"]["status"] == "fail" and "162" in res["H1"]["detail"]
+  assert res["H2"]["status"] == res["H3"]["status"] == res["H4"]["status"] == "ok"
+  assert res["H5"]["status"] == "no-number"
+
+
+def test_hard_rows_and_binding_defects():
+  import harness
+  reg = ("### /o/register.csv (3 rows)\nID | Source | Clause | Requirement | Value | Type\n"
+         "H1 | spec.md | 3.1 | Pressure max | 150 psi | HARD\nH2 | spec.md | 4.2 | Noise max | 65 dBA | hard\n"
+         "S1 | memo | 2 | Prefer steel | - | soft")
+  hard = harness.hard_rows(reg)
+  assert [h.split(" | ")[0] for h in hard] == ["H1", "H2"]
+  binds = [{"id": "H1", "file": "c.xlsx", "where": "A!B1", "op": "<=", "limit": 200}]
+  res = [{"id": "H1", "status": "ok"}]
+  probs = harness.binding_defects(hard, res, binds)
+  assert any("H1: limit 200 is not the value" in p for p in probs)
+  assert any("unbound" in p and "H2" in p for p in probs)
+  binds[0]["limit"] = 150
+  probs = harness.binding_defects(hard, [{"id": "H1", "status": "fail", "detail": "162 <= 150 is false"}], binds)
+  assert any("H1: 162 <= 150 is false" in p for p in probs) and not any("not the value" in p for p in probs)

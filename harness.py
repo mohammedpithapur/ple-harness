@@ -75,7 +75,8 @@ THIN_GATE_SEC = 1500  # floor of the time kept after the work step for those rou
 THIN_GATE_FRAC = 0.15  # share of the budget kept for them (thinsmoke: a fixed 1500 s was 60% of a 40-min run)
 THIN_GATE_CAP = 2700
 THIN_GATE_MAX = 8  # PLE_GATEMORE: rounds while the defects keep changing (r3 data-hall: 54946 -> 2 clashes at round 3)
-EARLYGAP_SHARE = 0.4  # share of the budget still left for the register-gap round to run
+EARLYGAP_SHARE = 0.4
+HARDBIND_ROUNDS = 3  # PLE_HARDBIND: bind / check / fix rounds after the gate  # share of the budget still left for the register-gap round to run
 
 
 def new_requirements(brief: str, later: str, cap: int = 40) -> str:
@@ -95,6 +96,47 @@ def new_requirements(brief: str, later: str, cap: int = 40) -> str:
     out.append(line)
     n += 1
   return "\n".join(out)
+
+
+def hard_rows(register_text: str) -> list[str]:
+  """Register rows marked HARD (any cell exactly 'hard', or 'hard' in a type/severity cell), as printed by REGFIND
+  ('a | b | c' lines under '### file' headers)."""
+  out = []
+  for line in register_text.splitlines():
+    if line.startswith("### ") or " | " not in line:
+      continue
+    cells = [c.strip().lower() for c in line.split(" | ")]
+    if any(c in ("hard", "h", "mandatory", "shall") for c in cells) or any(c.startswith("hard") for c in cells):
+      out.append(line.strip())
+  return out
+
+
+def binding_defects(hard: list[str], results: list[dict], binds: list[dict]) -> list[str]:
+  """Gate lines from BINDCHECK results: unbound HARD rows, failed comparisons, unreadable locations, and limits
+  that do not appear in their register row (a binding may not invent its own limit)."""
+  by_id = {str(b.get("id")): b for b in binds if isinstance(b, dict)}
+  probs = []
+  for r in results:
+    b = by_id.get(str(r.get("id")), {})
+    where = f'{b.get("file", "?")} {b.get("where", "")}'.strip()
+    if r.get("status") == "fail":
+      probs.append(f'[HARD] {r["id"]}: {r.get("detail")} ({where}): change the design until it holds, then update'
+                   " every deliverable that reports it")
+    elif r.get("status") != "ok":
+      probs.append(f'[HARD] {r["id"]}: binding {r.get("status")}: {r.get("detail")} ({where})')
+  for row in hard:
+    ids = [c.strip() for c in row.split(" | ")[:2]]
+    b = next((by_id[i] for i in ids if i in by_id), None)
+    if b is None:
+      probs.append(f"[HARD] unbound: {row[:160]}")
+      continue
+    lims = b.get("limit") if isinstance(b.get("limit"), list) else [b.get("limit")]
+    nums = re.findall(r"\d+(?:\.\d+)?", row.replace(",", ""))
+    for lim in lims:
+      s = f"{lim}".rstrip("0").rstrip(".") if isinstance(lim, float) else f"{lim}"
+      if s and nums and not any(abs(float(n) - float(s)) < 1e-9 for n in nums if re.fullmatch(r"[-+]?\d+(\.\d+)?", s)):
+        probs.append(f"[HARD] {b.get('id')}: limit {lim} is not the value in its register row: {row[:120]}")
+  return probs
 
 
 def gate_progress(n: int, before: list[str] | None, now: list[str]) -> bool:
@@ -921,6 +963,91 @@ for root in roots:
                 print(f"# skipped {p}: {e}", file=sys.stderr)
 """
 
+BINDCHECK = r"""
+# Reads bindings.json [{"id","file","where","op","limit","unit"}] and checks each bound value against its limit.
+import csv, io, json, os, re, sys, zipfile
+NUM = re.compile(r"[-+]?\d[\d,]*\.?\d*(?:[eE][-+]?\d+)?")
+def num(x):
+    if isinstance(x, (int, float)):
+        return float(x)
+    m = NUM.search(str(x or ""))
+    return float(m.group(0).replace(",", "")) if m else None
+def blob(path):
+    if "::" in path:
+        z, m = path.split("::", 1)
+        with zipfile.ZipFile(z) as f:
+            return f.read(m)
+    return open(path, "rb").read()
+def value(b):
+    f, w = b["file"], str(b.get("where", ""))
+    low = f.lower().split("::")[-1]
+    data = blob(f)
+    if low.endswith((".xlsx", ".xlsm")):
+        import openpyxl
+        sheet, cell = w.rsplit("!", 1) if "!" in w else (None, w)
+        sheet = sheet.strip("'") if sheet else None
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+        ws = wb[sheet] if sheet else wb.active
+        v = ws[cell].value
+        if v is None:
+            wf = openpyxl.load_workbook(io.BytesIO(data), data_only=False)
+            src = (wf[sheet] if sheet else wf.active)[cell].value
+            if isinstance(src, str) and src.startswith("="):
+                try:
+                    from pycel import ExcelCompiler
+                    tmp = "/tmp/_bind.xlsx"; open(tmp, "wb").write(data)
+                    v = ExcelCompiler(filename=tmp).evaluate(f"{ws.title}!{cell}")
+                except Exception as e:
+                    raise ValueError(f"formula {src[:60]} has no computed value ({e})")
+        return v
+    if low.endswith(".json"):
+        cur = json.loads(data)
+        for k in [k for k in re.split(r"[./]", w) if k]:
+            cur = cur[int(k)] if isinstance(cur, list) else cur[k]
+        return cur
+    if low.endswith((".csv", ".tsv")):
+        rows = list(csv.reader(io.StringIO(data.decode("utf-8", "replace")), delimiter="\t" if low.endswith(".tsv") else ","))
+        key, col = w.split("|", 1) if "|" in w else (w, None)
+        head = rows[0]
+        for r in rows[1:]:
+            if key and key in r:
+                return r[head.index(col)] if col in head else " ".join(r)
+        raise ValueError(f"no row containing {key!r}")
+    text = data.decode("utf-8", "replace")
+    m = re.search(w, text, re.S)
+    if not m:
+        raise ValueError(f"pattern {w!r} not found")
+    return m.group(1) if m.groups() else m.group(0)
+out = []
+try:
+    binds = json.load(open(sys.argv[1]))
+except Exception as e:
+    print(json.dumps([{"id": "*", "status": "unreadable", "detail": str(e)[:200]}])); sys.exit()
+for b in binds if isinstance(binds, list) else []:
+    r = {"id": b.get("id"), "status": "ok", "detail": ""}
+    try:
+        v, lim, op = num(value(b)), b.get("limit"), str(b.get("op", "<=")).strip()
+        if v is None:
+            r.update(status="no-number", detail="the bound location holds no number")
+        elif op in ("range", "between"):
+            lo, hi = (num(x) for x in lim)
+            if not lo <= v <= hi:
+                r.update(status="fail", detail=f"{v:g} not in [{lo:g}, {hi:g}]")
+        else:
+            l = num(lim)
+            ok = {"<=": v <= l + 1e-9, "<": v < l, ">=": v >= l - 1e-9, ">": v > l,
+                  "==": abs(v - l) <= 1e-6 * max(1, abs(l))}.get(op)
+            if ok is None:
+                r.update(status="bad-op", detail=f"op {op!r}")
+            elif not ok:
+                r.update(status="fail", detail=f"{v:g} {op} {l:g} is false")
+        r["value"] = v
+    except Exception as e:
+        r.update(status="unreadable", detail=str(e)[:200])
+    out.append(r)
+print(json.dumps(out))
+"""
+
 REQBRIEF_SCRIPT = r"""
 import json, os, re, sys
 work, cap = sys.argv[1], int(sys.argv[2])
@@ -1412,6 +1539,8 @@ OFF_BY_DEFAULT = {
     # gate at the 25% time check, and gate rounds past 3 while defects change (Dec 9); on in r5
     "PLE_EARLYGATE",
     "PLE_GATEMORE",
+    # code-checked HARD requirement bindings after the gate (Dec 9); on in r9
+    "PLE_HARDBIND",
     "PLE_RESERVE",
     "PLE_SUPNOTE",
     "PLE_CONVENTIONS",
@@ -2725,6 +2854,14 @@ class Pipeline:
         break
       last = resumed
       self.summary = resumed or self.summary
+    if flag("PLE_HARDBIND"):
+      await self.hard_bind_round(claim)
+      problems = await self.gate()  # design changes in the bind rounds must not break the format gate
+      await self.log(f"hardbind gate: {len(problems)} defect(s): {problems[:4]}")
+      if problems and self.left() > MIN_ROUND_SEC / 2:
+        resumed = await self.resume_in_context(
+            "work-gate", THIN_GATE_ROUNDS + 1, thin_gate_message(problems, None, claim), self.end - FINAL_SEC)
+        self.summary = resumed or self.summary
     if flag("PLE_EARLYGAP"):
       if self.left() > EARLYGAP_SHARE * self.total and (brief_reqs or self.flood_extra):
         await self.early_gap_round(targets, brief_reqs + "\n" + self.flood_extra, claim)
@@ -2734,6 +2871,48 @@ class Pipeline:
       await self.flood_register("final")
     await self.sync_archives()
     return await self.final()
+
+  async def hard_bind_round(self, claim: str) -> None:
+    """PLE_HARDBIND: every HARD register row is bound by the model to one place in a deliverable plus a comparison;
+    code reads the value and compares (grader sub-metrics r2-r5: hard_pass_rate 0 on almost every trial while hard
+    register recall was 0.77-1.0, so G = 0; the model's own checks never caught it)."""
+    roots = sorted({os.path.dirname(p) for p in self.paths})
+    bind_path = f"{WORK}/bindings.json"
+    for n in range(HARDBIND_ROUNDS):
+      if self.left() < MIN_ROUND_SEC / 2:
+        return
+      try:
+        reg = (await self.session.exec(
+            f"python3 -c {shlex.quote(REGFIND)} {shlex.quote(json.dumps(roots))}", 90)).get("output") or ""
+      except Exception:  # pylint: disable=broad-except
+        reg = ""
+      hard = hard_rows(reg)
+      if not hard:
+        await self.log("hardbind: no HARD rows found in a register")
+        return
+      try:
+        raw = (await self.session.exec(f"cat {bind_path} 2>/dev/null", 30)).get("output") or "[]"
+        binds = json.loads(raw)
+        res = json.loads((await self.session.exec(
+            f"python3 -c {shlex.quote(BINDCHECK)} {bind_path}", 120)).get("output") or "[]")
+      except Exception:  # pylint: disable=broad-except
+        binds, res = [], []
+      problems = binding_defects(hard, res, binds if isinstance(binds, list) else [])
+      ok = sum(1 for r in res if r.get("status") == "ok")
+      await self.log(f"hardbind {n + 1}: {len(hard)} HARD rows, {len(res)} bound, {ok} pass, {len(problems)} defect(s)")
+      if not problems:
+        return
+      msg = ("the harness now checks every HARD requirement in your register with code. Write "
+             f"{bind_path}: a JSON list with one object per HARD row: "
+             '{"id": register ID, "file": deliverable path (zip member as "path.zip::member"), "where": the cell '
+             '("Sheet!B14") for xlsx, "key|column" for csv, a dotted key for json, or a regex with one group for text, '
+             '"op": "<=", ">=", "==" or "range", "limit": the number from the register row ([lo, hi] for range), '
+             '"unit": ...}. The value at "where" must be the governing design value. Then fix the design wherever a '
+             "comparison fails. Defects now:\n" + "\n".join(problems[:20]))
+      resumed = await self.resume_in_context("work-hardbind", n, msg, self.end - FINAL_SEC)
+      if resumed is None:
+        return
+      self.summary = resumed or self.summary
 
   async def early_gap_round(self, targets: list[str], brief: str, claim: str) -> None:
     """PLE_EARLYGAP: a clean gate with much time left (r2 les-mesh 72/180 min 0.110 vs 0.341 strong; r3 spillway
