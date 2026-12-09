@@ -1083,6 +1083,8 @@ def apply_hunks(body: str, hunks: list[list[str]]) -> str:
   return body
 
 
+INJECT_EVERY = 120.0  # seconds between inject() polls
+
 class Agent:
   """Manages the conversation, tool execution, and context compaction loop."""
 
@@ -1123,6 +1125,10 @@ class Agent:
     self.images: list[tuple[str, str]] = []
     self.idle = 0
     self.snap: str | None = None
+    # inject() -> None (not ready yet, ask again later), "" (nothing to add, stop asking) or text to add to the
+    # next tool result once; polled at most every INJECT_EVERY seconds (requirements from the background scan)
+    self.inject: Any = None
+    self.inject_at = 0.0
     self.locked = False
     self.watch_fired = 0
     self.tools = [
@@ -1257,6 +1263,15 @@ class Agent:
             continue
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
+        # r5 data-center/cooling: a run of empty turns (~10 min each, no tool call) after the model had read large
+        # files whole; the second in a row now shrinks the context before asking again
+        await self.session.log(f"empty turn {nudges} (finish {reply.finish})")
+        if nudges >= 2:
+          try:
+            if await self.compact():
+              await self.session.log("empty turns: context compacted")
+          except Exception:  # pylint: disable=broad-except
+            pass
         self.messages.append({
             "role": "user",
             "content": (
@@ -1304,10 +1319,25 @@ class Agent:
               f" exist by now, but {gap}. Write a complete, valid version now, even"
               " if rough, then improve it.]"
           )
+      await self.poll_inject()
       if self.images:
         self.attach_images()
       if self.prompt_tokens > self.compact_at():
         await self.compact()
+
+  async def poll_inject(self) -> None:
+    """Asks inject() for text to add to the latest tool result, at most every INJECT_EVERY seconds."""
+    if self.inject is None or time.monotonic() < self.inject_at:
+      return
+    self.inject_at = time.monotonic() + INJECT_EVERY
+    try:
+      extra = await self.inject()
+    except Exception:  # pylint: disable=broad-except
+      extra = ""
+    if extra is not None:
+      self.inject = None
+      if extra:
+        self.messages[-1]["content"] += "\n" + extra
 
   def attach_images(self) -> None:
     """Sends the images view_image prepared as one user message, and turns images sent

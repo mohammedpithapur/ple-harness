@@ -200,3 +200,22 @@ def test_view_image_attaches_one_image_then_placeholders(tmp_path):
   assert msg["role"] == "user" and any(p.get("type") == "image_url" and p["image_url"]["url"].startswith("data:image/png;base64,iVBOR") for p in msg["content"])
   asyncio.run(agent.view_image(str(png))); agent.attach_images()
   assert isinstance(agent.messages[-2]["content"], str) and "no longer attached" in agent.messages[-2]["content"]
+
+
+def test_second_empty_turn_compacts(tmp_path):
+  import asyncio, os, sys
+  sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+  from test_pipeline import FakeSession
+  import serve
+  agent = serve.Agent(FakeSession(str(tmp_path)), system="s", user="u")
+  replies = []
+  for text in ("", "", "all done"):
+    r = serve.Reply(); r.text, r.finish = text, "stop"; replies.append(r)
+  async def complete(*a, **k):
+    return replies.pop(0)
+  compacted = []
+  async def compact(force=False):
+    compacted.append(force); return True
+  agent.complete, agent.compact = complete, compact
+  out = asyncio.run(agent.run())
+  assert compacted == [False] and "all done" in out
