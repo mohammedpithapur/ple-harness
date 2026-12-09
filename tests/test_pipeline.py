@@ -1019,3 +1019,16 @@ def test_thin_check_runs_gate_only_at_time_checks():
   assert asyncio.run(p.thin_check("done")) is None and not calls
   gap = asyncio.run(p.thin_check(""))
   assert "IFCBUILDING" in gap and "soft thing" not in gap and calls
+
+
+def test_regfind_reads_register_inside_zip(tmp_path):
+  import json, subprocess, sys, zipfile, harness
+  out = tmp_path / "output"
+  out.mkdir()
+  with zipfile.ZipFile(out / "submission.zip", "w") as z:
+    z.writestr("tables/constraints.csv", "ID,Document,Clause,Requirement,Value\nH1,spec.md,3.1,Pressure,150 psi\n")
+    z.writestr("memo.md", "# Memo\nno table here\n")
+  r = subprocess.run([sys.executable, "-c", harness.REGFIND, json.dumps([str(out)])], capture_output=True, text=True)
+  assert "constraints.csv" in r.stdout and "150 psi" in r.stdout and "no table here" not in r.stdout
+  gaps = harness.register_gaps("spec.md:\n  [3.1] P <= 150 psi\n  [4.2] Flow at least 40 gpm", r.stdout)
+  assert gaps == ["spec.md [4.2] Flow at least 40 gpm"]

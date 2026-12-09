@@ -857,6 +857,63 @@ for p in json.loads(sys.argv[1]):
         print(f"# unreadable {p}: {e}", file=sys.stderr)
 """
 
+REGFIND = r"""
+import csv, io, json, os, sys, zipfile
+roots = [r for r in json.loads(sys.argv[1]) if os.path.isdir(r)]
+if not roots:
+    for base in ("/filesystem", "/app/files"):
+        for dp, dns, _ in os.walk(base):
+            if dp.count("/") - base.count("/") > 3:
+                dns[:] = []
+                continue
+            if os.path.basename(dp) in ("output", "submission", "outputs", "deliverables"):
+                roots.append(dp)
+                dns[:] = []
+WANT = ("requirement", "clause", "section", "source", "document")
+def rows(name, data):
+    n = name.lower()
+    try:
+        if n.endswith((".xlsx", ".xlsm")):
+            import openpyxl
+            wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+            for ws in wb.worksheets:
+                for r in ws.iter_rows(values_only=True):
+                    yield ["" if c is None else str(c) for c in r]
+        elif n.endswith((".csv", ".tsv")):
+            yield from csv.reader(io.StringIO(data.decode("utf-8", "replace")), delimiter="\t" if n.endswith(".tsv") else ",")
+        elif n.endswith((".md", ".txt", ".json")):
+            for line in data.decode("utf-8", "replace").splitlines():
+                yield [line]
+    except Exception:
+        return
+def consider(name, data):
+    rs = list(rows(name, data))[:3000]
+    head = " ".join(" ".join(r) for r in rs[:3]).lower()
+    named = any(k in os.path.basename(name).lower() for k in ("register", "constraint"))
+    if named or ("requirement" in head and sum(k in head for k in WANT) >= 2):
+        print(f"### {name} ({len(rs)} rows)")
+        for r in rs:
+            print(" | ".join(r))
+n = 0
+for root in roots:
+    for dp, _, fns in os.walk(root):
+        for fn in fns:
+            n += 1
+            if n > 400:
+                break
+            p = os.path.join(dp, fn)
+            try:
+                if fn.lower().endswith(".zip"):
+                    with zipfile.ZipFile(p) as z:
+                        for m in z.namelist()[:300]:
+                            if not m.endswith("/"):
+                                consider(p + "::" + m, z.read(m))
+                elif os.path.getsize(p) < 20_000_000:
+                    consider(p, open(p, "rb").read())
+            except Exception as e:
+                print(f"# skipped {p}: {e}", file=sys.stderr)
+"""
+
 REQBRIEF_SCRIPT = r"""
 import json, os, re, sys
 work, cap = sys.argv[1], int(sys.argv[2])
@@ -2662,11 +2719,10 @@ class Pipeline:
       last = resumed
       self.summary = resumed or self.summary
     if flag("PLE_EARLYGAP"):
-      if targets and self.left() > EARLYGAP_SHARE * self.total:
+      if self.left() > EARLYGAP_SHARE * self.total and (brief_reqs or self.flood_extra):
         await self.early_gap_round(targets, brief_reqs + "\n" + self.flood_extra, claim)
       else:
-        await self.log(f"earlygap: skipped ({'no register file' if not targets else 'time used'},"
-                       f" {int(self.left() / 60)} min left)")
+        await self.log(f"earlygap: skipped ({int(self.left() / 60)} min left, brief {len(brief_reqs)} chars)")
     if flag("PLE_REGFLOOD"):
       await self.flood_register("final")
     await self.sync_archives()
@@ -2676,15 +2732,23 @@ class Pipeline:
     """PLE_EARLYGAP: a clean gate with much time left (r2 les-mesh 72/180 min 0.110 vs 0.341 strong; r3 spillway
     55 min 0.27 vs 0.568, fire-test 54 min 0.385 vs 0.615). Code lists brief requirements the register does not
     mention; the model registers and checks each, then the gate runs again."""
+    # r4: targets were [] on 11 of 12 tasks (registers live inside submission.zip under other names), so the round
+    # never ran; find register-like files (by name or header) in the output folders and zip members instead
+    roots = sorted({os.path.dirname(p) for p in self.paths + targets})
     try:
-      out = await self.session.exec(
-          f"python3 -c {shlex.quote(REGTEXT)} {shlex.quote(json.dumps(targets))}", 60)
-      gaps = register_gaps(brief, out.get("output") or "")
+      out = await self.session.exec(f"python3 -c {shlex.quote(REGFIND)} {shlex.quote(json.dumps(roots))}", 90)
+      text = out.get("output") or ""
     except Exception:  # pylint: disable=broad-except
-      gaps = []
-    await self.log(f"earlygap: {len(gaps)} unregistered requirement(s), {int(self.left() / 60)} min left")
+      text = ""
+    found = [l[4:].split(" (")[0] for l in text.splitlines() if l.startswith("### ")]
+    gaps = register_gaps(brief, text)
+    await self.log(f"earlygap: {len(gaps)} unregistered requirement(s), {int(self.left() / 60)} min left,"
+                   f" register(s) {found[:3]}")
     if not gaps:
       return
+    if not found:
+      gaps = ["(no constraint register was found in your outputs: the grader counts a requirement only when it is"
+              " registered with document, clause, requirement and value)"] + gaps
     resumed = await self.resume_in_context(
         "work-earlygap", 0,
         f"{int(self.left() / 60)} minutes are left, and these requirements found in the task documents by code"
