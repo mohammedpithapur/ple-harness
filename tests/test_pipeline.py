@@ -1132,3 +1132,15 @@ def test_clash_script_reports_networks_and_placement(tmp_path):
   probs = harness.net_defects(text)
   assert any(p.startswith("[HARD] disconnected network") for p in probs)
   assert any(p.startswith("[HARD] misplaced segments") for p in probs)
+
+
+def test_cap_clock_limits_time_left():
+  import harness
+  class S:
+    def time_left(self):
+      return 21600.0
+  s = S()
+  harness.cap_clock(s, "10800")
+  assert 10790 < s.time_left() <= 10800
+  t = S(); harness.cap_clock(t, None)
+  assert t.time_left() == 21600.0

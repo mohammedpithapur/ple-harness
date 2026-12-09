@@ -3209,9 +3209,24 @@ class Pipeline:
     return text or fallback
 
 
+def cap_clock(session: Any, budget: str | None) -> None:
+  """Makes session.time_left() report at most `budget` seconds from now."""
+  if not budget:
+    return
+  end = time.monotonic() + float(budget)
+  orig = session.time_left
+  def left():
+    base = orig()
+    mine = end - time.monotonic()
+    return mine if base is None else min(base, mine)
+  session.time_left = left
+
+
 async def solve(session: taskbridge.Session) -> str:
   if os.environ.get("PLE_MODE") == "single":
-    # ablation baseline: the unmodified reference agent loop on the same model
+    # ablation baseline: the reference agent loop on the same model. PLE_BUDGET_SEC caps its clock too, so a paired
+    # test gives both arms the same time (Dec 9: the plain arm had 6 h and ours 3 h).
+    cap_clock(session, os.environ.get("PLE_BUDGET_SEC"))
     return await serve.Agent(session).run()
   pipeline = Pipeline(session)
   try:
