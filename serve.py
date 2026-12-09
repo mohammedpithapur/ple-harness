@@ -1263,6 +1263,15 @@ class Agent:
             continue
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
+        # r5 data-center/cooling: a run of empty turns (~10 min each, no tool call) after the model had read large
+        # files whole; the second in a row now shrinks the context before asking again
+        await self.session.log(f"empty turn {nudges} (finish {reply.finish})")
+        if nudges >= 2:
+          try:
+            if await self.compact():
+              await self.session.log("empty turns: context compacted")
+          except Exception:  # pylint: disable=broad-except
+            pass
         self.messages.append({
             "role": "user",
             "content": (
