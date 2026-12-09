@@ -870,16 +870,22 @@ if not roots:
                 roots.append(dp)
                 dns[:] = []
 WANT = ("requirement", "clause", "section", "source", "document")
+def tables(name, data):
+    n = name.lower()
+    if n.endswith((".xlsx", ".xlsm")):
+        try:
+            import openpyxl
+            wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+            for ws in wb.worksheets:  # r6: a register sheet inside a multi-sheet workbook was missed
+                yield name + "::" + ws.title, [["" if c is None else str(c) for c in r] for r in ws.iter_rows(values_only=True)]
+        except Exception:
+            return
+    else:
+        yield name, list(rows(name, data))
 def rows(name, data):
     n = name.lower()
     try:
-        if n.endswith((".xlsx", ".xlsm")):
-            import openpyxl
-            wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-            for ws in wb.worksheets:
-                for r in ws.iter_rows(values_only=True):
-                    yield ["" if c is None else str(c) for c in r]
-        elif n.endswith((".csv", ".tsv")):
+        if n.endswith((".csv", ".tsv")):
             yield from csv.reader(io.StringIO(data.decode("utf-8", "replace")), delimiter="\t" if n.endswith(".tsv") else ",")
         elif n.endswith((".md", ".txt", ".json")):
             for line in data.decode("utf-8", "replace").splitlines():
@@ -887,13 +893,14 @@ def rows(name, data):
     except Exception:
         return
 def consider(name, data):
-    rs = list(rows(name, data))[:3000]
-    head = " ".join(" ".join(r) for r in rs[:3]).lower()
-    named = any(k in os.path.basename(name).lower() for k in ("register", "constraint"))
-    if named or ("requirement" in head and sum(k in head for k in WANT) >= 2):
-        print(f"### {name} ({len(rs)} rows)")
-        for r in rs:
-            print(" | ".join(r))
+    for label, rs in tables(name, data):
+        rs = rs[:3000]
+        head = " ".join(" ".join(r) for r in rs[:5]).lower()
+        named = any(k in os.path.basename(label).lower() for k in ("register", "constraint", "requirement"))
+        if named or ("requirement" in head and sum(k in head for k in WANT) >= 2):
+            print(f"### {label} ({len(rs)} rows)")
+            for r in rs:
+                print(" | ".join(r))
 n = 0
 for root in roots:
     for dp, _, fns in os.walk(root):

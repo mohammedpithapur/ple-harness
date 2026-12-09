@@ -1032,3 +1032,18 @@ def test_regfind_reads_register_inside_zip(tmp_path):
   assert "constraints.csv" in r.stdout and "150 psi" in r.stdout and "no table here" not in r.stdout
   gaps = harness.register_gaps("spec.md:\n  [3.1] P <= 150 psi\n  [4.2] Flow at least 40 gpm", r.stdout)
   assert gaps == ["spec.md [4.2] Flow at least 40 gpm"]
+
+
+def test_regfind_register_sheet_in_workbook(tmp_path):
+  import json, subprocess, sys, openpyxl, harness
+  out = tmp_path / "output"
+  out.mkdir()
+  wb = openpyxl.Workbook()
+  wb.active.title = "Summary"
+  wb.active.append(["Item", "Total"])
+  ws = wb.create_sheet("Constraint Register")
+  ws.append(["ID", "Source", "Clause", "Requirement", "Value"])
+  ws.append(["H1", "spec.md", "3.1", "Pressure", "150 psi"])
+  wb.save(out / "calc.xlsx")
+  r = subprocess.run([sys.executable, "-c", harness.REGFIND, json.dumps([str(out)])], capture_output=True, text=True)
+  assert "calc.xlsx::Constraint Register" in r.stdout and "150 psi" in r.stdout and "Summary" not in r.stdout
