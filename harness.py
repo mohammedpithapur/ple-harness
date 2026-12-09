@@ -76,7 +76,10 @@ THIN_GATE_FRAC = 0.15  # share of the budget kept for them (thinsmoke: a fixed 1
 THIN_GATE_CAP = 2700
 THIN_GATE_MAX = 8  # PLE_GATEMORE: rounds while the defects keep changing (r3 data-hall: 54946 -> 2 clashes at round 3)
 EARLYGAP_SHARE = 0.4
-HARDBIND_ROUNDS = 3  # PLE_HARDBIND: bind / check / fix rounds after the gate  # share of the budget still left for the register-gap round to run
+HARDBIND_ROUNDS = 3
+CHECK_SEC = 1200.0  # most time one independent checker gets
+CHECK_SHARE = 0.06  # of the budget, per checker
+CHECK_FIX_SEC = 900.0  # the builder's round on the findings  # PLE_HARDBIND: bind / check / fix rounds after the gate  # share of the budget still left for the register-gap round to run
 
 
 def new_requirements(brief: str, later: str, cap: int = 40) -> str:
@@ -155,6 +158,83 @@ def net_defects(out: str) -> list[str]:
     probs.append("[CHECK] network extents (compare with the service entry and rack rows on the drawings): "
                  + "; ".join(i[:200] for i in info[:6]))
   return probs
+
+
+CHECK_SYSTEM = """You are an independent reviewer of an engineering deliverable package. You did not make it, and you
+must not trust it. You see only the task text and the files. Your job is to find what the grader will fail, before
+it does. Do not edit, create or delete any deliverable: read, compute in scratch files under {work}/checks/, and
+report. Be concrete: every finding names the source (document + clause, or file + cell/field) and the evidence
+(numbers, quotes). Report only real defects you can show; no style comments, no praise. End your work with ONLY a
+JSON list (no prose around it) of at most 12 findings, most severe first:
+[{"issue": "...", "where": "deliverable file and location", "source": "task document and clause", "evidence":
+"numbers or quote", "fix": "what the builder must change"}]
+An empty list [] means you found nothing you can show."""
+
+CHECK_ROLES = {
+    # forensics Dec 9: ~117 failed hard families were never registered (recall < 0.8 on seismic, wind, mv, div26, eor)
+    "requirements": (
+        "ROLE: requirements auditor. Read the task text and every task document yourself and list each requirement"
+        " that uses mandatory language (shall, must, required, not to exceed, at least, minimum, maximum, limit) or"
+        " sets a number the design must meet. Then open the deliverables, including the constraint/requirements"
+        " register if there is one, and report each such requirement that is (a) missing from the register, or (b)"
+        " registered but not visibly addressed or met in the deliverable. Prefer hard limits (safety, code, capacity,"
+        " clearance, schedule, budget caps) over preferences."),
+    # forensics Dec 9: 23+16 reported values disagreed with the grader's recompute (heat 2,985 vs 15,453 kgal)
+    "recompute": (
+        "ROLE: recompute checker. Pick the 5-8 headline quantities the deliverables report against a limit or as the"
+        " answer (totals, peaks, capacities, costs, sizes, ratios). For each, recompute it yourself from the task's"
+        " input data with a short Python script in {work}/checks/, using the definitions and units the task"
+        " documents give, without reading the builder's scripts or notes. Report every quantity where your value"
+        " differs from the reported one by more than 2%, or where a limit check passes with your value but fails"
+        " with the reported one (or the reverse), and any capacity that passes its limit by less than 3%. Say which"
+        " definition or unit explains the difference when you can."),
+    # forensics Dec 9: required/forbidden statements and unstated determinations (div26, landscape, spillway)
+    "statements": (
+        "ROLE: statement reviewer. List every determination, conclusion, confirmation or statement the task text"
+        " asks the deliverables to make (including 'state whether', 'confirm', 'identify', 'note if absent', items to"
+        " update in a tracker), and every word, product, method or clause the task documents forbid or require in"
+        " the text. Report each required statement that is missing, hedged, or not explicit (for example a missing"
+        " 'the record contains no X' line), each forbidden item present, and each requested update not made."),
+}
+
+
+def checker_reserve(total: float) -> float:
+  """Time kept after the work step for PLE_CHECKERS: each checker's share plus one fix round."""
+  roles = [r for r in os.environ.get("PLE_CHECKERS", "").split(",") if r.strip() in CHECK_ROLES]
+  if not roles:
+    return 0.0
+  return len(roles) * min(CHECK_SEC, max(300.0, CHECK_SHARE * total)) + CHECK_FIX_SEC
+
+
+def parse_findings(answer: str) -> list[dict]:
+  """The JSON list at the end of a checker's answer (empty when it has none or it does not parse)."""
+  text = answer or ""
+  end = text.rfind("]")
+  start = text.rfind("[", 0, end + 1)
+  while start != -1:
+    try:
+      data = json.loads(text[start:end + 1])
+      if isinstance(data, list):
+        return [d for d in data if isinstance(d, dict) and d.get("issue")][:12]
+    except ValueError:
+      pass
+    start = text.rfind("[", 0, start)
+  return []
+
+
+def findings_message(found: dict[str, list[dict]]) -> str:
+  """The builder's message from the independent checkers."""
+  lines = []
+  for role, items in found.items():
+    for f in items:
+      lines.append(f"- [{role}] {f.get('issue', '')[:300]} | where: {str(f.get('where', ''))[:160]} | source: "
+                   f"{str(f.get('source', ''))[:160]} | evidence: {str(f.get('evidence', ''))[:300]} | fix: "
+                   f"{str(f.get('fix', ''))[:200]}")
+  return ("independent reviewers who did not see your work or reasoning checked the deliverables against the task"
+          " documents. They can be wrong: for each finding, open the source and the deliverable and decide. Fix every"
+          " finding that is right (the design or calculation itself, then every deliverable that reports it, and the"
+          " register), and leave a one-line note in your final message for each one you reject and why:\n"
+          + "\n".join(lines))
 
 
 def gate_progress(n: int, before: list[str] | None, now: list[str]) -> bool:
@@ -2921,7 +3001,7 @@ class Pipeline:
       self.on_agent = lambda agent: setattr(agent, "inject", lambda: self.flood_note(brief_reqs))
     self.summary = await self.phase(
         "work", serve.SYSTEM + THIN_NOTE, user,
-        self.end - FINAL_SEC - thin_gate_reserve(self.total),
+        self.end - FINAL_SEC - thin_gate_reserve(self.total) - checker_reserve(self.total),
         complete=self.thin_check if flag("PLE_EARLYGATE") else self.files_complete, milestone=0.25,
     )
     if self.fatal:
@@ -2943,6 +3023,9 @@ class Pipeline:
         break
       last = resumed
       self.summary = resumed or self.summary
+    if os.environ.get("PLE_CHECKERS"):
+      await self.checker_round([r.strip() for r in os.environ["PLE_CHECKERS"].split(",") if r.strip() in CHECK_ROLES],
+                               claim)
     if flag("PLE_HARDBIND"):
       await self.hard_bind_round(claim)
       problems = await self.gate()  # design changes in the bind rounds must not break the format gate
@@ -2960,6 +3043,42 @@ class Pipeline:
       await self.flood_register("final")
     await self.sync_archives()
     return await self.final()
+
+  async def checker_round(self, roles: list[str], claim: str) -> None:
+    """PLE_CHECKERS=requirements,recompute,statements: each role runs as a fresh read-only conversation that sees
+    only the task and the files (never the builder's reasoning), returns JSON findings; the builder then fixes them
+    in its own conversation, and the format gate runs again."""
+    if not roles:
+      return
+    builder = self.last
+    found: dict[str, list[dict]] = {}
+    share = min(CHECK_SEC, max(300.0, CHECK_SHARE * self.total))
+    for role in roles:
+      if self.left() < share + MIN_ROUND_SEC:
+        await self.log(f"checker {role}: skipped, {int(self.left() / 60)} min left")
+        break
+      paths = "\n".join(self.paths) or "(see the task text)"
+      user = (self.task() + section("DELIVERABLES TO REVIEW", paths)
+              + section("YOUR ROLE", CHECK_ROLES[role].replace("{work}", WORK)))
+      t0 = time.monotonic()
+      answer = await self.phase(f"check-{role}", CHECK_SYSTEM, user, time.monotonic() + share, read_only=True)
+      found[role] = parse_findings(answer)
+      await self.log(f"checker {role}: {len(found[role])} finding(s) in {int((time.monotonic() - t0) / 60)} min:"
+                     f" {[f.get('issue', '')[:80] for f in found[role][:4]]}")
+    self.last = builder  # the builder's conversation, not the last checker's
+    if not any(found.values()):
+      return
+    resumed = await self.resume_in_context("work-checks", 0, findings_message(found), self.end - FINAL_SEC)
+    if resumed is None:
+      await self.log("checker: no builder conversation to resume")
+      return
+    self.summary = resumed or self.summary
+    problems = await self.gate()
+    await self.log(f"checker gate: {len(problems)} defect(s): {problems[:4]}")
+    if problems and self.left() > MIN_ROUND_SEC / 2:
+      resumed = await self.resume_in_context(
+          "work-gate", THIN_GATE_ROUNDS + 2, thin_gate_message(problems, None, claim), self.end - FINAL_SEC)
+      self.summary = resumed or self.summary
 
   async def hard_bind_round(self, claim: str) -> None:
     """PLE_HARDBIND: every HARD register row is bound by the model to one place in a deliverable plus a comparison;

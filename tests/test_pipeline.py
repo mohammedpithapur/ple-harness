@@ -1144,3 +1144,51 @@ def test_cap_clock_limits_time_left():
   assert 10790 < s.time_left() <= 10800
   t = S(); harness.cap_clock(t, None)
   assert t.time_left() == 21600.0
+
+
+def test_parse_findings_and_message():
+  import harness
+  ans = ('Checked heat makeup.\n[{"issue": "annual makeup water under-computed", "where": "lcc.xlsx Summary!C9",'
+         ' "source": "spec 3.2", "evidence": "2985 vs 15453 kgal", "fix": "use evaporation+drift+blowdown"},'
+         ' {"note": "no issue key"}]')
+  f = harness.parse_findings(ans)
+  assert len(f) == 1 and "15453" in f[0]["evidence"]
+  assert harness.parse_findings("nothing to report []") == []
+  assert harness.parse_findings("no json at all") == []
+  msg = harness.findings_message({"recompute": f})
+  assert "[recompute] annual makeup water" in msg and "did not see your work" in msg
+
+
+def test_checker_reserve(monkeypatch):
+  import harness
+  monkeypatch.delenv("PLE_CHECKERS", raising=False)
+  assert harness.checker_reserve(10800) == 0
+  monkeypatch.setenv("PLE_CHECKERS", "requirements,recompute,bogus")
+  assert harness.checker_reserve(10800) == 2 * 648 + harness.CHECK_FIX_SEC
+  monkeypatch.setenv("PLE_CHECKERS", "statements")
+  assert harness.checker_reserve(21600) == 1200 + harness.CHECK_FIX_SEC
+
+
+def test_checker_round_keeps_builder_conversation(monkeypatch):
+  import asyncio, time, harness
+  monkeypatch.setenv("PLE_CHECKERS", "recompute")
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.total, p.paths, p.summary, p.end = 10800.0, ["/o/lcc.xlsx"], "done", time.monotonic() + 9000
+  p.fatal = None
+  builder = ("BUILDER", None)
+  p.last = builder
+  logs, seen = [], {}
+  async def log(t): logs.append(t)
+  async def phase(name, system, user, deadline, read_only=False, **k):
+    seen["user"], seen["ro"] = user, read_only
+    p.last = ("CHECKER", None)
+    return '[{"issue": "x wrong", "where": "a", "source": "b", "evidence": "c", "fix": "d"}]'
+  async def resume(name, n, gap, deadline):
+    seen["resumed_on"] = p.last; seen["gap"] = gap
+    return "fixed"
+  async def gate(): return []
+  p.log, p.phase, p.resume_in_context, p.gate = log, phase, resume, gate
+  p.session = type("S", (), {"instruction": "Size the tower."})()
+  asyncio.run(p.checker_round(["recompute"], "done"))
+  assert seen["ro"] is True and "/o/lcc.xlsx" in seen["user"] and "recompute checker" in seen["user"]
+  assert seen["resumed_on"] == builder and "[recompute] x wrong" in seen["gap"] and p.summary == "fixed"
