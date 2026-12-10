@@ -3006,11 +3006,11 @@ class Pipeline:
     if plain:  # exactly the plain loop's prompt and no mid-run checks; the harness only acts after it finishes
       self.summary = await self.phase(
           "work", serve.SYSTEM, self.session.instruction,
-          self.end - FINAL_SEC - thin_gate_reserve(self.total) - checker_reserve(self.total))
+          self.end - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0) - checker_reserve(self.total))
     else:
       self.summary = await self.phase(
           "work", serve.SYSTEM + THIN_NOTE, user,
-          self.end - FINAL_SEC - thin_gate_reserve(self.total) - checker_reserve(self.total),
+          self.end - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0) - checker_reserve(self.total),
           complete=self.thin_check if flag("PLE_EARLYGATE") else self.files_complete, milestone=0.25,
       )
     if self.fatal:
