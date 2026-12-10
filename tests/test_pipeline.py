@@ -1223,3 +1223,23 @@ def test_check_system_survives_format():
   import harness
   text = harness.CHECK_SYSTEM.replace("{work}", "/tmp/w").format(workdir="/w", mcp="", minutes=10)
   assert '[{"issue": "..."' in text and "/tmp/w/checks/" in text
+
+
+def test_thingate_off_skips_gate_rounds(monkeypatch):
+  import asyncio, time, harness, serve
+  monkeypatch.setenv("PLE_THIN", "1"); monkeypatch.setenv("PLE_PLAINSTART", "1"); monkeypatch.setenv("PLE_REGFLOOD", "0")
+  monkeypatch.setenv("PLE_THINGATE", "0")
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.session = type("S", (), {"instruction": "Do it."})()
+  p.total, p.end, p.fatal, p.paths, p.summary = 10800.0, time.monotonic() + 10000, None, [], ""
+  p.flood_started, p.on_agent, p.flood_extra, p.last = False, None, "", None
+  gates = []
+  async def nothing(*a, **k): return None
+  async def phase(*a, **k): return "done"
+  async def gate(): gates.append(1); return ["[HARD] x"]
+  async def final(): return "final"
+  p.apply_deliverables = lambda c: None
+  p.register_files = lambda: []
+  p.log, p.phase, p.gate, p.final, p.sync_archives = nothing, phase, gate, final, nothing
+  monkeypatch.setattr(harness.contract, "compile_contract", lambda s: [])
+  assert asyncio.run(p.run_thin()) == "final" and gates == []

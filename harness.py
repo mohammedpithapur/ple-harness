@@ -3017,6 +3017,8 @@ class Pipeline:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
     claim, last, before = self.summary or "", None, None
     rounds = THIN_GATE_MAX if flag("PLE_GATEMORE") else THIN_GATE_ROUNDS
+    if not flag("PLE_THINGATE"):  # r11: the end gate added nothing on top of the plain loop; test checkers alone
+      rounds = 0
     for n in range(rounds):
       problems = await self.gate()
       await self.log(f"thin gate {n + 1}: {len(problems)} defect(s): {problems[:6]}")
