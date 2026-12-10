@@ -206,6 +206,140 @@ def checker_reserve(total: float) -> float:
   return len(roles) * min(CHECK_SEC, max(300.0, CHECK_SHARE * total)) + CHECK_FIX_SEC
 
 
+SPEC_SEC = 1800.0  # most time the parallel spec reader gets
+SPEC_SHARE = 0.2  # of the budget
+CLOSE_ROUNDS = 2  # code-checked closure rounds after the work step
+CLOSE_SHARE = 0.15  # of the budget kept for them
+CLOSE_CAP = 2400.0
+SPEC_KINDS = ("max", "min", "range", "equals", "required_text", "forbidden_text", "choice")
+
+SPEC_SYSTEM = """You are a requirements engineer. Another engineer is building the deliverables for the task below
+right now; you will never see their work. Read the task text and every task document yourself (use the tools; for
+PDFs and spreadsheets write short Python scripts under {work}/spec/) and list the HARD requirements the
+deliverables will be graded against: limits the design must meet (shall, must, not to exceed, at least, minimum,
+maximum, limit, capacity, clearance, budget or schedule caps), required determinations or statements, forbidden
+products, methods or words, and required choices. Use only the current revision of each document; skip superseded
+ones and say so in "source". Do not write any file outside {work}/spec/. Keep your list so far in
+{work}/spec/list.json (the same JSON format, rewritten as you go), so it survives if your time runs out. End with ONLY
+a JSON list (no prose
+around it) of at most 40 items, most consequential first:
+[{{"id": "R1", "source": "document + clause/table", "text": "the requirement in a few words", "kind": one of
+"max", "min", "range", "equals", "required_text", "forbidden_text", "choice", "limit": the number for max/min/equals,
+[lo, hi] for range, a short regex (case-insensitive) for required_text/forbidden_text, the allowed options for
+choice, "unit": "...", "applies_to": "which quantity or item of the deliverables it governs"}}]"""
+
+
+def spec_reserve(total: float) -> float:
+  """Time kept after the work step for the PLE_SPECLIST closure rounds."""
+  return min(CLOSE_CAP, CLOSE_SHARE * total) if flag("PLE_SPECLIST") else 0.0
+
+
+def parse_spec(answer: str) -> list[dict]:
+  """The spec reader's JSON list, cleaned: known kinds only, numeric limits for numeric kinds, ids unique."""
+  out, seen = [], set()
+  for d in parse_json_list(answer):
+    kind = str(d.get("kind", "")).strip().lower()
+    if kind not in SPEC_KINDS or not d.get("text"):
+      continue
+    lim = d.get("limit")
+    if kind in ("max", "min", "equals"):
+      lim = to_number(lim)
+      if lim is None:
+        continue
+    elif kind == "range":
+      if not (isinstance(lim, list) and len(lim) == 2 and None not in [to_number(x) for x in lim]):
+        continue
+      lim = [to_number(x) for x in lim]
+    elif kind in ("required_text", "forbidden_text"):
+      if not isinstance(lim, str) or not lim.strip():
+        continue
+      try:
+        re.compile(lim)
+      except re.error:
+        lim = re.escape(lim)
+    rid = str(d.get("id") or f"R{len(out) + 1}")
+    if rid in seen:
+      rid = f"{rid}.{len(out) + 1}"
+    seen.add(rid)
+    out.append({"id": rid, "source": str(d.get("source", ""))[:160], "text": str(d["text"])[:240], "kind": kind,
+                "limit": lim, "unit": str(d.get("unit", ""))[:20], "applies_to": str(d.get("applies_to", ""))[:160]})
+  return out[:40]
+
+
+def to_number(x: Any) -> float | None:
+  if isinstance(x, bool):
+    return None
+  if isinstance(x, (int, float)):
+    return float(x)
+  m = re.search(r"[-+]?\d[\d,]*\.?\d*(?:[eE][-+]?\d+)?", str(x or ""))
+  return float(m.group(0).replace(",", "")) if m else None
+
+
+def spec_line(r: dict) -> str:
+  lim = r["limit"]
+  rule = {"max": f"<= {lim:g}", "min": f">= {lim:g}", "equals": f"== {lim:g}"}.get(r["kind"]) if isinstance(
+      lim, float) else None
+  if rule is None:
+    rule = (f"in [{lim[0]:g}, {lim[1]:g}]" if r["kind"] == "range" else
+            f"text must match /{lim}/" if r["kind"] == "required_text" else
+            f"text must not match /{lim}/" if r["kind"] == "forbidden_text" else f"one of {lim}")
+  return f'{r["id"]} | {r["text"]} | {rule} {r["unit"]} | governs: {r["applies_to"]} | source: {r["source"]}'
+
+
+SPEC_OPS = {"max": "<=", "min": ">=", "equals": "==", "range": "range", "required_text": "present",
+            "forbidden_text": "absent"}
+
+
+def closure_bindings(spec: list[dict], binds: list[dict]) -> tuple[list[dict], list[str]]:
+  """The builder's bindings with the op and limit taken from the independent spec list (the builder chooses only
+  where the governing value is), and the spec rows that no binding covers. 'choice' rows are not code-checked."""
+  by_id = {str(b.get("id")): b for b in binds if isinstance(b, dict) and b.get("file")}
+  merged, unbound = [], []
+  for r in spec:
+    if r["kind"] == "choice":
+      continue
+    b = by_id.get(r["id"])
+    if b is None:
+      unbound.append(r["id"])
+      continue
+    merged.append({**b, "op": SPEC_OPS[r["kind"]], "limit": r["limit"]})
+  return merged, unbound
+
+
+def closure_defects(spec: list[dict], results: list[dict], unbound: list[str], binds: list[dict]) -> list[str]:
+  by_id = {r["id"]: r for r in spec}
+  where = {str(b.get("id")): f'{b.get("file", "?")} {b.get("where", "")}'.strip() for b in binds}
+  probs = []
+  for res in results:
+    r = by_id.get(str(res.get("id")))
+    if r is None or res.get("status") == "ok":
+      continue
+    if res.get("status") == "fail":
+      probs.append(f'[HARD] {r["id"]} fails: {res.get("detail")} at {where.get(r["id"], "?")} -- {spec_line(r)}.'
+                   " Change the design until it holds, then every deliverable and register row that reports it")
+    else:
+      probs.append(f'[HARD] {r["id"]}: {res.get("status")}: {res.get("detail")} at {where.get(r["id"], "?")}'
+                   f" -- {spec_line(r)}")
+  probs += [f"[HARD] {i} has no binding: {spec_line(by_id[i])}" for i in unbound if i in by_id]
+  return probs
+
+
+def parse_json_list(answer: str) -> list[dict]:
+  """The last JSON list of objects in an answer (empty when none parses)."""
+  text = answer or ""
+  end = text.rfind("]")
+  start = text.rfind("[", 0, end + 1)
+  while start != -1:
+    try:
+      data = json.loads(text[start:end + 1])
+      if isinstance(data, list):
+        return [d for d in data if isinstance(d, dict)]
+    except ValueError:
+      pass
+    start = text.rfind("[", 0, start)
+  return []
+
+
 def parse_findings(answer: str) -> list[dict]:
   """The JSON list at the end of a checker's answer (empty when it has none or it does not parse)."""
   text = answer or ""
@@ -1116,6 +1250,28 @@ def value(b):
     if not m:
         raise ValueError(f"pattern {w!r} not found")
     return m.group(1) if m.groups() else m.group(0)
+def alltext(b):
+    # present/absent: the whole file's text (every cell of a workbook, every member of a zip unless one is named)
+    f = b["file"]
+    low = f.lower().split("::")[-1]
+    if low.endswith(".zip") and "::" not in f:
+        with zipfile.ZipFile(f) as z:
+            return "\n".join(alltext({"file": f"{f}::{n}"}) for n in z.namelist() if not n.endswith("/"))
+    data = blob(f)
+    if low.endswith((".xlsx", ".xlsm")):
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+        return "\n".join(str(c) for ws in wb.worksheets for row in ws.iter_rows(values_only=True) for c in row if c is not None)
+    if low.endswith(".docx"):
+        z = zipfile.ZipFile(io.BytesIO(data))
+        return re.sub(r"<[^>]+>", " ", z.read("word/document.xml").decode("utf-8", "replace"))
+    if low.endswith(".pdf"):
+        try:
+            import pypdf
+            return "\n".join(p.extract_text() or "" for p in pypdf.PdfReader(io.BytesIO(data)).pages)
+        except Exception as e:
+            raise ValueError(f"pdf text unreadable ({e})")
+    return data.decode("utf-8", "replace")
 out = []
 try:
     binds = json.load(open(sys.argv[1]))
@@ -1123,6 +1279,16 @@ except Exception as e:
     print(json.dumps([{"id": "*", "status": "unreadable", "detail": str(e)[:200]}])); sys.exit()
 for b in binds if isinstance(binds, list) else []:
     r = {"id": b.get("id"), "status": "ok", "detail": ""}
+    if str(b.get("op")) in ("present", "absent"):
+        try:
+            hit = re.search(str(b.get("limit")), alltext(b), re.I | re.S)
+            if (hit is None) == (b["op"] == "present"):
+                r.update(status="fail", detail=("required text /%s/ not found" % b.get("limit")) if b["op"] == "present"
+                         else "forbidden text found: %r" % hit.group(0)[:80])
+        except Exception as e:
+            r.update(status="unreadable", detail=str(e)[:200])
+        out.append(r)
+        continue
     try:
         v, lim, op = num(value(b)), b.get("limit"), str(b.get("op", "<=")).strip()
         if v is None:
@@ -1698,6 +1864,8 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
 #                   turns when no values had been computed)
 OFF_BY_DEFAULT = {
+    # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
+    "PLE_SPECLIST",
     # hypothesis from frame (full2: 1.6% and 4% shortfalls on the grader's recomputation); A/B first
     # mid-run note with requirements the background scan found later (Dec 8); on in r3 via EXTRA_ENV
     "PLE_FLOODNOTE",
@@ -1802,6 +1970,9 @@ class Pipeline:
     self.flood_alive = True
     self.flood_extra = ""  # requirement lines the floodnote sent
     self.on_agent: Any = None  # called with the next phase's agent before it runs
+    self.spec_task: Any = None  # PLE_SPECLIST: the parallel spec reader
+    self.spec_reqs: list[dict] = []
+    self.spec_sent = False
     self.best_bytes = None  # deliverable bytes of the 'best' snapshot (keep_best)  # PLE_REGFLOOD's wide scan is in {WORK}/flood
     self.checks_written = False  # checks.py written from the register before the build
     self.best_defects: int | None = None  # fewest defects seen (keep_best)
@@ -3003,19 +3174,26 @@ class Pipeline:
                        brief_reqs) if brief_reqs else ""))
     if self.flood_started and flag("PLE_FLOODNOTE"):
       self.on_agent = lambda agent: setattr(agent, "inject", lambda: self.flood_note(brief_reqs))
+    if flag("PLE_SPECLIST"):
+      self.spec_task = asyncio.create_task(self.spec_reader())
+      self.on_agent = lambda agent: setattr(agent, "inject", self.spec_note)
     if plain:  # exactly the plain loop's prompt and no mid-run checks; the harness only acts after it finishes
       self.summary = await self.phase(
           "work", serve.SYSTEM, self.session.instruction,
-          self.end - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0) - checker_reserve(self.total))
+          self.end - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0) - checker_reserve(self.total)
+          - spec_reserve(self.total))
     else:
       self.summary = await self.phase(
           "work", serve.SYSTEM + THIN_NOTE, user,
-          self.end - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0) - checker_reserve(self.total),
+          self.end - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0) - checker_reserve(self.total)
+          - spec_reserve(self.total),
           complete=self.thin_check if flag("PLE_EARLYGATE") else self.files_complete, milestone=0.25,
       )
     if self.fatal:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
     claim, last, before = self.summary or "", None, None
+    if flag("PLE_SPECLIST"):  # before the gate, so the format gate still runs after any design change
+      await self.closure_round(claim)
     rounds = THIN_GATE_MAX if flag("PLE_GATEMORE") else THIN_GATE_ROUNDS
     if not flag("PLE_THINGATE"):  # r11: the end gate added nothing on top of the plain loop; test checkers alone
       rounds = 0
@@ -3089,6 +3267,116 @@ class Pipeline:
     if problems and self.left() > MIN_ROUND_SEC / 2:
       resumed = await self.resume_in_context(
           "work-gate", THIN_GATE_ROUNDS + 2, thin_gate_message(problems, None, claim), self.end - FINAL_SEC)
+      self.summary = resumed or self.summary
+
+  async def spec_reader(self) -> None:
+    """PLE_SPECLIST: a fresh read-only conversation, running at the same time as the work step, that lists the hard
+    requirements from the task documents without seeing the builder's work (forensics Dec 9: ~117 hard families
+    never registered, ~85 numeric limits violated; HARDBIND only checked the builder's own register)."""
+    deadline = min(self.start + min(SPEC_SEC, SPEC_SHARE * self.total), self.end - FINAL_SEC)
+    phase = PhaseSession(self.session, deadline)
+    try:
+      await self.session.exec(f"mkdir -p {WORK}/spec", 30)
+      agent = serve.Agent(phase, system=SPEC_SYSTEM.replace("{work}", WORK).replace("{{", "{").replace("}}", "}"),
+                          user=self.task(), read_only=True, trace=f"{WORK}/transcript.log|spec")
+      t0 = time.monotonic()
+      await self.log(f"spec: start, {int((deadline - t0) / 60)} min, in parallel with the work step")
+      answer = await agent.run()
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.log(f"spec: failed: {type(exc).__name__}: {str(exc)[:200]}")
+      answer = phase.final_message
+    self.spec_reqs = parse_spec(answer or phase.final_message)
+    if not self.spec_reqs:  # out of time before the final answer: the list it kept as it went
+      try:
+        self.spec_reqs = parse_spec((await self.session.exec(f"cat {WORK}/spec/list.json 2>/dev/null", 30)).get("output") or "")
+      except Exception:  # pylint: disable=broad-except
+        pass
+    kinds = {}
+    for r in self.spec_reqs:
+      kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+    await self.log(f"spec: {len(self.spec_reqs)} requirement(s) {kinds}")
+    try:
+      await self.session.exec(f"cat > {WORK}/spec/requirements.json <<'EOF_SPEC'\n{json.dumps(self.spec_reqs, indent=1)}\nEOF_SPEC", 30)
+    except Exception:  # pylint: disable=broad-except
+      pass
+
+  async def spec_note(self) -> str | None:
+    """Sent once into the running work step when the spec reader is done (None while it still runs)."""
+    if self.spec_task is None:
+      return ""
+    if not self.spec_task.done():
+      return None
+    self.spec_sent = True
+    if not self.spec_reqs:
+      return ""
+    await self.log(f"spec: note sent ({len(self.spec_reqs)} lines)")
+    return ("[An independent engineer who has not seen your work read the task documents and listed these hard"
+            " requirements. Check each against its source. Every one that applies must be in your register (if the"
+            " task asks for one) and met by the design, and the deliverables must show it; the harness will check"
+            " the numeric and text ones with code before you finish:\n"
+            + "\n".join(spec_line(r) for r in self.spec_reqs) + "]")
+
+  async def closure_round(self, claim: str) -> None:
+    """PLE_SPECLIST: the builder binds each spec requirement to where its governing value (or text) is in the
+    deliverables; code reads it and compares with the spec's own limit (never the builder's); failures go back to
+    the builder's conversation."""
+    if self.spec_task is not None and not self.spec_task.done():
+      try:
+        await asyncio.wait_for(asyncio.shield(self.spec_task), max(1.0, min(300.0, self.left() - spec_reserve(self.total) / 2)))
+      except Exception:  # pylint: disable=broad-except
+        await self.log("closure: spec reader not finished, skipped")
+        return
+    spec = self.spec_reqs
+    if not spec:
+      await self.log("closure: no spec requirements")
+      return
+    path = f"{WORK}/closure_bindings.json"
+    checked = f"{WORK}/closure_checked.json"
+    before = None
+    for n in range(CLOSE_ROUNDS + 1):
+      try:
+        raw = (await self.session.exec(f"cat {path} 2>/dev/null", 30)).get("output") or "[]"
+        binds = json.loads(raw)
+        binds = binds if isinstance(binds, list) else []
+      except Exception:  # pylint: disable=broad-except
+        binds = []
+      merged, unbound = closure_bindings(spec, binds)
+      res = []
+      if merged:
+        try:
+          await self.session.exec(f"cat > {checked} <<'EOF_CL'\n{json.dumps(merged)}\nEOF_CL", 30)
+          res = json.loads((await self.session.exec(
+              f"cd {self.workdir()} && python3 -c {shlex.quote(BINDCHECK)} {checked}", 180)).get("output") or "[]")
+        except Exception:  # pylint: disable=broad-except
+          res = []
+      probs = closure_defects(spec, res, unbound if n else [], binds)
+      ok = sum(1 for r in res if r.get("status") == "ok")
+      await self.log(f"closure {n}: {len(spec)} spec rows, {len(merged)} bound, {ok} pass, {len(probs)} defect(s):"
+                     f" {probs[:3]}")
+      if n == CLOSE_ROUNDS or self.left() < MIN_ROUND_SEC / 2 or (n and not probs):
+        return
+      if n and before is not None and probs == before:
+        await self.log("closure: no change since the last round, stopping")
+        return
+      before = probs
+      if n == 0:
+        msg = ("before you finish, the harness checks the independent requirement list with code. Write " + path
+               + ": a JSON list with one object per requirement below (skip only 'choice' rows and rows that truly do"
+               ' not apply, and say which in your final message): {"id": the requirement id, "file": the deliverable'
+               ' path (zip member as "path.zip::member"), "where": the cell ("Sheet!B14") for xlsx, "key|column" for'
+               " csv, a dotted key for json, or a regex with one group for text; for text rows the file whose text"
+               ' must (or must not) contain it}. The value at "where" must be the governing design value (the worst'
+               " case), not a restated limit. The harness uses the limit in the list, not yours. Then fix the design"
+               " wherever a check fails.\nRequirements:\n" + "\n".join(spec_line(r) for r in spec)
+               + ("\nDefects now:\n" + "\n".join(probs[:20]) if probs else ""))
+      else:
+        msg = ("the harness re-checked your bindings against the independent requirement list. Fix the design (not"
+               " the binding) where a value fails; rebind where a location is wrong. Defects:\n" + "\n".join(probs[:20]))
+      resumed = await self.resume_in_context("work-closure", n, msg, self.end - FINAL_SEC - thin_gate_reserve(self.total) / 2
+                                             if flag("PLE_THINGATE") else self.end - FINAL_SEC)
+      if resumed is None:
+        await self.log("closure: no builder conversation to resume")
+        return
       self.summary = resumed or self.summary
 
   async def hard_bind_round(self, claim: str) -> None:

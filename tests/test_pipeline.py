@@ -1243,3 +1243,141 @@ def test_thingate_off_skips_gate_rounds(monkeypatch):
   p.log, p.phase, p.gate, p.final, p.sync_archives = nothing, phase, gate, final, nothing
   monkeypatch.setattr(harness.contract, "compile_contract", lambda s: [])
   assert asyncio.run(p.run_thin()) == "final" and gates == []
+
+
+def test_parse_spec_cleans_list():
+  import harness
+  ans = 'notes...\n' + json.dumps([
+      {"id": "R1", "source": "Spec 3.2", "text": "flush velocity", "kind": "min", "limit": "4.0 ft/s", "unit": "ft/s"},
+      {"id": "R2", "text": "sewer cap", "kind": "max", "limit": "500,000", "unit": "gal"},
+      {"id": "R3", "text": "no PVC", "kind": "forbidden_text", "limit": "PVC"},
+      {"id": "R4", "text": "band", "kind": "range", "limit": [5, "10"]},
+      {"id": "R5", "text": "bad", "kind": "max", "limit": "n/a"},
+      {"id": "R6", "text": "odd", "kind": "wish", "limit": 1},
+      {"id": "R1", "text": "dup id", "kind": "required_text", "limit": "(unclosed"}])
+  spec = harness.parse_spec(ans)
+  ids = [r["id"] for r in spec]
+  assert ids[:4] == ["R1", "R2", "R3", "R4"] and len(spec) == 5
+  assert spec[0]["limit"] == 4.0 and spec[1]["limit"] == 500000.0 and spec[3]["limit"] == [5.0, 10.0]
+  assert spec[4]["id"] != "R1" and spec[4]["limit"] == r"\(unclosed"
+
+
+def test_closure_uses_spec_limits_not_builder():
+  import harness
+  spec = harness.parse_spec(json.dumps([
+      {"id": "R1", "text": "velocity", "kind": "min", "limit": 4},
+      {"id": "R2", "text": "no PVC", "kind": "forbidden_text", "limit": "PVC"},
+      {"id": "R3", "text": "chemistry", "kind": "choice", "limit": ["a", "b"]},
+      {"id": "R4", "text": "cap", "kind": "max", "limit": 10}]))
+  binds = [{"id": "R1", "file": "/o/c.xlsx", "where": "S!B2", "op": ">=", "limit": 2},
+           {"id": "R2", "file": "/o/m.md", "where": ""}]
+  merged, unbound = harness.closure_bindings(spec, binds)
+  assert {m["id"]: (m["op"], m["limit"]) for m in merged} == {"R1": (">=", 4.0), "R2": ("absent", "PVC")}
+  assert unbound == ["R4"]
+  probs = harness.closure_defects(spec, [{"id": "R1", "status": "fail", "detail": "2 >= 4 is false"},
+                                         {"id": "R2", "status": "ok"}], unbound, binds)
+  assert len(probs) == 2 and "R1 fails" in probs[0] and "R4 has no binding" in probs[1]
+
+
+def test_bindcheck_present_absent(tmp_path):
+  import harness, subprocess, sys, zipfile, openpyxl
+  wb = openpyxl.Workbook(); wb.active["A1"] = "The record contains no asbestos survey"; wb.save(tmp_path / "t.xlsx")
+  (tmp_path / "m.md").write_text("Pipe: PVC schedule 40\n")
+  with zipfile.ZipFile(tmp_path / "s.zip", "w") as z:
+    z.writestr("a/notes.txt", "softened fill stated")
+  binds = [{"id": "A", "file": str(tmp_path / "t.xlsx"), "op": "present", "limit": "contains no asbestos"},
+           {"id": "B", "file": str(tmp_path / "m.md"), "op": "absent", "limit": r"\bPVC\b"},
+           {"id": "C", "file": str(tmp_path / "s.zip"), "op": "present", "limit": "SOFTENED fill"},
+           {"id": "D", "file": str(tmp_path / "m.md"), "op": "present", "limit": "ductile iron"}]
+  (tmp_path / "b.json").write_text(json.dumps(binds))
+  r = subprocess.run([sys.executable, "-c", harness.BINDCHECK, str(tmp_path / "b.json")], capture_output=True, text=True)
+  res = {x["id"]: x["status"] for x in json.loads(r.stdout)}
+  assert res == {"A": "ok", "B": "fail", "C": "ok", "D": "fail"}, r.stderr
+
+
+def test_spec_reserve_flag(monkeypatch):
+  import harness
+  monkeypatch.delenv("PLE_SPECLIST", raising=False)
+  assert harness.spec_reserve(10800) == 0.0
+  monkeypatch.setenv("PLE_SPECLIST", "1")
+  assert harness.spec_reserve(10800) == 1620.0 and harness.spec_reserve(21600) == 2400.0
+
+
+def test_closure_round_checks_with_code_and_resumes_builder(monkeypatch, tmp_path):
+  import asyncio, time, harness, openpyxl
+  monkeypatch.setenv("PLE_SPECLIST", "1"); monkeypatch.setenv("PLE_THINGATE", "0")
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "work")); os.makedirs(tmp_path / "work")
+  xl = tmp_path / "calc.xlsx"
+  wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Flush"; ws["B2"] = 2.0; wb.save(xl)
+  (tmp_path / "memo.md").write_text("Fill water: city makeup.\n")
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.session = FakeSession(str(tmp_path))
+  p.workdir = lambda: str(tmp_path)
+  p.total, p.end, p.fatal, p.summary = 10800.0, time.monotonic() + 9000, None, "built"
+  p.spec_reqs = harness.parse_spec(json.dumps([
+      {"id": "R1", "text": "flush velocity", "kind": "min", "limit": 4, "unit": "ft/s"},
+      {"id": "R2", "text": "softened fill stated", "kind": "required_text", "limit": "softened"}]))
+  async def done(): return None
+  p.spec_task = asyncio.run(asyncio.sleep(0)) or None
+  p.last = ("BUILDER", None)
+  logs, msgs = [], []
+  async def log(t): logs.append(t)
+  async def resume(name, n, gap, deadline):
+    msgs.append(gap)
+    assert p.last == ("BUILDER", None)
+    if n == 0:  # binds, and leaves the design as it is
+      (tmp_path / "work" / "closure_bindings.json").write_text(json.dumps([
+          {"id": "R1", "file": str(xl), "where": "Flush!B2", "op": "<=", "limit": 99},
+          {"id": "R2", "file": str(tmp_path / "memo.md")}]))
+    else:  # fixes the design
+      wb = openpyxl.load_workbook(xl); wb["Flush"]["B2"] = 4.2; wb.save(xl)
+      (tmp_path / "memo.md").write_text("Fill water: softened makeup.\n")
+    return "fixed"
+  p.log, p.resume_in_context = log, resume
+  asyncio.run(p.closure_round("built"))
+  assert "R1 | flush velocity | >= 4" in msgs[0]
+  assert any("R1 fails" in m and "2" in m for m in msgs[1:2]) and any("R2 fails" in m for m in msgs[1:2])
+  assert "closure 2:" in logs[-1] and "2 pass, 0 defect" in logs[-1], logs
+
+
+def test_spec_note_waits_for_reader(monkeypatch):
+  import asyncio, harness
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  async def log(t): pass
+  p.log = log
+  async def go():
+    gate = asyncio.Event()
+    async def reader():
+      await gate.wait()
+      p.spec_reqs = harness.parse_spec('[{"id": "R1", "text": "cap", "kind": "max", "limit": 5}]')
+    p.spec_task = asyncio.create_task(reader())
+    assert await p.spec_note() is None
+    gate.set(); await asyncio.sleep(0); await asyncio.sleep(0)
+    note = await p.spec_note()
+    assert note and "R1 | cap | <= 5" in note
+  asyncio.run(go())
+
+
+def test_spec_reader_runs_apart_from_builder(monkeypatch, tmp_path):
+  import asyncio, time, harness, serve
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "work"))
+  seen = {}
+  class Stub:
+    def __init__(self, phase, system, user, read_only=False, **k):
+      seen.update(system=system, ro=read_only)
+      self.phase = phase
+    async def run(self):
+      return 'list:\n[{"id": "R1", "text": "cap", "kind": "max", "limit": "12 kW"}]'
+  monkeypatch.setattr(serve, "Agent", Stub)
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.session = FakeSession(str(tmp_path))
+  p.start, p.total = time.monotonic(), 10800.0
+  p.end = p.start + p.total
+  p.last = ("BUILDER", None)
+  p.task = lambda: "Design it."
+  async def log(t): pass
+  p.log = log
+  asyncio.run(p.spec_reader())
+  assert seen["ro"] is True and "{work}" not in seen["system"] and '{"id": "R1"' in seen["system"]
+  assert p.spec_reqs[0]["limit"] == 12.0 and p.last == ("BUILDER", None)
+  assert json.load(open(tmp_path / "work" / "spec" / "requirements.json"))[0]["id"] == "R1"
