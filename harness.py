@@ -166,8 +166,8 @@ it does. Do not edit, create or delete any deliverable: read, compute in scratch
 report. Be concrete: every finding names the source (document + clause, or file + cell/field) and the evidence
 (numbers, quotes). Report only real defects you can show; no style comments, no praise. End your work with ONLY a
 JSON list (no prose around it) of at most 12 findings, most severe first:
-[{"issue": "...", "where": "deliverable file and location", "source": "task document and clause", "evidence":
-"numbers or quote", "fix": "what the builder must change"}]
+[{{"issue": "...", "where": "deliverable file and location", "source": "task document and clause", "evidence":
+"numbers or quote", "fix": "what the builder must change"}}]
 An empty list [] means you found nothing you can show."""
 
 CHECK_ROLES = {

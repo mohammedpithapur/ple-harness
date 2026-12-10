@@ -1217,3 +1217,9 @@ def test_plainstart_uses_plain_prompt_and_no_skeleton(monkeypatch):
   out = asyncio.run(p.run_thin())
   assert out == "final" and calls["system"] == serve.SYSTEM and calls["user"] == p.session.instruction
   assert calls["complete"] is None and calls["milestone"] is None
+
+
+def test_check_system_survives_format():
+  import harness
+  text = harness.CHECK_SYSTEM.replace("{work}", "/tmp/w").format(workdir="/w", mcp="", minutes=10)
+  assert '[{"issue": "..."' in text and "/tmp/w/checks/" in text
