@@ -1364,7 +1364,7 @@ def test_spec_reader_runs_apart_from_builder(monkeypatch, tmp_path):
   seen = {}
   class Stub:
     def __init__(self, phase, system, user, read_only=False, **k):
-      seen.update(system=system, ro=read_only)
+      seen.update(system=system.format(workdir="/w", mcp="", minutes=30), ro=read_only)  # as serve.Agent does
       self.phase = phase
     async def run(self):
       return 'list:\n[{"id": "R1", "text": "cap", "kind": "max", "limit": "12 kW"}]'
