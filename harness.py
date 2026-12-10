@@ -3277,7 +3277,7 @@ class Pipeline:
     phase = PhaseSession(self.session, deadline)
     try:
       await self.session.exec(f"mkdir -p {WORK}/spec", 30)
-      agent = serve.Agent(phase, system=SPEC_SYSTEM.replace("{work}", WORK)  # serve.Agent .format()s it: braces stay doubled,
+      agent = serve.Agent(phase, system=SPEC_SYSTEM.replace("{work}", WORK),  # serve.Agent .format()s it: braces stay doubled
                           user=self.task(), read_only=True, trace=f"{WORK}/transcript.log|spec")
       t0 = time.monotonic()
       await self.log(f"spec: start, {int((deadline - t0) / 60)} min, in parallel with the work step")
