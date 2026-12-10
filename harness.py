@@ -1706,6 +1706,8 @@ OFF_BY_DEFAULT = {
     # gate at the 25% time check, and gate rounds past 3 while defects change (Dec 9); on in r5
     "PLE_EARLYGATE",
     "PLE_GATEMORE",
+    # plain loop start inside the thin pipeline: no starting files, brief or notes, then gates/checkers (Dec 10)
+    "PLE_PLAINSTART",
     # code-checked HARD requirement bindings after the gate (Dec 9); on in r9
     "PLE_HARDBIND",
     "PLE_RESERVE",
@@ -1910,9 +1912,10 @@ class Pipeline:
         f"{name}: start, {int((deadline - time.monotonic()) / 60)} min"
     )
     phase = PhaseSession(self.session, deadline)
-    solve = SOLVE_NOTE if flag("PLE_SOLVE") and PLEKIT and flag("PLE_KIT") and name.split(":")[0].rstrip("0123456789+") in (
+    bare = name == "work" and flag("PLE_PLAINSTART")  # the plain loop as is: no notes, hooks or watchdog
+    solve = "" if bare else SOLVE_NOTE if flag("PLE_SOLVE") and PLEKIT and flag("PLE_KIT") and name.split(":")[0].rstrip("0123456789+") in (
         "package", "build", "fix", "gate-fix", "optimise") else ""
-    prompt = (system + (KIT_NOTE if PLEKIT and flag("PLE_KIT") else "") + solve).replace("{work}", WORK)
+    prompt = (system + (KIT_NOTE if PLEKIT and flag("PLE_KIT") and not bare else "") + solve).replace("{work}", WORK)
     agent = serve.Agent(
         phase, system=prompt, user=user, read_only=read_only, check=complete,
         only_tools=only_tools,
@@ -1920,15 +1923,15 @@ class Pipeline:
         milestone=(time.monotonic() + (deadline - time.monotonic()) * milestone)
         if milestone else None,
     )
-    if flag("PLE_WRITECHECK"):
+    if flag("PLE_WRITECHECK") and not bare:
       agent.expect = self.expectations()
-    if flag("PLE_POKAYOKE") and self.paths:
+    if flag("PLE_POKAYOKE") and self.paths and not bare:
       agent.outputs = {os.path.normpath(p.rstrip("/")) for p in
                        [*self.paths, *self.member_files(), *self.register_files()]}
     if self.on_agent is not None:
       self.on_agent(agent)
       self.on_agent = None
-    if flag("PLE_WATCHDOG") and not read_only and name.startswith(WRITING_PHASES):
+    if flag("PLE_WATCHDOG") and not read_only and not bare and name.startswith(WRITING_PHASES):
       agent.watch = list(dict.fromkeys([p.rstrip("/") for p in self.paths] + self.member_files()))
     self.last = (agent, phase)
     try:
@@ -2984,12 +2987,13 @@ class Pipeline:
     self.contract = [d for d in compiled if d["path"].startswith("/") or (d.get("in") or "").startswith("/")]
     # no planning step names the files here: with no contract, fall back to output paths in the task text
     self.apply_deliverables(self.contract)
-    if self.paths:
+    plain = flag("PLE_PLAINSTART")  # r9: the plain loop's start (no starting files, no notes) beat ours, 0.290 vs 0.254
+    if self.paths and not plain:
       await self.write_skeleton()
     targets = self.register_files()
     # the quick budgeted scan first, alone on the CPU; the wide background scan after it (thinsmoke heat: both at
     # once, the brief waited 300 s for the flood and its own 240 s scan found 0 lines)
-    brief_reqs = await self.requirements_brief() if flag("PLE_REQBRIEF") else ""
+    brief_reqs = await self.requirements_brief() if flag("PLE_REQBRIEF") and not plain else ""
     if flag("PLE_REGFLOOD") and REGFLOOD:
       await self.start_flood()
     await self.log(f"thin: deliverables {self.paths}; requirements brief {len(brief_reqs.splitlines())} lines")
@@ -2999,11 +3003,16 @@ class Pipeline:
                        brief_reqs) if brief_reqs else ""))
     if self.flood_started and flag("PLE_FLOODNOTE"):
       self.on_agent = lambda agent: setattr(agent, "inject", lambda: self.flood_note(brief_reqs))
-    self.summary = await self.phase(
-        "work", serve.SYSTEM + THIN_NOTE, user,
-        self.end - FINAL_SEC - thin_gate_reserve(self.total) - checker_reserve(self.total),
-        complete=self.thin_check if flag("PLE_EARLYGATE") else self.files_complete, milestone=0.25,
-    )
+    if plain:  # exactly the plain loop's prompt and no mid-run checks; the harness only acts after it finishes
+      self.summary = await self.phase(
+          "work", serve.SYSTEM, self.session.instruction,
+          self.end - FINAL_SEC - thin_gate_reserve(self.total) - checker_reserve(self.total))
+    else:
+      self.summary = await self.phase(
+          "work", serve.SYSTEM + THIN_NOTE, user,
+          self.end - FINAL_SEC - thin_gate_reserve(self.total) - checker_reserve(self.total),
+          complete=self.thin_check if flag("PLE_EARLYGATE") else self.files_complete, milestone=0.25,
+      )
     if self.fatal:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
     claim, last, before = self.summary or "", None, None

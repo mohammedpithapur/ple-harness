@@ -1192,3 +1192,28 @@ def test_checker_round_keeps_builder_conversation(monkeypatch):
   asyncio.run(p.checker_round(["recompute"], "done"))
   assert seen["ro"] is True and "/o/lcc.xlsx" in seen["user"] and "recompute checker" in seen["user"]
   assert seen["resumed_on"] == builder and "[recompute] x wrong" in seen["gap"] and p.summary == "fixed"
+
+
+def test_plainstart_uses_plain_prompt_and_no_skeleton(monkeypatch):
+  import asyncio, time, harness, serve
+  monkeypatch.setenv("PLE_THIN", "1"); monkeypatch.setenv("PLE_PLAINSTART", "1"); monkeypatch.setenv("PLE_REGFLOOD", "0")
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.session = type("S", (), {"instruction": "Design the tower. Write /out/a.xlsx"})()
+  p.total, p.end, p.fatal, p.paths, p.summary = 10800.0, time.monotonic() + 10000, None, [], ""
+  p.flood_started, p.on_agent, p.flood_extra, p.last = False, None, "", None
+  calls = {}
+  async def nothing(*a, **k): return None
+  async def phase(name, system, user, deadline, read_only=False, complete=None, milestone=None, **k):
+    calls.update(name=name, system=system, user=user, complete=complete, milestone=milestone); return "done"
+  async def gate(): return []
+  async def final(): return "final"
+  p.apply_deliverables = lambda c: None
+  p.register_files = lambda: []
+  p.write_skeleton = lambda: (_ for _ in ()).throw(AssertionError("no skeleton in plain start"))
+  p.log, p.phase, p.gate, p.final, p.sync_archives = nothing, phase, gate, final, nothing
+  async def brief(): raise AssertionError("no brief in plain start")
+  p.requirements_brief = brief
+  monkeypatch.setattr(harness.contract, "compile_contract", lambda s: [])
+  out = asyncio.run(p.run_thin())
+  assert out == "final" and calls["system"] == serve.SYSTEM and calls["user"] == p.session.instruction
+  assert calls["complete"] is None and calls["milestone"] is None
