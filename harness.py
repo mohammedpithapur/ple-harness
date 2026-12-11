@@ -208,6 +208,7 @@ def checker_reserve(total: float) -> float:
 
 SPEC_SEC = 1800.0  # most time the parallel spec reader gets
 SPEC_SHARE = 0.2  # of the budget
+SPEC_LATE_SEC = 480.0  # extra time to write the list when the reader ran out of time still reading
 CLOSE_ROUNDS = 2  # code-checked closure rounds after the work step
 CLOSE_SHARE = 0.15  # of the budget kept for them
 CLOSE_CAP = 2400.0
@@ -219,8 +220,8 @@ PDFs and spreadsheets write short Python scripts under {work}/spec/) and list th
 deliverables will be graded against: limits the design must meet (shall, must, not to exceed, at least, minimum,
 maximum, limit, capacity, clearance, budget or schedule caps), required determinations or statements, forbidden
 products, methods or words, and required choices. Use only the current revision of each document; skip superseded
-ones and say so in "source". Do not write any file outside {work}/spec/. Keep your list so far in
-{work}/spec/list.json (the same JSON format, rewritten as you go), so it survives if your time runs out. End with ONLY
+ones and say so in "source". Do not write any file outside {work}/spec/. Do not read everything first: after
+about 10 minutes of reading, write your list so far to {work}/spec/list.json (the same JSON format) and keep rewriting it as you read on, so it survives if your time runs out. End with ONLY
 a JSON list (no prose
 around it) of at most 40 items, most consequential first:
 [{{"id": "R1", "source": "document + clause/table", "text": "the requirement in a few words", "kind": one of
@@ -3275,6 +3276,7 @@ class Pipeline:
     never registered, ~85 numeric limits violated; HARDBIND only checked the builder's own register)."""
     deadline = min(self.start + min(SPEC_SEC, SPEC_SHARE * self.total), self.end - FINAL_SEC)
     phase = PhaseSession(self.session, deadline)
+    agent = None
     try:
       await self.session.exec(f"mkdir -p {WORK}/spec", 30)
       agent = serve.Agent(phase, system=SPEC_SYSTEM.replace("{work}", WORK),  # serve.Agent .format()s it: braces stay doubled
@@ -3286,6 +3288,19 @@ class Pipeline:
       await self.log(f"spec: failed: {type(exc).__name__}: {str(exc)[:200]}")
       answer = phase.final_message
     self.spec_reqs = parse_spec(answer or phase.final_message)
+    if not self.spec_reqs and getattr(agent, "messages", None) and self.left() > SPEC_LATE_SEC * 2:
+      # r15: 3 of 6 readers were still reading at their deadline and never wrote a list. Ask the same
+      # conversation for the list now, from what it has read (it keeps its context; it costs no builder time).
+      phase.deadline = time.monotonic() + SPEC_LATE_SEC
+      await self.log(f"spec: no list at the deadline, asking for it now ({int(SPEC_LATE_SEC / 60)} min)")
+      try:
+        answer = await agent.resume(
+            "Your reading time is over. Do not open more files. From what you have read, output the JSON list of"
+            " hard requirements now, in the required format, and stop.")
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.log(f"spec: late list failed: {type(exc).__name__}: {str(exc)[:200]}")
+        answer = phase.final_message
+      self.spec_reqs = parse_spec(answer or phase.final_message)
     if not self.spec_reqs:  # out of time before the final answer: the list it kept as it went
       try:
         self.spec_reqs = parse_spec((await self.session.exec(f"cat {WORK}/spec/list.json 2>/dev/null", 30)).get("output") or "")

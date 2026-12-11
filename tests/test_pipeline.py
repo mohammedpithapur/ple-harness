@@ -1381,3 +1381,28 @@ def test_spec_reader_runs_apart_from_builder(monkeypatch, tmp_path):
   assert seen["ro"] is True and "{work}" not in seen["system"] and '{"id": "R1"' in seen["system"]
   assert p.spec_reqs[0]["limit"] == 12.0 and p.last == ("BUILDER", None)
   assert json.load(open(tmp_path / "work" / "spec" / "requirements.json"))[0]["id"] == "R1"
+
+
+def test_spec_reader_asks_for_late_list(monkeypatch, tmp_path):
+  import asyncio, time, harness, serve
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "work"))
+  calls = []
+  class Stub:
+    def __init__(self, phase, system, user, read_only=False, **k):
+      system.format(workdir="/w", mcp="", minutes=30)
+      self.messages = [1]
+    async def run(self):
+      calls.append("run"); return "still reading the panel schedule"
+    async def resume(self, text):
+      calls.append(text); return '[{"id": "R1", "text": "vd", "kind": "max", "limit": 3}]'
+  monkeypatch.setattr(serve, "Agent", Stub)
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.session = FakeSession(str(tmp_path))
+  p.start, p.total = time.monotonic(), 10800.0
+  p.end = p.start + p.total
+  p.left = lambda: 9000.0
+  p.task = lambda: "Design it."
+  async def log(t): pass
+  p.log = log
+  asyncio.run(p.spec_reader())
+  assert calls[0] == "run" and "output the JSON list" in calls[1] and p.spec_reqs[0]["id"] == "R1"
