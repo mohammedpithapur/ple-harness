@@ -230,6 +230,20 @@ around it) of at most 40 items, most consequential first:
 choice, "unit": "...", "applies_to": "which quantity or item of the deliverables it governs"}}]"""
 
 
+BIND_SEC = 720.0  # the fresh binder's time
+BIND_SYSTEM = """You map requirements to deliverables; you do not design or change anything. The deliverables are under
+{out} (zip members count: read them with Python zipfile). For each requirement below, find where the deliverables
+show the governing design value (the worst case, not a restated limit) or, for text rows, which file must contain
+(or must not contain) the text. Use short Python scripts to read xlsx (openpyxl), csv, json, docx, pdf. Write
+{work}/closure_bindings.json: a JSON list of objects {{"id": requirement id, "file": path (zip member as
+"path.zip::member"), "where": the cell ("Sheet!B14") for xlsx, "key|column" for csv, a dotted key for json, a regex
+with one group for other text; for text rows "where" may be empty}}. Skip 'choice' rows and rows the deliverables do
+not address at all (list those ids in your final message). Check each binding reads the value you meant before you
+write the file. Do not edit any deliverable.
+Requirements:
+{reqs}"""
+
+
 def spec_reserve(total: float) -> float:
   """Time kept after the work step for the PLE_SPECLIST closure rounds."""
   return min(CLOSE_CAP, CLOSE_SHARE * total) if flag("PLE_SPECLIST") else 0.0
@@ -1867,6 +1881,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 OFF_BY_DEFAULT = {
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
     "PLE_SPECLIST",
+    "PLE_BINDER",  # with PLE_SPECLIST: a fresh agent writes the closure bindings (r13: builders never did)
     # hypothesis from frame (full2: 1.6% and 4% shortfalls on the grader's recomputation); A/B first
     # mid-run note with requirements the background scan found later (Dec 8); on in r3 via EXTRA_ENV
     "PLE_FLOODNOTE",
@@ -3331,6 +3346,21 @@ class Pipeline:
             " the numeric and text ones with code before you finish:\n"
             + "\n".join(spec_line(r) for r in self.spec_reqs) + "]")
 
+  async def bind_spec(self, spec: list[dict]) -> None:
+    """PLE_BINDER: a fresh read-only conversation writes closure_bindings.json (where each requirement's governing
+    value is in the deliverables), so the builder only sees code-checked failures."""
+    deadline = min(time.monotonic() + BIND_SEC, self.end - FINAL_SEC - thin_gate_reserve(self.total) / 2)
+    phase = PhaseSession(self.session, deadline)
+    system = (BIND_SYSTEM.replace("{out}", ", ".join(sorted({x.split("/output/", 1)[0] + "/output" for x in self.paths if "/output/" in x}) or [self.workdir()])).replace("{work}", WORK)
+              .replace("{reqs}", "\n".join(spec_line(r) for r in spec if r["kind"] != "choice").replace("{", "{{").replace("}", "}}")))
+    try:
+      agent = serve.Agent(phase, system=system, user="Write the bindings file now.", read_only=True,
+                          trace=f"{WORK}/transcript.log|bind")
+      await self.log(f"binder: start, {int((deadline - time.monotonic()) / 60)} min")
+      await agent.run()
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.log(f"binder: {type(exc).__name__}: {str(exc)[:200]}")
+
   async def closure_round(self, claim: str) -> None:
     """PLE_SPECLIST: the builder binds each spec requirement to where its governing value (or text) is in the
     deliverables; code reads it and compares with the spec's own limit (never the builder's); failures go back to
@@ -3348,7 +3378,8 @@ class Pipeline:
     path = f"{WORK}/closure_bindings.json"
     checked = f"{WORK}/closure_checked.json"
     before = None
-    for n in range(CLOSE_ROUNDS + 1):
+    last_round = CLOSE_ROUNDS + (1 if flag("PLE_BINDER") else 0)
+    for n in range(last_round + 1):
       try:
         raw = (await self.session.exec(f"cat {path} 2>/dev/null", 30)).get("output") or "[]"
         binds = json.loads(raw)
@@ -3368,12 +3399,16 @@ class Pipeline:
       ok = sum(1 for r in res if r.get("status") == "ok")
       await self.log(f"closure {n}: {len(spec)} spec rows, {len(merged)} bound, {ok} pass, {len(probs)} defect(s):"
                      f" {probs[:3]}")
-      if n == CLOSE_ROUNDS or self.left() < MIN_ROUND_SEC / 2 or (n and not probs):
+      if n == last_round or self.left() < MIN_ROUND_SEC / 2 or (n and not probs and not (n == 1 and flag("PLE_BINDER") and not res)):
         return
       if n and before is not None and probs == before:
         await self.log("closure: no change since the last round, stopping")
         return
       before = probs
+      if n == 0 and flag("PLE_BINDER"):  # r13: the builder spent its closure time redesigning, never wrote bindings
+        await self.bind_spec(spec)
+        before = None
+        continue
       if n == 0:
         msg = ("before you finish, the harness checks the independent requirement list with code. Write " + path
                + ": a JSON list with one object per requirement below (skip only 'choice' rows and rows that truly do"
@@ -3384,6 +3419,12 @@ class Pipeline:
                " case), not a restated limit. The harness uses the limit in the list, not yours. Then fix the design"
                " wherever a check fails.\nRequirements:\n" + "\n".join(spec_line(r) for r in spec)
                + ("\nDefects now:\n" + "\n".join(probs[:20]) if probs else ""))
+      elif n == 1 and flag("PLE_BINDER"):
+        msg = ("before you finish, the harness checked your deliverables with code against hard requirements that an"
+               " independent engineer listed from the task documents (it read the governing values from your files"
+               " and compared them with the documented limits). Fix the design where a value fails, then every"
+               " deliverable and register row that reports it. Rows marked 'no binding' could not be found in your"
+               " deliverables: state them where the task expects them. Defects:\n" + "\n".join(probs[:20]))
       else:
         msg = ("the harness re-checked your bindings against the independent requirement list. Fix the design (not"
                " the binding) where a value fails; rebind where a location is wrong. Defects:\n" + "\n".join(probs[:20]))

@@ -1406,3 +1406,37 @@ def test_spec_reader_asks_for_late_list(monkeypatch, tmp_path):
   p.log = log
   asyncio.run(p.spec_reader())
   assert calls[0] == "run" and "output the JSON list" in calls[1] and p.spec_reqs[0]["id"] == "R1"
+
+
+def test_closure_with_binder_sends_builder_only_checked_defects(monkeypatch, tmp_path):
+  import asyncio, time, harness, openpyxl, serve
+  monkeypatch.setenv("PLE_SPECLIST", "1"); monkeypatch.setenv("PLE_BINDER", "1"); monkeypatch.setenv("PLE_THINGATE", "0")
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "work")); os.makedirs(tmp_path / "work")
+  xl = tmp_path / "calc.xlsx"
+  wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Flush"; ws["B2"] = 2.0; wb.save(xl)
+  systems = []
+  class Binder:
+    def __init__(self, phase, system, user, read_only=False, **k):
+      systems.append(system.format(workdir="/w", mcp="", minutes=12)); assert read_only
+    async def run(self):
+      (tmp_path / "work" / "closure_bindings.json").write_text(json.dumps([{"id": "R1", "file": str(xl), "where": "Flush!B2"}]))
+      return "bound R1"
+  monkeypatch.setattr(serve, "Agent", Binder)
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.session = FakeSession(str(tmp_path)); p.workdir = lambda: str(tmp_path)
+  p.paths = [str(tmp_path / "x" / "output" / "submission.zip")]
+  p.total, p.end, p.fatal, p.summary = 10800.0, time.monotonic() + 9000, None, "built"
+  p.spec_reqs = harness.parse_spec(json.dumps([{"id": "R1", "text": "flush velocity", "kind": "min", "limit": 4},
+                                               {"id": "R2", "text": "cap", "kind": "max", "limit": 9}]))
+  p.spec_task, p.last = None, ("BUILDER", None)
+  msgs, logs = [], []
+  async def log(t): logs.append(t)
+  async def resume(name, n, gap, deadline):
+    msgs.append(gap)
+    wb = openpyxl.load_workbook(xl); wb["Flush"]["B2"] = 4.5; wb.save(xl)
+    return "fixed"
+  p.log, p.resume_in_context = log, resume
+  asyncio.run(p.closure_round("built"))
+  assert len(systems) == 1 and "R1 | flush velocity | >= 4" in systems[0] and "/x/output" in systems[0]
+  assert "R1 fails" in msgs[0] and "R2 has no binding" in msgs[0] and "Write /" not in msgs[0]
+  assert len(msgs) <= 2 and "1 pass" in logs[-1], logs
