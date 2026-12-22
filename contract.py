@@ -48,7 +48,11 @@ def _columns_from(chunk: str) -> list[str]:
     parts = [p.strip() for p in body.split(",")]
     if len(parts) >= 2 and all(re.fullmatch(r"[A-Za-z_][\w\- ()/%.]{0,60}", p) for p in parts if p):
       return [p for p in parts if p]
-  ticks = re.findall(r"`([A-Za-z_][\w\-]{0,60})`", chunk)
+  # a bracket after a column lists its allowed values, not more columns: `route` (`SEWER`, `HAUL` or `NONE`)
+  bare = re.sub(r"(?<=`)(\s+)\([^()]*\)", r"\1", chunk)
+  ticks = re.findall(r"`([A-Za-z_][\w\-]{0,60})`", bare)
+  if len(ticks) < 3:
+    ticks = re.findall(r"`([A-Za-z_][\w\-]{0,60})`", chunk)
   if len(ticks) >= 3 and re.search(r"(?i)column|header|\|", chunk):
     return ticks
   inline = re.search(r"(?i)columns?\s*`([^`]{3,400})`", chunk)

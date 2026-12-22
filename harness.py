@@ -339,6 +339,60 @@ def closure_defects(spec: list[dict], results: list[dict], unbound: list[str], b
   return probs
 
 
+LOOK_ROUNDS = 2  # passes over the finished work while time is left
+LOOK_MIN_SEC = 1200.0  # a pass needs at least this much time
+LOOK_SHARE = 0.6  # of the time left, so the last pass cannot take all of it
+DRAFT_AT = 0.35  # share of the budget by which a first complete version should exist
+
+LOOK_TABLES = (
+    """You have delivered a complete package and about {left} minutes are left. Use them: most packages fail on one or
+two requirements that were never checked, and one such miss is repeated on every item. Work from the documents, not
+from your memory of them or from your own calculation files.
+1. List the governing documents again (specifications, codes and standards excerpts, drawings, vendor data, addenda,
+RFI answers, the task text). Open each one and go through it clause by clause. For every clause that sets a limit, a
+minimum, a method, a permitted choice, a spacing, a duration or a required record, write one line: document, clause,
+requirement, value.
+2. Check each line against the constraint register, if the task asks for one: add what is missing, with the exact
+document, clause and value; correct what differs.
+3. Write one script that, for every item in the deliverables, recomputes the demand from the source inputs and prints
+item, clause, demand, limit, pass or fail. Include the clauses you did not use before; they are the likely misses.
+Recompute the governing starting quantities too, listing what each one includes.
+4. Fix every failure in the design itself, not only in the text, then update every file and register row that depends
+on it. Keep about 3 percent margin on calculated capacity limits where it costs little.
+5. Finish with the delivered files complete and consistent with each other.""",
+    """About {left} minutes are left. One more pass, on the parts most likely to be wrong.
+1. Run your audit script again on the delivered files themselves. Read the values from the files, not from variables.
+2. Where the task gives an objective (cost, duration, quantity), look for a cheaper design that still passes every
+check, starting with the largest contributors, and keep it only if the audit still passes for every item.
+3. Read each narrative file against the numbers in the tables. State the governing case, the margins, each conflict
+between documents or revisions and which one governs and why.
+4. Compare file, sheet and column names with the task text, and remove placeholders.
+If nothing needs to change, say so and stop.""",
+)
+LOOK_PROSE = (
+    """You have delivered a complete document and about {left} minutes are left. Use them: a reviewer will check the
+document statement by statement against the record, and most of what is lost is something true that the document never
+says. Work from the source documents, not from your memory of them.
+1. Open every document in the record again, including the ones that looked secondary. List the facts in each that
+bear on the request: values as shown, dates, names, conditions, earlier decisions, and values that differ between two
+documents.
+2. Compare that list with your document. For each matter the request raises, the document should state what the record
+shows and where, what is required and by which source, whether it is met, what follows from it, and who must do what.
+State the conditions that are met as well as those that are not. State plainly what the record does not contain, such
+as a missing approval, authority, calculation or data. Where two sources differ, give both values and say which one
+governs.
+3. Recompute every figure you state with code, and give it with the precision of its inputs.
+4. Test your main conclusion: write down the strongest case for the opposite conclusion from the record, and change
+yours if the record supports it better.
+5. Add what is missing, briefly and in the right place. Keep the format, recipient and file names that were asked for,
+and leave only the requested files in the output folder.""",
+)
+DRAFT_NOTE = ("[Time check: {pct} percent of your time is used and no deliverable has been written yet. Write a complete"
+              " first version of every requested file now, from what you already know, with your best values and no"
+              " placeholders. Then improve it in place with the time left. Work that is not in the output files counts"
+              " for nothing.]")
+
+
 BASIS_ASK_SEC, BASIS_ASK_SHARE = 1200.0, 0.10  # the question writer's time (cap, share of the budget)
 BASIS_SOLVE_SEC, BASIS_SOLVE_SHARE = 2700.0, 0.22  # each independent solver's time
 BASIS_READ_SEC = 600.0  # reading the finished deliverables back
@@ -2004,6 +2058,8 @@ FATAL_STATUS = (401, 403, 404, 410)
 #                   turns when no values had been computed)
 OFF_BY_DEFAULT = {
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
+    "PLE_LOOKAGAIN",  # use the time left: go back through the sources against the finished work (Dec 23); A/B first
+    "PLE_DRAFTBY",  # tell the work step once to write a complete first version when none exists at 35 % of the time
     "PLE_BASIS",  # two independent derivations of the starting quantities, compared by code (Dec 22); A/B first
     "PLE_SPECLIST",
     "PLE_BINDER",  # with PLE_SPECLIST: a fresh agent writes the closure bindings (r13: builders never did)
@@ -3325,6 +3381,8 @@ class Pipeline:
     if flag("PLE_BASIS"):
       self.basis_task = asyncio.create_task(self.basis_reader())
       self.on_agent = lambda agent: setattr(agent, "inject", self.basis_inject)
+    if flag("PLE_DRAFTBY") and self.on_agent is None:
+      self.on_agent = lambda agent: setattr(agent, "inject", self.draft_inject)
     if plain:  # exactly the plain loop's prompt and no mid-run checks; the harness only acts after it finishes
       self.summary = await self.phase(
           "work", serve.SYSTEM, self.session.instruction,
@@ -3342,6 +3400,8 @@ class Pipeline:
     claim, last, before = self.summary or "", None, None
     if flag("PLE_BASIS"):
       await self.basis_round()
+    if flag("PLE_LOOKAGAIN"):
+      await self.look_again()
     if flag("PLE_SPECLIST"):  # before the gate, so the format gate still runs after any design change
       await self.closure_round(claim)
     rounds = THIN_GATE_MAX if flag("PLE_GATEMORE") else THIN_GATE_ROUNDS
@@ -3417,6 +3477,40 @@ class Pipeline:
     if problems and self.left() > MIN_ROUND_SEC / 2:
       resumed = await self.resume_in_context(
           "work-gate", THIN_GATE_ROUNDS + 2, thin_gate_message(problems, None, claim), self.end - FINAL_SEC)
+      self.summary = resumed or self.summary
+
+  async def draft_inject(self) -> str | None:
+    """PLE_DRAFTBY: one reminder when the time share is used and nothing is delivered (Dec 22: lv and cooling first
+    touched the output folder after 80-90 % of their commands)."""
+    used = 1 - self.left() / max(self.total, 1.0)
+    if used < DRAFT_AT:
+      return None
+    try:
+      gone = await self.missing() if self.paths else []
+    except Exception:  # pylint: disable=broad-except
+      return ""
+    if not gone:
+      return ""
+    await self.log(f"draft: reminder at {int(used * 100)} %, missing {len(gone)}")
+    return DRAFT_NOTE.format(pct=int(used * 100))
+
+  async def look_again(self) -> None:
+    """PLE_LOOKAGAIN: the work step often ends with most of the time unused (Dec 22: 12-46 of 180 min on four of six
+    tasks). The builder goes back through the sources in its own conversation, with raw messages."""
+    tables = any(p.lower().rsplit(".", 1)[-1] in ("zip", "xlsx", "xlsm", "csv", "json", "ifc", "dxf") for p in self.paths)
+    for n, text in enumerate(LOOK_TABLES if tables else LOOK_PROSE):
+      spare = self.left() - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0)
+      if n >= LOOK_ROUNDS or spare < LOOK_MIN_SEC:
+        await self.log(f"look {n + 1}: skipped, {int(spare / 60)} min to spare")
+        return
+      share = spare if n + 1 == len(LOOK_TABLES if tables else LOOK_PROSE) else LOOK_SHARE * spare
+      share = max(LOOK_MIN_SEC, share)
+      await self.log(f"look {n + 1}: start, {'tables' if tables else 'prose'}, {int(share / 60)} min")
+      resumed = await self.resume_in_context(
+          "work-look", n, text.format(left=int(share / 60)), time.monotonic() + share, raw=True)
+      if resumed is None:
+        await self.log("look: no builder conversation to resume")
+        return
       self.summary = resumed or self.summary
 
   async def side_agent(self, name: str, system: str, seconds: float, late: str = "", file: str = "",

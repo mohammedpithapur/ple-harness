@@ -1567,3 +1567,47 @@ def test_resume_raw_has_no_do_not_survey_frame():
   asyncio.run(p.resume_in_context("x", 0, "open the source", p.end, raw=True))
   asyncio.run(p.resume_in_context("x", 0, "sheet B", p.end))
   assert got[0] == "open the source" and "Do not survey again" in got[1]
+
+
+def test_allowed_values_are_not_columns():
+  import contract
+  c = contract._columns_from("one row per circuit. Columns:\n`circuit_id` · `skid_id` (the rented unit ids, `+`-joined) ·\n"
+      "`water_source` (`MAKEUP`, or `CASCADE_FROM:<circuit>`) · `route` (`SEWER`, `HAUL` or\n`NONE`) · `ph`")
+  assert c == ["circuit_id", "skid_id", "water_source", "route", "ph"]
+  assert contract._columns_from("Header (`a_id`, `b_id`, `c_id`)") == ["a_id", "b_id", "c_id"]
+
+
+def _look(monkeypatch, paths, minutes, total=10800.0):
+  import asyncio, time, harness
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.total, p.end, p.paths, p.summary, sent, logs = total, time.monotonic() + minutes * 60, paths, "built", [], []
+  async def log(t): logs.append(t)
+  async def resume(name, n, gap, deadline, raw=False):
+    sent.append((gap, deadline - time.monotonic(), raw)); return f"pass {n}"
+  p.log, p.resume_in_context = log, resume
+  asyncio.run(p.look_again())
+  return p, sent, logs
+
+
+def test_look_again_uses_spare_time_only(monkeypatch):
+  p, sent, logs = _look(monkeypatch, ["/o/submission.zip"], 130)
+  assert len(sent) == 2 and all(r for _, _, r in sent) and "clause by clause" in sent[0][0] and "{left}" not in sent[0][0]
+  assert sent[0][1] < 0.62 * 130 * 60 and p.summary == "pass 1"
+  p, sent, _ = _look(monkeypatch, [], 130)
+  assert len(sent) == 1 and "statement by statement" in sent[0][0]
+  p, sent, logs = _look(monkeypatch, ["/o/submission.zip"], 30)
+  assert sent == [] and p.summary == "built" and "skipped" in logs[0]
+
+
+def test_draft_reminder(monkeypatch):
+  import asyncio, time, harness
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.total, p.paths, gone = 10800.0, ["/o/a.zip"], ["/o/a.zip"]
+  async def missing(): return gone
+  async def log(t): pass
+  p.missing, p.log = missing, log
+  p.end = time.monotonic() + 9000
+  assert asyncio.run(p.draft_inject()) is None
+  p.end = time.monotonic() + 6000
+  assert "no deliverable has been written" in asyncio.run(p.draft_inject())
+  gone.clear(); assert asyncio.run(p.draft_inject()) == ""
