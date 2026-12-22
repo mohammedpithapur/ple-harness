@@ -1,0 +1,25 @@
+name: netprobe
+on:
+  push:
+    branches: [devrun]
+    paths: [".github/workflows/netprobe.yml"]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - env:
+          NVIDIA_KEYS: ${{ secrets.NVIDIA_KEYS }}
+          GH_PUSH: ${{ github.token }}
+        run: |
+          set -u; O=$HOME/probe.txt; : > $O; U=https://integrate.api.nvidia.com/v1
+          KEYS=$(echo "$NVIDIA_KEYS" | tr -s ' \n\r;,' ',' | sed 's/^,//;s/,$//'); K1=${KEYS%%,*}
+          echo "keys: $(echo $KEYS | tr ',' '\n' | wc -l), well-formed: $(echo $KEYS | tr ',' '\n' | grep -cE '^nvapi-[A-Za-z0-9_-]{40,}$'), distinct: $(echo $KEYS | tr ',' '\n' | sort -u | wc -l)" >> $O
+          curl -s -m 30 -o /tmp/m.json -w 'models list http=%{http_code} t=%{time_total}\n' $U/models >> $O
+          python3 -c "import json;d=[m['id'] for m in json.load(open('/tmp/m.json'))['data']];print(len(d),'models;',[x for x in d if any(k in x for k in ('glm','gpt-oss','gemma','nemotron-3','kimi','qwen3','deepseek','step','minimax','mistral-large'))])" >> $O 2>&1
+          ask() { curl -s -m $3 -o /tmp/r -w "$2 key$4 http=%{http_code} connect=%{time_connect} first=%{time_starttransfer} total=%{time_total} " $U/chat/completions -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d "{\"model\":\"$2\",\"messages\":[{\"role\":\"user\",\"content\":\"Say ok\"}],\"max_tokens\":20}" >> $O; head -c 160 /tmp/r | tr '\n' ' ' >> $O; echo >> $O; : > /tmp/r; }
+          for m in nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro openai/gpt-oss-120b google/gemma-4-26b-it; do ask $K1 $m 90 1; done
+          i=0; for k in ${KEYS//,/ }; do i=$((i+1)); ask $k z-ai/glm-5.3-flash 240 $i; done
+          git clone -q --depth 1 -b devrun-results "https://x-access-token:${GH_PUSH}@github.com/${GITHUB_REPOSITORY}" $HOME/p; cp $O $HOME/p/probe-$GITHUB_RUN_NUMBER.txt; cd $HOME/p; git add -A; git -c user.name=d -c user.email=d@l commit -qm probe; for i in 1 2 3 4 5; do git push -q && break; git pull -q --rebase; done
