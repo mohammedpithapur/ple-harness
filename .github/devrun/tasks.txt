@@ -1,13 +1,19 @@
-# paired test: A = submitted settings, B = A + PLE_BASIS
+# three-way: A current, C 200k memory, D C + look again + draft reminder
 cooling-water-flush-plan@A
-cooling-water-flush-plan@B
+cooling-water-flush-plan@C
+cooling-water-flush-plan@D
 lv-cable-sizing@A
-lv-cable-sizing@B
+lv-cable-sizing@C
+lv-cable-sizing@D
 frame-extension-method@A
-frame-extension-method@B
+frame-extension-method@C
+frame-extension-method@D
 emergency-spillway-check@A
-emergency-spillway-check@B
+emergency-spillway-check@C
+emergency-spillway-check@D
 fire-solve-convergence@A
-fire-solve-convergence@B
+fire-solve-convergence@C
+fire-solve-convergence@D
 landscape-sheet-revision@A
-landscape-sheet-revision@B
+landscape-sheet-revision@C
+landscape-sheet-revision@D
