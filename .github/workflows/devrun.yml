@@ -1,0 +1,34 @@
+name: devrun
+on:
+  push:
+    branches: [devrun]
+    paths: [".github/devrun/tasks.txt"]
+permissions:
+  contents: write
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      tasks: ${{ steps.t.outputs.tasks }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: t
+        run: echo "tasks=$(grep -v '^#' .github/devrun/tasks.txt | grep . | python3 -c 'import sys,json;print(json.dumps(sys.stdin.read().split()))')" >> "$GITHUB_OUTPUT"
+  run:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        task: ${{ fromJson(needs.plan.outputs.tasks) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: run
+        env:
+          NVIDIA_KEYS: ${{ secrets.NVIDIA_KEYS }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GH_PUSH: ${{ github.token }}
+          TASK: ${{ matrix.task }}
+        run: bash .github/devrun/run_task.sh
