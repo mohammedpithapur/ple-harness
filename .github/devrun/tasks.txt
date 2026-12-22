@@ -1,3 +1,13 @@
-# tasks for the next run
+# wave 1 of 3
+cooling-water-flush-plan
+foundation-strategy
 frame-extension-method
-solar-witness-test-package
+heat-rejection-life-cycle-cost
+lv-cable-sizing
+mv-conveyance-study
+emergency-spillway-check
+fire-test-validation-memo
+fire-solve-convergence
+landscape-sheet-revision
+pre-application-capacity-response
+solar-supplemental-review
