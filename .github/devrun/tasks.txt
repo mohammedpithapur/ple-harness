@@ -1,13 +1,13 @@
-# wave 1 of 3
-cooling-water-flush-plan
-foundation-strategy
-frame-extension-method
-heat-rejection-life-cycle-cost
-lv-cable-sizing
-mv-conveyance-study
-emergency-spillway-check
-fire-test-validation-memo
-fire-solve-convergence
-landscape-sheet-revision
-pre-application-capacity-response
-solar-supplemental-review
+# paired test: A = submitted settings, B = A + PLE_BASIS
+cooling-water-flush-plan@A
+cooling-water-flush-plan@B
+lv-cable-sizing@A
+lv-cable-sizing@B
+frame-extension-method@A
+frame-extension-method@B
+emergency-spillway-check@A
+emergency-spillway-check@B
+fire-solve-convergence@A
+fire-solve-convergence@B
+landscape-sheet-revision@A
+landscape-sheet-revision@B
