@@ -339,6 +339,130 @@ def closure_defects(spec: list[dict], results: list[dict], unbound: list[str], b
   return probs
 
 
+BASIS_ASK_SEC, BASIS_ASK_SHARE = 1200.0, 0.10  # the question writer's time (cap, share of the budget)
+BASIS_SOLVE_SEC, BASIS_SOLVE_SHARE = 2700.0, 0.22  # each independent solver's time
+BASIS_READ_SEC = 600.0  # reading the finished deliverables back
+BASIS_MAX = 24
+BASIS_TOL = 0.02  # two derivations of a number agree within 2 %
+
+BASIS_COMMON = """You are one of several engineers working separately on the same task. Read the task text and the
+task documents yourself with the tools; for PDFs, drawings and spreadsheets write short Python scripts under
+{work}/basis/{me}/. Use the current revision of each document. Do not create or change any deliverable."""
+
+BASIS_ASK = BASIS_COMMON + """
+Your job is only to write QUESTIONS, not to answer them. Find the starting quantities and decisions that the rest of
+the work is built on: if one of them is wrong, many later results are wrong (for example the total volume of a
+system, the governing load or flow, the design life, which case or revision governs, which method or product is
+permitted; for a review, reply or memo: each determination the reader must act on and the figure behind it). Prefer
+quantities that must be assembled from several places. Ask one question per item when a task has several items and
+the value differs. Each question must be answerable from the documents alone, name the item exactly as the task does,
+and fix the unit. End with ONLY a JSON list of at most 24 objects, most consequential first:
+[{{"id": "Q1", "question": "...", "type": "number" or "choice", "unit": "...", "options": ["..."] for a choice}}]"""
+
+BASIS_SOLVE = BASIS_COMMON + """
+Answer the questions below from the task documents. {lens}
+Compute numbers with code, in the unit asked. Keep {work}/basis/{me}/answers.json up to date as you go (the same
+format as your final answer), so it survives if your time runs out. Leave out a question you cannot answer; do not
+guess. End with ONLY a JSON list: [{{"id": "Q1", "value": number or the chosen option, "how": "the calculation in one
+line with its inputs", "source": "document and clause, table, sheet or drawing"}}]
+Questions:
+{questions}"""
+
+BASIS_LENSES = (
+    "Work directly: find the governing clause or table, take the inputs, calculate.",
+    "Work from completeness: before you calculate, list every component, location, load, case, addendum and"
+    " correction that contributes to the quantity or changes it, then add them up and say what is included.",
+)
+
+BASIS_READ = """You read finished work; you do not judge or change it. The deliverables are: {paths}
+(read zip members with Python zipfile, xlsx with openpyxl). For each question below report the value that the
+deliverables actually use or state, in the unit asked. Leave out a question they do not answer. End with ONLY a JSON
+list: [{{"id": "Q1", "value": number or text, "source": "file and cell, row or sentence"}}]
+Questions:
+{questions}"""
+
+
+def basis_reserve(total: float) -> float:
+  """Time kept after the work step to compare the finished work with the independent derivations."""
+  return min(1800.0, 0.14 * total) if flag("PLE_BASIS") else 0.0
+
+
+def parse_questions(answer: str) -> list[dict]:
+  out, seen = [], set()
+  for d in parse_json_list(answer):
+    text, rid = str(d.get("question", "")).strip(), str(d.get("id") or f"Q{len(out) + 1}")
+    kind = str(d.get("type", "number")).strip().lower()
+    if not text or rid in seen or kind not in ("number", "choice"):
+      continue
+    seen.add(rid)
+    opts = [str(o)[:80] for o in d["options"][:8]] if isinstance(d.get("options"), list) else []
+    out.append({"id": rid, "question": text[:400], "type": kind, "unit": str(d.get("unit") or "")[:24], "options": opts})
+  return out[:BASIS_MAX]
+
+
+def question_lines(questions: list[dict]) -> str:
+  return "\n".join(f'{q["id"]} [{q["type"]}{", " + q["unit"] if q["unit"] else ""}] {q["question"]}'
+                   + (f' Options: {"; ".join(q["options"])}' if q["options"] else "") for q in questions)
+
+
+def basis_agree(kind: str, a: Any, b: Any, tol: float = BASIS_TOL) -> bool:
+  """Whether two answers to one question are the same: numbers within a tolerance, choices by their words."""
+  if kind == "number":
+    x, y = to_number(a), to_number(b)
+    if x is None or y is None:
+      return False
+    return abs(x - y) <= tol * max(abs(x), abs(y), 1e-12)
+  norm = lambda v: re.sub(r"[^a-z0-9.]+", " ", str(v).lower()).strip()
+  return bool(norm(a)) and norm(a) == norm(b)
+
+
+def basis_table(answer: str) -> dict[str, dict]:
+  return {str(d["id"]): d for d in parse_json_list(answer) if d.get("id") and d.get("value") not in (None, "")}
+
+
+def basis_compare(questions: list[dict], a: dict, b: dict) -> tuple[list[dict], list[dict]]:
+  """(settled, open): questions the two solvers answered alike, and those they answered differently."""
+  settled, disputed = [], []
+  for q in questions:
+    x, y = a.get(q["id"]), b.get(q["id"])
+    if x and y:
+      (settled if basis_agree(q["type"], x["value"], y["value"]) else disputed).append({**q, "a": x, "b": y})
+  return settled, disputed
+
+
+def basis_answer(d: dict, unit: str) -> str:
+  return f'{str(d.get("value"))[:80]} {unit}'.strip() + f' ({str(d.get("how", ""))[:260]}; {str(d.get("source", ""))[:120]})'
+
+
+def basis_note(settled: list[dict], disputed: list[dict]) -> str:
+  if not settled and not disputed:
+    return ""
+  text = ("[Two engineers who have not seen your work, or each other's, derived the quantities below from the task"
+          " documents. They can be wrong. Compare each with the value you are using. Where yours differs, open the"
+          " source, list what each value includes, and recompute before you decide; keep yours if the source supports"
+          " it. When you change one, update everything that depends on it.")
+  if settled:
+    text += "\n\nBOTH FOUND THE SAME:\n" + "\n".join(
+        f'- {q["question"]} -> {basis_answer(q["b"], q["unit"])}' for q in settled)
+  if disputed:
+    text += "\n\nTHEY DISAGREE (the document is easy to misread here; settle it from the source):\n" + "\n".join(
+        f'- {q["question"]}\n    one: {basis_answer(q["a"], q["unit"])}\n    other: {basis_answer(q["b"], q["unit"])}'
+        for q in disputed)
+  return text + "]"
+
+
+def basis_conflicts(settled: list[dict], delivered: dict) -> list[str]:
+  """Where the finished work differs from a value that both solvers found."""
+  out = []
+  for q in settled:
+    d = delivered.get(q["id"])
+    if d and not basis_agree(q["type"], d["value"], q["a"]["value"], 0.03) and not basis_agree(
+        q["type"], d["value"], q["b"]["value"], 0.03):
+      out.append(f'- {q["question"]}\n    your deliverables: {str(d["value"])[:80]} {q["unit"]} ({str(d.get("source", ""))[:120]})'
+                 f'\n    two independent derivations: {basis_answer(q["b"], q["unit"])}')
+  return out
+
+
 def parse_json_list(answer: str) -> list[dict]:
   """The last JSON list of objects in an answer (empty when none parses)."""
   text = answer or ""
@@ -1880,6 +2004,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #                   turns when no values had been computed)
 OFF_BY_DEFAULT = {
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
+    "PLE_BASIS",  # two independent derivations of the starting quantities, compared by code (Dec 22); A/B first
     "PLE_SPECLIST",
     "PLE_BINDER",  # with PLE_SPECLIST: a fresh agent writes the closure bindings (r13: builders never did)
     # hypothesis from frame (full2: 1.6% and 4% shortfalls on the grader's recomputation); A/B first
@@ -1989,6 +2114,9 @@ class Pipeline:
     self.spec_task: Any = None  # PLE_SPECLIST: the parallel spec reader
     self.spec_reqs: list[dict] = []
     self.spec_sent = False
+    self.basis_task: Any = None  # PLE_BASIS: questions, then two solvers, beside the work step
+    self.basis: tuple[list[dict], list[dict], list[dict]] = ([], [], [])  # questions, settled, disputed
+    self.basis_sent = False
     self.best_bytes = None  # deliverable bytes of the 'best' snapshot (keep_best)  # PLE_REGFLOOD's wide scan is in {WORK}/flood
     self.checks_written = False  # checks.py written from the register before the build
     self.best_defects: int | None = None  # fewest defects seen (keep_best)
@@ -2058,9 +2186,10 @@ class Pipeline:
     return answer
 
   async def resume_in_context(
-      self, name: str, n: int, gap: str, deadline: float
+      self, name: str, n: int, gap: str, deadline: float, raw: bool = False
   ) -> str | None:
-    """Continues the phase's own conversation; None if there is none to continue."""
+    """Continues the phase's own conversation; None if there is none to continue. raw sends the text as it is: the
+    default frame says "do not survey again", which contradicts a request to go back to a source document."""
     agent, phase = self.last if self.last else (None, None)
     if agent is None or not getattr(agent, "messages", None) or self.fatal:
       return None
@@ -2069,7 +2198,7 @@ class Pipeline:
         f"{name}+{n + 1}: same conversation, {int((phase.deadline - time.monotonic()) / 60)} min"
     )
     try:
-      answer = await agent.resume(
+      answer = await agent.resume(gap if raw else
           f"This step is not finished: still missing {gap}. You have more time now."
           " Do not survey again: you already know the files. Finish the missing"
           " parts, then end with the output this step requires."
@@ -3193,21 +3322,26 @@ class Pipeline:
     if flag("PLE_SPECLIST"):
       self.spec_task = asyncio.create_task(self.spec_reader())
       self.on_agent = lambda agent: setattr(agent, "inject", self.spec_note)
+    if flag("PLE_BASIS"):
+      self.basis_task = asyncio.create_task(self.basis_reader())
+      self.on_agent = lambda agent: setattr(agent, "inject", self.basis_inject)
     if plain:  # exactly the plain loop's prompt and no mid-run checks; the harness only acts after it finishes
       self.summary = await self.phase(
           "work", serve.SYSTEM, self.session.instruction,
           self.end - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0) - checker_reserve(self.total)
-          - spec_reserve(self.total))
+          - spec_reserve(self.total) - basis_reserve(self.total))
     else:
       self.summary = await self.phase(
           "work", serve.SYSTEM + THIN_NOTE, user,
           self.end - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0) - checker_reserve(self.total)
-          - spec_reserve(self.total),
+          - spec_reserve(self.total) - basis_reserve(self.total),
           complete=self.thin_check if flag("PLE_EARLYGATE") else self.files_complete, milestone=0.25,
       )
     if self.fatal:
       return f"Stopped: the model endpoint is unusable ({self.fatal})."
     claim, last, before = self.summary or "", None, None
+    if flag("PLE_BASIS"):
+      await self.basis_round()
     if flag("PLE_SPECLIST"):  # before the gate, so the format gate still runs after any design change
       await self.closure_round(claim)
     rounds = THIN_GATE_MAX if flag("PLE_GATEMORE") else THIN_GATE_ROUNDS
@@ -3284,6 +3418,120 @@ class Pipeline:
       resumed = await self.resume_in_context(
           "work-gate", THIN_GATE_ROUNDS + 2, thin_gate_message(problems, None, claim), self.end - FINAL_SEC)
       self.summary = resumed or self.summary
+
+  async def side_agent(self, name: str, system: str, seconds: float, late: str = "", file: str = "",
+                       parse: Any = parse_json_list) -> str:
+    """One fresh read-only conversation beside the builder's. If it ends without a parseable list, it is asked once
+    for the list in the same conversation (late), then the file it kept as it went is used."""
+    phase = PhaseSession(self.session, min(time.monotonic() + seconds, self.end - FINAL_SEC))
+    agent, answer = None, ""
+    try:
+      agent = serve.Agent(phase, system=system, user=self.task(), read_only=True, trace=f"{WORK}/transcript.log|{name}")
+      answer = await agent.run() or ""
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.log(f"{name}: {type(exc).__name__}: {str(exc)[:160]}")
+    answer = answer or getattr(phase, "final_message", "") or ""
+    if late and not parse(answer) and getattr(agent, "messages", None) and self.left() > SPEC_LATE_SEC * 2:
+      phase.deadline = time.monotonic() + SPEC_LATE_SEC / 2
+      try:
+        answer = await agent.resume(late) or answer
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.log(f"{name}: late list: {type(exc).__name__}: {str(exc)[:160]}")
+    if file and not parse(answer):
+      try:
+        answer = (await self.session.exec(f"cat {shlex.quote(file)} 2>/dev/null", 30)).get("output") or answer
+      except Exception:  # pylint: disable=broad-except
+        pass
+    return answer
+
+  async def basis_reader(self) -> None:
+    """PLE_BASIS. One misread starting quantity fails many requirements at once (r14 cooling: a system volume of
+    2,461 gal instead of 8,553 failed at least six families), and a model rarely finds its own misreading. A question
+    writer names the starting quantities; two solvers answer them without seeing the builder or each other; code
+    compares the answers; the builder gets both derivations while it is still working."""
+    late = "Your time is over. Do not open more files. Output the JSON list now, in the required format, and stop."
+    try:
+      await self.session.exec(f"mkdir -p {WORK}/basis/ask {WORK}/basis/s1 {WORK}/basis/s2", 30)
+      t0 = time.monotonic()
+      fill = lambda t, me, **kw: self.fill(t, work=WORK, me=me, **kw)
+      questions = parse_questions(await self.side_agent(
+          "basis-ask", fill(BASIS_ASK, "ask"), min(BASIS_ASK_SEC, BASIS_ASK_SHARE * self.total), late, parse=parse_questions))
+      await self.log(f"basis: {len(questions)} question(s) in {int((time.monotonic() - t0) / 60)} min")
+      if not questions:
+        return
+      sec = min(BASIS_SOLVE_SEC, BASIS_SOLVE_SHARE * self.total)
+      got = await asyncio.gather(*(self.side_agent(
+          f"basis-s{i + 1}", fill(BASIS_SOLVE, f"s{i + 1}", lens=lens, questions=question_lines(questions)), sec, late,
+          f"{WORK}/basis/s{i + 1}/answers.json") for i, lens in enumerate(BASIS_LENSES)))
+      a, b = basis_table(got[0]), basis_table(got[1])
+      settled, disputed = basis_compare(questions, a, b)
+      self.basis = (questions, settled, disputed)
+      await self.log(f"basis: answered {len(a)}/{len(b)}, same {len(settled)}, different {len(disputed)},"
+                     f" {int((time.monotonic() - t0) / 60)} min")
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.log(f"basis: failed: {type(exc).__name__}: {str(exc)[:200]}")
+
+  @staticmethod
+  def fill(template: str, **values: str) -> str:
+    """Fills {name} fields; braces inside the values are doubled because serve.Agent formats the prompt once more."""
+    for k, v in values.items():
+      template = template.replace("{" + k + "}", v.replace("{", "{{").replace("}", "}}"))
+    return template
+
+  async def basis_inject(self) -> str | None:
+    """Given once to the running work step when both solvers are done (None while they work)."""
+    if self.basis_task is None:
+      return ""
+    if not self.basis_task.done():
+      return None
+    self.basis_sent = True
+    note = basis_note(*self.basis[1:])
+    if note:
+      await self.log(f"basis: note sent ({len(self.basis[1])} same, {len(self.basis[2])} different)")
+    return note
+
+  async def basis_round(self) -> None:
+    """After the work step: a fresh reader reports the value the deliverables use for each settled question, code
+    compares, and only the conflicts go back to the builder, once."""
+    if self.basis_task is not None and not self.basis_task.done():
+      try:
+        await asyncio.wait_for(asyncio.shield(self.basis_task), max(1.0, min(600.0, self.left() - MIN_ROUND_SEC)))
+      except Exception:  # pylint: disable=broad-except
+        self.basis_task.cancel()
+        await self.log("basis: solvers not finished, skipped")
+        return
+    questions, settled, disputed = self.basis
+    if not settled and (self.basis_sent or not disputed):
+      return
+    if self.left() < MIN_ROUND_SEC:
+      await self.log("basis: no time to compare")
+      return
+    conflicts: list[str] = []
+    if settled:
+      paths = ", ".join(self.paths) or "the output files named in the task text"
+      answer = await self.side_agent("basis-read", self.fill(BASIS_READ, paths=paths, questions=question_lines(settled)),
+                                     min(BASIS_READ_SEC, self.left() / 3),
+                                     "Your time is over. Output the JSON list now and stop.")
+      delivered = basis_table(answer)
+      conflicts = basis_conflicts(settled, delivered)
+      await self.log(f"basis: deliverables state {len(delivered)} of {len(settled)}, {len(conflicts)} conflict(s)")
+    parts = []
+    if conflicts:
+      parts.append("Your finished work was compared with values that two other engineers each derived from the task"
+                   " documents without seeing it. These differ:\n" + "\n".join(conflicts))
+    if disputed and not self.basis_sent:
+      parts.append(basis_note([], disputed))
+    if not parts:
+      return
+    resumed = await self.resume_in_context(
+        "work-basis", 0, "\n\n".join(parts) + "\n\nFor each one open the source and list what each value includes. If"
+        " yours is wrong, correct it and everything that depends on it in every deliverable; if yours is right, leave it"
+        " and go on. Do not change anything else.", self.end - FINAL_SEC
+        - (thin_gate_reserve(self.total) / 2 if flag("PLE_THINGATE") else 0), raw=True)
+    if resumed is None:
+      await self.log("basis: no builder conversation to resume")
+      return
+    self.summary = resumed or self.summary
 
   async def spec_reader(self) -> None:
     """PLE_SPECLIST: a fresh read-only conversation, running at the same time as the work step, that lists the hard

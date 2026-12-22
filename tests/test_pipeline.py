@@ -1440,3 +1440,130 @@ def test_closure_with_binder_sends_builder_only_checked_defects(monkeypatch, tmp
   assert len(systems) == 1 and "R1 | flush velocity | >= 4" in systems[0] and "/x/output" in systems[0]
   assert "R1 fails" in msgs[0] and "R2 has no binding" in msgs[0] and "Write /" not in msgs[0]
   assert len(msgs) <= 2 and "1 pass" in logs[-1], logs
+
+
+def test_basis_agree_and_compare():
+  import harness as h
+  assert h.basis_agree("number", "8,553 gal", 8500) and not h.basis_agree("number", 2461, 8553)
+  assert h.basis_agree("number", 0, 0) and not h.basis_agree("number", "n/a", 3)
+  assert h.basis_agree("choice", "Molybdate-azole", "molybdate azole") and not h.basis_agree("choice", "A", "B")
+  q = h.parse_questions('x [{"id":"Q1","question":"Volume of C3?","type":"number","unit":"gal"},'
+                        '{"id":"Q1","question":"dup"},{"id":"Q2","question":"Which?","type":"choice","options":["a","b"]},'
+                        '{"id":"Q3","question":"","type":"number"},{"id":"Q4","question":"Flow?","type":"number"}]')
+  assert [x["id"] for x in q] == ["Q1", "Q2", "Q4"]
+  a = h.basis_table('[{"id":"Q1","value":8553},{"id":"Q2","value":"a"},{"id":"Q4","value":null}]')
+  b = h.basis_table('[{"id":"Q1","value":8540},{"id":"Q2","value":"b"},{"id":"Q4","value":3}]')
+  settled, disputed = h.basis_compare(q, a, b)
+  assert [x["id"] for x in settled] == ["Q1"] and [x["id"] for x in disputed] == ["Q2"]
+  assert len(h.basis_conflicts(settled, {"Q1": {"value": 2461}})) == 1
+  assert h.basis_conflicts(settled, {"Q1": {"value": "8,700"}}) == [] and h.basis_conflicts(settled, {}) == []
+  assert h.basis_note([], []) == "" and "SAME" in h.basis_note(settled, []) and "DISAGREE" in h.basis_note([], disputed)
+
+
+def _basis_pipeline(monkeypatch, tmp_path, delivered, log):
+  import time, harness, serve
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "work"))
+  monkeypatch.setenv("PLE_BASIS", "1")
+  seen = {"names": [], "resumed": []}
+  class Stub:
+    def __init__(self, phase, system, user, read_only=False, trace="", **k):
+      assert read_only
+      self.name, self.messages = trace.split("|")[-1], [1]
+      self.system = system.format(workdir="/w", mcp="", minutes=30)  # as serve.Agent does
+      seen["names"].append(self.name); seen[self.name] = self.system
+    async def run(self):
+      if self.name == "basis-ask":
+        return '[{"id":"Q1","question":"System volume of {C3}?","type":"number","unit":"gal"}]'
+      if self.name == "basis-read":
+        return json.dumps([{"id": "Q1", "value": delivered, "source": "calc.xlsx B2"}])
+      if self.name == "basis-s2":
+        return "ran out of time"
+      return '[{"id":"Q1","value":8553,"how":"pipes + chillers","source":"M-501"}]'
+    async def resume(self, text):
+      seen["resumed"].append(self.name)
+      return '[{"id":"Q1","value":8540,"how":"sum","source":"M-501"}]'
+  monkeypatch.setattr(serve, "Agent", Stub)
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.session = FakeSession(str(tmp_path))
+  p.start, p.total, p.fatal = time.monotonic(), 10800.0, None
+  p.end = p.start + p.total
+  p.paths, p.summary = ["/out/calc.xlsx"], "built"
+  p.basis, p.basis_task, p.basis_sent = ([], [], []), None, False
+  p.task = lambda: "Design it."
+  p.last = ("BUILDER", None)
+  async def lg(t): log.append(t)
+  p.log = lg
+  return p, seen
+
+
+def test_basis_reader_note_and_conflict(monkeypatch, tmp_path):
+  import asyncio
+  log, sent = [], []
+  p, seen = _basis_pipeline(monkeypatch, tmp_path, 2461, log)
+  async def resume(name, n, gap, deadline, raw=False):
+    assert p.last == ("BUILDER", None)
+    sent.append((name, gap, raw)); return "fixed"
+  p.resume_in_context = resume
+  async def go():
+    p.basis_task = asyncio.create_task(p.basis_reader())
+    assert await p.basis_inject() is None
+    await p.basis_task
+    note = await p.basis_inject()
+    assert "8540" in note and "System volume of {C3}?" in note
+    await p.basis_round()
+  asyncio.run(go())
+  assert seen["names"] == ["basis-ask", "basis-s1", "basis-s2", "basis-read"] and seen["resumed"] == ["basis-s2"]
+  assert "System volume of {C3}?" in seen["basis-s1"] and "{questions}" not in seen["basis-s1"] and "{lens}" not in seen["basis-s1"]
+  assert seen["basis-s1"] != seen["basis-s2"] and '"id": "Q1"' in seen["basis-ask"]
+  assert "2461" not in seen["basis-s1"] + seen["basis-s2"]  # the solvers never see the builder's value
+  assert len(sent) == 1 and sent[0][0] == "work-basis" and sent[0][2] is True and "2461" in sent[0][1]
+  assert p.summary == "fixed", log
+
+
+def test_basis_no_conflict_leaves_builder_alone(monkeypatch, tmp_path):
+  import asyncio
+  log, sent = [], []
+  p, seen = _basis_pipeline(monkeypatch, tmp_path, 8600, log)
+  async def resume(*a, **k): sent.append(a); return "x"
+  p.resume_in_context = resume
+  async def go():
+    p.basis_task = asyncio.create_task(p.basis_reader()); await p.basis_task
+    await p.basis_inject(); await p.basis_round()
+  asyncio.run(go())
+  assert sent == [] and p.summary == "built"
+
+
+def test_basis_failure_never_stops_the_run(monkeypatch, tmp_path):
+  import asyncio, serve
+  log = []
+  p, _ = _basis_pipeline(monkeypatch, tmp_path, 1, log)
+  class Broken:
+    def __init__(self, *a, **k): raise RuntimeError("endpoint down")
+  monkeypatch.setattr(serve, "Agent", Broken)
+  async def go():
+    p.basis_task = asyncio.create_task(p.basis_reader()); await p.basis_task
+    assert await p.basis_inject() == ""
+    await p.basis_round()
+  asyncio.run(go())
+  assert p.basis == ([], [], []) and p.summary == "built"
+
+
+def test_basis_reserve_flag(monkeypatch):
+  import harness
+  monkeypatch.delenv("PLE_BASIS", raising=False); assert harness.basis_reserve(10800) == 0.0
+  monkeypatch.setenv("PLE_BASIS", "1"); assert round(harness.basis_reserve(10800)) == 1512
+
+
+def test_resume_raw_has_no_do_not_survey_frame():
+  import asyncio, time, types, harness
+  got = []
+  class A:
+    messages = [1]
+    async def resume(self, t): got.append(t); return "ok"
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.last, p.fatal, p.end = (A(), types.SimpleNamespace(deadline=0, final_message="")), None, time.monotonic() + 5000
+  async def nop(*a): pass
+  p.log = p.sync_archives = nop
+  asyncio.run(p.resume_in_context("x", 0, "open the source", p.end, raw=True))
+  asyncio.run(p.resume_in_context("x", 0, "sheet B", p.end))
+  assert got[0] == "open the source" and "Do not survey again" in got[1]
