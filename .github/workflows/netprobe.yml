@@ -20,6 +20,23 @@ jobs:
           curl -s -m 30 -o /tmp/m.json -w 'models list http=%{http_code} t=%{time_total}\n' $U/models >> $O
           python3 -c "import json;d=[m['id'] for m in json.load(open('/tmp/m.json'))['data']];print(len(d),'models;',[x for x in d if any(k in x for k in ('glm','gpt-oss','gemma','nemotron-3','kimi','qwen3','deepseek','step','minimax','mistral-large'))])" >> $O 2>&1
           ask() { curl -s -m $3 -o /tmp/r -w "$2 key$4 http=%{http_code} connect=%{time_connect} first=%{time_starttransfer} total=%{time_total} " $U/chat/completions -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d "{\"model\":\"$2\",\"messages\":[{\"role\":\"user\",\"content\":\"Say ok\"}],\"max_tokens\":20}" >> $O; head -c 160 /tmp/r | tr '\n' ' ' >> $O; echo >> $O; : > /tmp/r; }
-          for m in nvidia/nemotron-3-ultra-550b-a55b moonshotai/kimi-k3.1-pro openai/gpt-oss-120b google/gemma-4-26b-it; do ask $K1 $m 90 1; done
-          i=0; for k in ${KEYS//,/ }; do i=$((i+1)); ask $k z-ai/glm-5.3-flash 240 $i; done
+          cat > /tmp/p.py <<'PY'
+          import json,os,time,urllib.request,concurrent.futures as cf
+          K=[k for k in os.environ['NVIDIA_KEYS'].replace('\n',',').replace(' ',',').split(',') if k]
+          U='https://integrate.api.nvidia.com/v1/chat/completions'
+          T=[{'type':'function','function':{'name':'exec','description':'Run a shell command','parameters':{'type':'object','properties':{'command':{'type':'string'}},'required':['command']}}}]
+          M=['z-ai/glm-5.3-flash','deepseek-ai/deepseek-v4.1-flash','nvidia/nemotron-3-ultra-550b-a55b','nvidia/nemotron-3.5-super-vl-120b-a12b','nvidia/nemotron-3.5-lightning','minimaxai/minimax-m3.1-flash','moonshotai/kimi-k3.1-pro','google/gemma-4-31b-it','openai/gpt-oss-20b','stepfun-ai/step-5-preview-600b-a27b']
+          def one(a):
+            m,i=a; t=time.time()
+            body={'model':m,'messages':[{'role':'user','content':'Use the exec tool to list the files in /app. '+'context '*1500}],'tools':T,'max_tokens':1500}
+            try:
+              r=urllib.request.Request(U,json.dumps(body).encode(),{'Authorization':'Bearer '+K[i%len(K)],'Content-Type':'application/json'})
+              d=json.load(urllib.request.urlopen(r,timeout=400)); c=d['choices'][0]
+              return m,i,'ok %.0fs tool=%s out=%s'%(time.time()-t,bool(c['message'].get('tool_calls')),d.get('usage',{}).get('completion_tokens'))
+            except urllib.error.HTTPError as e: return m,i,'http %d %.0fs %s'%(e.code,time.time()-t,e.read()[:90])
+            except Exception as e: return m,i,'%s %.0fs'%(type(e).__name__,time.time()-t)
+          with cf.ThreadPoolExecutor(10) as ex:
+            for r in sorted(ex.map(one,[(m,i) for i in range(3) for m in M])): print(*r)
+          PY
+          timeout 1200 python3 /tmp/p.py >> $O 2>&1
           git clone -q --depth 1 -b devrun-results "https://x-access-token:${GH_PUSH}@github.com/${GITHUB_REPOSITORY}" $HOME/p; cp $O $HOME/p/probe-$GITHUB_RUN_NUMBER.txt; cd $HOME/p; git add -A; git -c user.name=d -c user.email=d@l commit -qm probe; for i in 1 2 3 4 5; do git push -q && break; git pull -q --rebase; done
