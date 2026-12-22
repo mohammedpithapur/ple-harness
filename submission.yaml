@@ -1,10 +1,15 @@
 # Verify-gated engineering harness for Physical-Engineering's Last Exam.
 # Built on google-research/ple sample_submissions/custom-openai (Apache-2.0).
 name: verify-gated-engineer
-model_api: google-cloud/gpt-oss-120b
+model_api: google-cloud/gemini-4-neon
 install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/harness.py
 env:
+  # The configuration measured on the dev tasks (same switches and the same 3 h working budget).
+  PLE_THIN: "1"
+  PLE_PLAINSTART: "1"
+  PLE_REGFLOOD: "0"
+  PLE_BUDGET_SEC: "10800"
   COMPACT_AT_TOKENS: "40000"
