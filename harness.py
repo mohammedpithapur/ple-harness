@@ -452,13 +452,23 @@ Do not add anything you cannot support. Keep only the requested files in the out
 # PLE_AUDIT (Dec 23). frame passed 24 of 29 requirement families and scored .32: each miss was one rule read slightly wrong
 # (a day count, a capacity in the wrong unit, a width no product gives) and repeated on all 31 items, with 199 of 280
 # minutes unused. The builder's own audit repeats its own reading, so two fresh auditors test the delivered files.
+SIDE_FRAME = (
+    "The text between the lines is a request that was given to a colleague, NOT to you. Do not carry it out.\n"
+    "--------------------------------------------------------------------\n",
+    "\n--------------------------------------------------------------------\n"
+    "End of the colleague's request. Your own job is the one in your instructions: study, test and report. You write only"
+    " in your own folder. You do not repair, rebuild or save any deliverable, script or record of the project, also when"
+    " you are sure how: report it. Your last message is the JSON list and nothing else.",
+)
 AUDIT_SEC, AUDIT_SHARE = 2400.0, 0.16
 AUDIT_ROUNDS = 2
 AUDIT_FIX_SEC = 1500.0  # a round needs this much after the audit, for the builder's repair
 AUDIT_COMMON = """You are an independent checking engineer. Another engineer delivered the package the task below asks for. You see
 the task, its documents and the delivered files, not their reasoning or scripts. Find what is wrong in the delivered files
-before the client does. Ignore everything under {work} except your own folder {work}/audit/{me}/, where your scripts go. Do
-not create, change or delete any delivered file or any project document.
+before the client does. Test the copy of the delivered files in {work}/audit/{me}/delivered/ (the originals are in the output
+folder the request names). Ignore everything else under {work} except your own folder {work}/audit/{me}/, where your scripts go.
+Do not create, change or delete any original file: a problem you repair instead of reporting is lost, because only your list
+reaches the engineer.
 
 {lens}
 
@@ -3762,10 +3772,14 @@ class Pipeline:
       if await self.missing():
         await self.log(f"audit {n + 1}: skipped, a deliverable is missing")
         return
-      await self.session.exec(f"mkdir -p {WORK}/audit/a{n}1 {WORK}/audit/a{n}2", 30)
+      # only folders that hold nothing but deliverables may be copied and put back as a whole
+      folders = sorted({os.path.dirname(p) for p in self.paths
+                        if re.search(r"/(?:output|submission|deliver\w*|results?)(?:/|$)", os.path.dirname(p))})[:4]
+      await self.audit_copy(n, folders)
       got = await asyncio.gather(*(self.side_agent(
-          f"audit-{n + 1}{i + 1}", self.fill(AUDIT_COMMON.replace("{lens}", lens), work=WORK, me=f"a{n}{i + 1}"), sec, late)
-          for i, lens in enumerate(AUDIT_LENSES)))
+          f"audit-{n + 1}{i + 1}", self.fill(AUDIT_COMMON.replace("{lens}", lens), work=WORK, me=f"a{n}{i + 1}"), sec, late,
+          colleague=True) for i, lens in enumerate(AUDIT_LENSES)))
+      await self.audit_restore(n, folders)
       lists = [[f for f in parse_json_list(a) if isinstance(f, dict) and f.get("rule")][:14] for a in got]
       found = [f for x in lists for f in x]
       await self.log(f"audit {n + 1}: {' + '.join(str(len(x)) for x in lists)} finding(s)")
@@ -3780,6 +3794,26 @@ class Pipeline:
         return
       self.summary = resumed or self.summary
 
+  async def audit_copy(self, n: int, folders: list[str]) -> None:
+    """Gives each auditor a copy of the delivered files and keeps one to restore from."""
+    keep = " && ".join(f"mkdir -p {WORK}/audit/keep{n}/{i} && cp -a {shlex.quote(f)}/. {WORK}/audit/keep{n}/{i}/"
+                       for i, f in enumerate(folders)) or "true"
+    loose = " ".join(shlex.quote(p) for p in self.paths if not any(p.startswith(f + "/") for f in folders))
+    await self.session.exec(
+        f"mkdir -p {WORK}/audit/a{n}1/delivered {WORK}/audit/a{n}2/delivered; {keep}; for a in 1 2; do"
+        f" cp -a {WORK}/audit/keep{n}/*/. {WORK}/audit/a{n}$a/delivered/ 2>/dev/null;"
+        + (f" cp -a {loose} {WORK}/audit/a{n}$a/delivered/ 2>/dev/null;" if loose else "") + " done; true", 120)
+
+  async def audit_restore(self, n: int, folders: list[str]) -> None:
+    """Puts the delivered files back when an auditor changed them."""
+    for i, f in enumerate(folders):
+      q, k = shlex.quote(f), f"{WORK}/audit/keep{n}/{i}"
+      out = (await self.session.exec(
+          f"test -d {k} && test -n \"$(ls -A {k})\" && ! diff -rq {k} {q} >/dev/null 2>&1 && find {q} -mindepth 1 -delete"
+          f" && cp -a {k}/. {q}/ && echo RESTORED; true", 120)).get("output") or ""
+      if "RESTORED" in out:
+        await self.log(f"audit {n + 1}: an auditor changed the delivered files; restored")
+
   def is_package(self) -> bool:
     """A design package (archive, model, data file) as against a written document."""
     return any(p.lower().rsplit(".", 1)[-1] in ("zip", "ifc", "json", "csv", "dxf", "py", "xlsm") for p in self.paths) or (
@@ -3791,7 +3825,7 @@ class Pipeline:
     await self.session.exec(f"mkdir -p {WORK}/readers/r1 {WORK}/readers/r2", 30)
     got = await asyncio.gather(*(self.side_agent(
         f"reader-{i + 1}", self.fill(READER_COMMON.replace("{lens}", lens), work=WORK, me=f"r{i + 1}"),
-        min(READER_SEC, READER_SHARE * self.total), late) for i, lens in enumerate(READER_LENSES)))
+        min(READER_SEC, READER_SHARE * self.total), late, colleague=True) for i, lens in enumerate(READER_LENSES)))
     lists = [[f for f in parse_json_list(a) if isinstance(f, dict) and f.get("finding")][:20] for a in got]
     await self.log(f"readers: {' + '.join(str(len(x)) for x in lists)} finding(s)")
     return [f for x in lists for f in x]
@@ -3810,13 +3844,16 @@ class Pipeline:
     return READER_MERGE.replace("{findings}", numbered(found, ("finding", "source", "rule", "consequence")))
 
   async def side_agent(self, name: str, system: str, seconds: float, late: str = "", file: str = "",
-                       parse: Any = parse_json_list) -> str:
+                       parse: Any = parse_json_list, colleague: bool = False) -> str:
     """One fresh read-only conversation beside the builder's. If it ends without a parseable list, it is asked once
     for the list in the same conversation (late), then the file it kept as it went is used."""
     phase = PhaseSession(self.session, min(time.monotonic() + seconds, self.end - FINAL_SEC))
     agent, answer = None, ""
     try:
-      agent = serve.Agent(phase, system=system, user=self.task(), read_only=True, trace=f"{WORK}/transcript.log|{name}")
+      # Dec 23: with the bare task as its message an auditor carried the task out: it edited the builder's script, rebuilt
+      # the zip and reported "[]"; a reader wrote its own memo. The message now says whose task it is.
+      user = (SIDE_FRAME[0] + self.task() + SIDE_FRAME[1]) if colleague else self.task()
+      agent = serve.Agent(phase, system=system, user=user, read_only=True, trace=f"{WORK}/transcript.log|{name}")
       answer = await agent.run() or ""
     except Exception as exc:  # pylint: disable=broad-except
       await self.log(f"{name}: {type(exc).__name__}: {str(exc)[:160]}")

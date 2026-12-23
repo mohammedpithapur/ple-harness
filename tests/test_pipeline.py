@@ -1758,7 +1758,8 @@ def test_readers_feed_the_review_pass(monkeypatch):
   p.left = lambda: p.end - time.monotonic()
   p.session = FakeSession("/tmp")
   async def log(t): logs.append(t)
-  async def side(name, system, sec, late="", file="", parse=None):
+  async def side(name, system, sec, late="", file="", parse=None, colleague=False):
+    assert colleague
     return json.dumps([{"finding": f"{name} item {{x}}", "source": "s", "rule": "r", "consequence": "c"}, {"bad": 1}])
   async def resume(name, n, text, deadline, raw=False):
     sent.append(text); return "ok"
@@ -1799,7 +1800,8 @@ def test_audit_rounds_stop_when_clean(monkeypatch):
   p.session = FakeSession("/tmp")
   async def log(t): logs.append(t)
   async def missing(): return gone
-  async def side(name, system, sec, late="", file="", parse=None):
+  async def side(name, system, sec, late="", file="", parse=None, colleague=False):
+    assert colleague
     asked.append(name)
     return json.dumps([{"rule": "cl 1 {a}", "where": "x"}]) if name.startswith("audit-1") else "[]"
   async def resume(name, n, text, deadline, raw=False): sent.append(text); return "ok"
@@ -1838,3 +1840,20 @@ def test_plain_output_paths_and_express_rules(tmp_path):
   p = tmp_path / "m.ifc"; m.write(str(p))
   out = subprocess.run([sys.executable, "-", str(p)], input=harness.EXPRESS, capture_output=True, text=True).stdout
   assert out.startswith("EXPRESS m.ifc: ") and "ContainedInStructure" in out, out
+
+
+def test_audit_works_on_a_copy_and_restores(tmp_path, monkeypatch):
+  import asyncio, harness
+  out = tmp_path / "output"; out.mkdir(); (out / "a.csv").write_text("1"); (out / "sub").mkdir(); (out / "sub" / "b").write_text("2")
+  monkeypatch.setattr(harness, "WORK", str(tmp_path / "w"))
+  p = harness.Pipeline.__new__(harness.Pipeline); logs = []
+  p.session, p.paths = FakeSession(str(tmp_path)), [str(out / "a.csv"), str(tmp_path / "loose.xlsx")]
+  (tmp_path / "loose.xlsx").write_text("l")
+  async def log(t): logs.append(t)
+  p.log = log
+  asyncio.run(p.audit_copy(0, [str(out)]))
+  assert (tmp_path / "w/audit/a02/delivered/sub/b").read_text() == "2" and (tmp_path / "w/audit/a01/delivered/loose.xlsx").exists()
+  asyncio.run(p.audit_restore(0, [str(out)])); assert not logs
+  (out / "a.csv").write_text("changed"); (out / "new").write_text("x"); (out / "sub" / "b").unlink()
+  asyncio.run(p.audit_restore(0, [str(out)]))
+  assert (out / "a.csv").read_text() == "1" and not (out / "new").exists() and (out / "sub" / "b").read_text() == "2" and "restored" in logs[0]
