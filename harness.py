@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import sys
+import tempfile
 import json
 import os
 import re
@@ -1740,14 +1742,27 @@ import os, re, sys
 p = sys.argv[1]
 try:
     import ifcopenshell, ifcopenshell.validate as iv
+except ImportError:
+    print("NOLIB"); sys.exit(0)
+try:
     model = ifcopenshell.open(p)
 except Exception:
     sys.exit(0)
+try:
+    import ifcopenshell.util.unit as iu
+    if not iu.get_project_unit(model, "LENGTHUNIT"):
+        raise ValueError("no LENGTHUNIT in the project's IfcUnitAssignment")
+    iu.calculate_unit_scale(model)
+except ImportError:
+    pass
+except Exception as e:
+    print(f"EXPRESS {os.path.basename(p)}: a reader cannot resolve the length unit ({str(e)[:160]}); write IfcProject with a "
+          "valid IfcUnitAssignment, units and representation context in the attribute order of the schema")
 log = iv.json_logger()
 try:
     iv.validate(model, log, express_rules=True)
 except Exception as e:
-    print("skipped", type(e).__name__); sys.exit(0)
+    print("NOLIB" if isinstance(e, ImportError) else f"skipped {type(e).__name__}"); sys.exit(0)
 bad = [st for st in log.statements if not isinstance(st, dict) or st.get("level", "error") == "error"]
 def text(st):
     t = str(st.get("message") if isinstance(st, dict) else st)
@@ -2909,10 +2924,35 @@ class Pipeline:
       for m in models[:2]:
         out = (await self.session.exec(f"timeout 280 python3 - {shlex.quote(m)} <<'EOF_EXPRESS'\n{EXPRESS}\nEOF_EXPRESS", 300)
                ).get("output") or ""
+        if "NOLIB" in out:
+          out = await self.express_here(m)
         problems += [f"[FORMAT] {l[8:]}" for l in out.splitlines() if l.startswith("EXPRESS ")]
     except Exception as exc:  # pylint: disable=broad-except
       await self.log(f"shapes: {type(exc).__name__}: {str(exc)[:160]}")
     return problems
+
+  async def express_here(self, path: str) -> str:
+    """The same check in the harness's own container, for tasks whose container has no ifcopenshell. Dec 23: a hand-
+    written model with 122 violations passed the gate because the check could not run there."""
+    with tempfile.TemporaryDirectory() as tmp:
+      local = os.path.join(tmp, os.path.basename(path))
+      data = await self.session.read_file(path)
+      with open(local, "wb") as f:
+        f.write(data)
+      with open(os.path.join(tmp, "express_check.py"), "w") as f:
+        f.write(EXPRESS)
+      proc = await asyncio.create_subprocess_exec(
+          sys.executable, "-I", os.path.join(tmp, "express_check.py"), local, stdout=asyncio.subprocess.PIPE,
+          stderr=asyncio.subprocess.DEVNULL, cwd=tmp)
+      try:
+        out, _ = await asyncio.wait_for(proc.communicate(), 280)
+      except asyncio.TimeoutError:
+        proc.kill()
+        return ""
+    text = out.decode(errors="replace")
+    await self.log(f"express: checked {os.path.basename(path)} in the harness container"
+                   f"{' (no library here either)' if 'NOLIB' in text else ''}")
+    return text
 
   async def conventions(self) -> list[str]:
     """PLE_CONVENTIONS: fractions in percent columns (mv: markup 0.095 where the grader reads 9.5) and zero

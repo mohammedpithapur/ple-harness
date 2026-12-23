@@ -1857,3 +1857,19 @@ def test_audit_works_on_a_copy_and_restores(tmp_path, monkeypatch):
   (out / "a.csv").write_text("changed"); (out / "new").write_text("x"); (out / "sub" / "b").unlink()
   asyncio.run(p.audit_restore(0, [str(out)]))
   assert (out / "a.csv").read_text() == "1" and not (out / "new").exists() and (out / "sub" / "b").read_text() == "2" and "restored" in logs[0]
+
+
+def test_models_are_checked_here_when_the_task_container_cannot(tmp_path, monkeypatch):
+  import asyncio, harness, ifcopenshell, ifcopenshell.guid as g
+  monkeypatch.setenv("PLE_SHAPE", "1")
+  m = ifcopenshell.file(schema="IFC4"); m.create_entity("IfcProject", GlobalId=g.new())
+  (tmp_path / "output").mkdir(); path = tmp_path / "output" / "m.ifc"; m.write(str(path))
+  class S(FakeSession):
+    async def exec(self, command, timeout_sec=60): return {"output": "NOLIB\n" if "EOF_EXPRESS" in command else ""}
+    async def read_file(self, p): return open(p, "rb").read()
+  p = harness.Pipeline.__new__(harness.Pipeline); logs = []
+  p.session, p.paths = S(str(tmp_path)), [str(path)]
+  async def log(t): logs.append(t)
+  p.log = log
+  found = asyncio.run(p.shapes())
+  assert any("length unit" in f for f in found) and all(f.startswith("[FORMAT]") for f in found), (found, logs)
