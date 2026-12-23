@@ -1724,6 +1724,33 @@ for root, _, files in os.walk(sys.argv[1]):
             print(f"IFCBAD {rel}: {len(bad)} schema violation(s), {len(kinds)} different: {'; '.join(kinds[:8])}")
 """
 
+EXPRESS = r"""
+# data-hall offset (Dec 23): 814 schema and EXPRESS violations, score 0, and nothing had checked the model
+import os, re, sys
+p = sys.argv[1]
+try:
+    import ifcopenshell, ifcopenshell.validate as iv
+    model = ifcopenshell.open(p)
+except Exception:
+    sys.exit(0)
+log = iv.json_logger()
+try:
+    iv.validate(model, log, express_rules=True)
+except Exception as e:
+    print("skipped", type(e).__name__); sys.exit(0)
+bad = [st for st in log.statements if not isinstance(st, dict) or st.get("level", "error") == "error"]
+def text(st):
+    t = str(st.get("message") if isinstance(st, dict) else st)
+    return re.sub(r"#\d+|'[0-9A-Za-z_$]{22}'", "..", " ".join(t.split()))[:260]
+kinds = {}
+for st in bad:
+    kinds[text(st)] = kinds.get(text(st), 0) + 1
+if bad:
+    top = sorted(kinds.items(), key=lambda x: -x[1])[:6]
+    print(f"EXPRESS {os.path.basename(p)}: {len(bad)} schema/EXPRESS violation(s) from validate(..., express_rules=True), "
+          f"{len(kinds)} different: " + "; ".join(f"{n} x {t}" for t, n in top))
+"""
+
 IFC_ATTRS = r"""
 # data-hall-mep-routing-offset (s29a): solution.py built entities positionally with one argument too many
 # ("IfcBuildingStorey has only 10 attributes but 11 were provided"); the fix round re-read the script and
@@ -2055,6 +2082,8 @@ except OSError:
   PLEKIT = ""
 
 try:
+  with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "shapecheck.py")) as _f:
+    SHAPECHECK = _f.read()
   with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "citefix.py")) as _f:
     CITEFIX = _f.read()
   with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "reqscan.py")) as _f:
@@ -2177,6 +2206,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 OFF_BY_DEFAULT = {
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
     "PLE_CITEFIX",  # one document and one full clause per register row, rewritten by code (Dec 23)
+    "PLE_SHAPE",  # gate: delivered files against supplied templates and schemas; EXPRESS rules; more rounds (Dec 23)
     "PLE_AUDIT",  # packages: two fresh auditors test the delivered files, the builder repairs, up to two rounds (Dec 23)
     "PLE_READERS",  # document tasks: two readers work beside the builder, plus an explicitness pass (Dec 23); A/B first
     "PLE_LOOKAGAIN",  # use the time left: go back through the sources against the finished work (Dec 23); A/B first
@@ -2850,7 +2880,29 @@ class Pipeline:
     ]
     return (problems + stale + await self.placeholders() + await self.lint_register() + await self.trace()
             + await self.superseded_notes() + await self.conventions()
-            + await self.dry_runs() + await self.ifc_clashes())
+            + await self.dry_runs() + await self.ifc_clashes() + await self.shapes())
+
+  async def shapes(self) -> list[str]:
+    """PLE_SHAPE: delivered files against the templates and JSON schemas in the task folder (shapecheck.py), and
+    building models against the EXPRESS rules, which an IFC checker applies beside the schema."""
+    if not flag("PLE_SHAPE"):
+      return []
+    folders = sorted({os.path.dirname(p) for p in self.paths if os.path.dirname(p)})
+    models = [p for p in self.paths if p.lower().endswith(".ifc")]
+    problems = []
+    try:
+      if folders:
+        out = (await self.session.exec(f"python3 - {' '.join(map(shlex.quote, folders))} <<'EOF_SHAPE'\n{SHAPECHECK}\nEOF_SHAPE",
+                                       120)).get("output") or ""
+        problems += [f"[FORMAT] {l[6:]}: follow the supplied file exactly (names, nesting, type of each value), because the"
+                     " client reads these files with a program" for l in out.splitlines() if l.startswith("SHAPE ")]
+      for m in models[:2]:
+        out = (await self.session.exec(f"timeout 280 python3 - {shlex.quote(m)} <<'EOF_EXPRESS'\n{EXPRESS}\nEOF_EXPRESS", 300)
+               ).get("output") or ""
+        problems += [f"[FORMAT] {l[8:]}" for l in out.splitlines() if l.startswith("EXPRESS ")]
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.log(f"shapes: {type(exc).__name__}: {str(exc)[:160]}")
+    return problems
 
   async def conventions(self) -> list[str]:
     """PLE_CONVENTIONS: fractions in percent columns (mv: markup 0.095 where the grader reads 9.5) and zero
@@ -3482,7 +3534,7 @@ class Pipeline:
     # "Save it as /filesystem/Memo.docx": a full path without backticks (Dec 23: document tasks had no known deliverable)
     known = {os.path.basename(d["path"]) for d in self.contract}
     if not self.contract:
-      self.contract = [{"path": p, "source": "text"} for p in contract.saved_paths(self.session.instruction)
+      self.contract = [{"path": _resolve(p, self.workdir()), "source": "text"} for p in contract.saved_paths(self.session.instruction)
                        if os.path.basename(p) not in known]
     self.apply_deliverables(self.contract)
     plain = flag("PLE_PLAINSTART")  # r9: the plain loop's start (no starting files, no notes) beat ours, 0.290 vs 0.254
@@ -3535,7 +3587,7 @@ class Pipeline:
       await self.audit_rounds()
     if flag("PLE_SPECLIST"):  # before the gate, so the format gate still runs after any design change
       await self.closure_round(claim)
-    rounds = THIN_GATE_MAX if flag("PLE_GATEMORE") else THIN_GATE_ROUNDS
+    rounds = THIN_GATE_MAX if flag("PLE_GATEMORE") or flag("PLE_SHAPE") else THIN_GATE_ROUNDS
     if not flag("PLE_THINGATE"):  # r11: the end gate added nothing on top of the plain loop; test checkers alone
       rounds = 0
     for n in range(rounds):
@@ -3544,6 +3596,8 @@ class Pipeline:
       await self.log(f"thin gate {n + 1}: {len(problems)} defect(s): {problems[:6]}")
       if not problems or self.left() < MIN_ROUND_SEC / 2:
         break
+      if flag("PLE_SHAPE") and n >= THIN_GATE_ROUNDS and not any(p.startswith(("[MISSING]", "[FORMAT]", "[HARD]")) for p in problems):
+        break  # rounds after the third are only for defects that void the package
       if not gate_progress(n, before, problems):
         await self.log("thin gate: no change since the last round, stopping")
         break

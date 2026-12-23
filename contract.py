@@ -65,8 +65,9 @@ SAVED = re.compile(r"(?i)\b(?:sav|writ|deliver|creat|produc|put|plac|export|outp
 
 
 def saved_paths(text: str) -> list[str]:
-  """Absolute file paths the task tells the engineer to save, in order."""
-  return list(dict.fromkeys(m.group(1) for m in SAVED.finditer(text or "")))
+  """File paths the task tells the engineer to save, in order: absolute ones, else plain "output/model.ifc" ones."""
+  found = list(dict.fromkeys(m.group(1) for m in SAVED.finditer(text or "")))
+  return found or list(dict.fromkeys(re.findall(r"(?<![\w/.\-])(output/[\w\-]+\.[a-z]{2,5})\b", text or "")))
 
 
 def _column_sentence(after: str) -> str:

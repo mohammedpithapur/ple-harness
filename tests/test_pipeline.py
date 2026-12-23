@@ -1808,3 +1808,33 @@ def test_audit_rounds_stop_when_clean(monkeypatch):
   assert len(asked) == 4 and len(sent) == 1 and "cl 1 {a}" in sent[0] and "{left}" not in sent[0] and "0 + 0" in logs[-1]
   p.end = time.monotonic() + 3000; asyncio.run(p.audit_rounds()); assert len(asked) == 4 and "skipped" in logs[-1]
   p.end = time.monotonic() + 14000; gone.append("x"); asyncio.run(p.audit_rounds()); assert len(asked) == 4
+
+
+def test_shapecheck_against_templates(tmp_path):
+  import json, subprocess, sys, openpyxl, shapecheck
+  t, o = tmp_path / "templates", tmp_path / "output"; t.mkdir(); o.mkdir()
+  (t / "design_record.json").write_text(json.dumps({"sfrs": "", "zones": {"Z1": "", "Z2": ""}, "V": 0.0, "rows": [{"id": ""}], "note": None, "<extra>": 1, "how": "<number>"}))
+  (o / "design_record.json").write_text(json.dumps({"sfrs": "a", "zones": {"Z1": {"pattern": 3}, "Z2": "4"}, "V": 3, "rows": [{"id": "x"}, {"name": "y"}], "note": [1], "how": 4}))
+  (t / "plan.schema.json").write_text(json.dumps({"$schema": "http://json-schema.org/draft-07/schema#", "type": "object", "required": ["steps"]}))
+  (o / "plan.json").write_text("{}")
+  for path, cols in ((t / "sched_template.xlsx", ["Mark", "Size", "Cap"]), (o / "sched.xlsx", ["Mark", "Size", "Other"])):
+    wb = openpyxl.Workbook(); wb.active.title = "Main"; wb.active.append(["Title"]); wb.active.append(cols); wb.save(path)
+  run = lambda: subprocess.run([sys.executable, shapecheck.__file__, str(o)], capture_output=True, text=True).stdout
+  out = run()
+  assert "zones.Z1 is object but the supplied template has text" in out and "rows[1] lacks id" in out and "steps" in out and "columns Cap" in out
+  assert out.count("SHAPE") == 4, out
+  (o / "design_record.json").write_text(json.dumps({"sfrs": "a", "zones": {"Z1": "3", "Z2": "4"}, "V": 3, "rows": [{"id": "x"}], "how": 4, "note": None}))
+  assert "design_record" not in run()
+
+
+def test_plain_output_paths_and_express_rules(tmp_path):
+  import contract, harness, subprocess, sys, ifcopenshell, ifcopenshell.guid as g
+  assert contract.saved_paths("One script at output/solution.py that writes output/model.ifc. Read data/output/x.csv") == ["output/solution.py", "output/model.ifc"]
+  m = ifcopenshell.file(schema="IFC4")
+  a = m.create_entity("IfcBuildingElementProxy", GlobalId=g.new())
+  for _ in range(2):
+    s = m.create_entity("IfcBuildingStorey", GlobalId=g.new())
+    m.create_entity("IfcRelContainedInSpatialStructure", GlobalId=g.new(), RelatedElements=[a], RelatingStructure=s)
+  p = tmp_path / "m.ifc"; m.write(str(p))
+  out = subprocess.run([sys.executable, "-", str(p)], input=harness.EXPRESS, capture_output=True, text=True).stdout
+  assert out.startswith("EXPRESS m.ifc: ") and "ContainedInStructure" in out, out
