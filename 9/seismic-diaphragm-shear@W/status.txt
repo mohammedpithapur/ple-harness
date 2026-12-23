@@ -9,3 +9,20 @@
 2026-12-23T10:37:20Z alive min=93 mem-free=14G disk=116G turns=0 containers=4
 2026-12-23T11:23:29Z alive min=139 mem-free=14G disk=116G turns=0 containers=4
 2026-12-23T12:08:31Z alive min=184 mem-free=14G disk=119G turns=0 containers=4
+draft: reminder at 35 %, missing 1
+work: done
+early gate: 1 urgent of 3
+look 1: start, tables, 56 min
+work-look+1: done
+look 2: start, tables, 71 min
+work-look+2: done
+audit 1: skipped, 55 min to spare
+citations: 2 file
+thin gate 1: 2 defect
+thin gate 2: 2 defect
+thin gate 3: 1 defect
+citations: 0 file
+thin gate 4: 1 defect
+2026-12-23T12:24:15Z memory cuts=6 rewrites=2
+2026-12-23T12:24:15Z run rc=0 min=200 reward=0.166387 429s=0 disk-left=119G
+2026-12-23T12:24:18Z END done, encrypted 10M
