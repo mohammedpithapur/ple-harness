@@ -2,10 +2,10 @@
 # Runs one public dev task with the official kit. The repository is public, so nothing from the task is printed:
 # all output goes to files, which are encrypted before they leave this machine. Only status lines are plain text.
 set -u
-HARNESS_SHA=3cfd95635626e9381a0742ce38e0b4bf9f1a79c6
+HARNESS_SHA=4a76fc1765232aae4b099e9116fe50a08b185dbf
 MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 JOB=$TASK; ARM=A; case "$TASK" in *@*) ARM=${TASK##*@}; TASK=${TASK%@*};; esac   # A = submitted settings; B = + PLE_BASIS; C = 200k-token memory; D = C + PLE_LOOKAGAIN + PLE_DRAFTBY; E = D + PLE_CITEFIX; S = submission.yaml as committed (from Dec 23 11:00 IST; arms A-E are no longer reproducible with this SHA)
-EXTRA=""; CTX=40000; case $ARM in B) EXTRA="PLE_BASIS=1";; C) CTX=200000;; D) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1";; S) CTX=200000;; R) CTX=200000; EXTRA="PLE_READERS=1";; E) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1 PLE_CITEFIX=1";; esac
+EXTRA=""; CTX=40000; case $ARM in B) EXTRA="PLE_BASIS=1";; C) CTX=200000;; D) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1";; S) CTX=200000;; U) CTX=200000; EXTRA="PLE_AUDIT=1";; R) CTX=200000; EXTRA="PLE_READERS=1";; E) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1 PLE_CITEFIX=1";; esac
 KIT_SHA=5cf736f
 W=$HOME/work; L=$W/logs; mkdir -p "$L" "$W/up"; S=$W/status.txt; : > "$S"
 CERT=$PWD/.github/devrun/cert.pem
@@ -45,7 +45,7 @@ cd "$W/ple"; t0=$(date +%s)
 timeout -s INT -k 180 332m uv run python eval/run.py "$W/entry" --env-file "$W/local.env" --trials 1 --attempts 2 --out "$W/out" --tasks "$TASK" > "$L/run.log" 2>&1; rc=$?
 n429=$(find "$W/out" -name verify-gated-engineer.txt -exec cat {} + 2>/dev/null | grep -acE "rate limited \(429\)|Error code: 429")
 rew=$(python3 -c "import json;print(json.load(open('$W/out/artifacts/manifest.json'))['tasks']['$TASK'].get('reward'))" 2>/dev/null || echo none)
-grep -rahoE "work: done|look [0-9]: (start, [a-z]+, [0-9]+ min|skipped, -?[0-9]+ min to spare)|work-look\+[0-9]: done|draft: reminder at [0-9]+ %, missing [0-9]+|thin gate [0-9]: [0-9]+ defect|citations: [0-9]+ file|readers: [0-9 +]+finding|early gate: [0-9]+ urgent of [0-9]+" "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | awk '!x[$0]++' | head -22 >> "$S"; say "memory cuts=$(grep -rah 'context: cut' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l) rewrites=$(grep -rah 'context: replaced' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l)"
+grep -rahoE "work: done|look [0-9]: (start, [a-z]+, [0-9]+ min|skipped, -?[0-9]+ min to spare)|work-look\+[0-9]: done|draft: reminder at [0-9]+ %, missing [0-9]+|thin gate [0-9]: [0-9]+ defect|citations: [0-9]+ file|audit [0-9]: ([0-9 +]+finding|skipped, [a-z0-9 ]+)|readers: [0-9 +]+finding|early gate: [0-9]+ urgent of [0-9]+" "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | awk '!x[$0]++' | head -22 >> "$S"; say "memory cuts=$(grep -rah 'context: cut' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l) rewrites=$(grep -rah 'context: replaced' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l)"
 say "run rc=$rc min=$(( ($(date +%s)-t0)/60 )) reward=$rew 429s=$n429 disk-left=$(free /)G"
 rm -f "$W/local.env"; cd "$W"
 tar cz --ignore-failed-read --exclude='*.sock' out logs 2>/dev/null | openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER -out "$W/all.cms" "$CERT" && split -b 90m -d all.cms up/out.cms.

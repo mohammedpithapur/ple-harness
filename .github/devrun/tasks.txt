@@ -1,11 +1,9 @@
-# document tasks: submission settings + PLE_READERS; compare with run 6 (arm S). First six were not read while building it
-permission-to-operate-memo@R
-solar-supplemental-review@R
-footing-settlement-verification@R
-shoring-design-verification@R
-engineers-estimate-check@R
-eor-review-corrections@R
-backfeed-energization-reply@R
-fill-compaction-acceptance@R
-emergency-spillway-check@R
-fire-test-validation-memo@R
+# packages: submission settings + PLE_AUDIT; compare with run 6 (arm S)
+frame-extension-method@U
+seismic-diaphragm-shear@U
+wind-diaphragm-shear@U
+cooling-water-flush-plan@U
+lv-cable-sizing@U
+mv-conveyance-study@U
+data-hall-mep-routing@U
+heat-rejection-life-cycle-cost@U
