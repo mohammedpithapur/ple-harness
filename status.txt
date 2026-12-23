@@ -1,0 +1,21 @@
+2026-12-23T14:43:52Z start disk before: / 85G
+2026-12-23T14:45:58Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-23T14:46:01Z harbor ok
+2026-12-23T14:46:02Z kit ok
+2026-12-23T14:46:05Z entry ok ctx=200000 extra=[PLE_READERS=1 PLE_AUDIT=1 PLE_SHAPE=1] arm=W model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-23T14:46:05Z dataset access http=200
+2026-12-23T14:46:07Z model keys http=200 200 200 200 
+2026-12-23T15:31:10Z alive min=45 mem-free=14G disk=120G turns=864 containers=2
+2026-12-23T16:16:11Z alive min=90 mem-free=14G disk=120G turns=870 containers=2
+2026-12-23T17:01:13Z alive min=135 mem-free=14G disk=120G turns=882 containers=2
+work: done
+early gate: 0 urgent of 0
+readers: 15 + 17 finding
+look 1: start, prose, 129 min
+work-look+1: done
+look 2: start, prose, 205 min
+work-look+2: done
+thin gate 1: 0 defect
+2026-12-23T17:19:53Z memory cuts=0 rewrites=0
+2026-12-23T17:19:53Z run rc=1 min=153 reward=none 429s=0 disk-left=120G
+2026-12-23T17:19:55Z END done, encrypted 5M
