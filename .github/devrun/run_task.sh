@@ -2,7 +2,7 @@
 # Runs one public dev task with the official kit. The repository is public, so nothing from the task is printed:
 # all output goes to files, which are encrypted before they leave this machine. Only status lines are plain text.
 set -u
-HARNESS_SHA=98f0069a5ae338d4092c123d148b17d963af990e
+HARNESS_SHA=de95965efa28abd1252f835948098d2e84b03004
 MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 JOB=$TASK; ARM=A; case "$TASK" in *@*) ARM=${TASK##*@}; TASK=${TASK%@*};; esac   # A = submitted settings; B = + PLE_BASIS; C = 200k-token memory; D = C + PLE_LOOKAGAIN + PLE_DRAFTBY; E = D + PLE_CITEFIX; S = submission.yaml as committed (from Dec 23 11:00 IST; arms A-E are no longer reproducible with this SHA)
 EXTRA=""; CTX=40000; case $ARM in B) EXTRA="PLE_BASIS=1";; C) CTX=200000;; D) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1";; S) CTX=200000;; W) CTX=200000; EXTRA="PLE_READERS=1 PLE_AUDIT=1 PLE_SHAPE=1";; U) CTX=200000; EXTRA="PLE_AUDIT=1";; R) CTX=200000; EXTRA="PLE_READERS=1";; E) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1 PLE_CITEFIX=1";; esac
@@ -10,14 +10,12 @@ KIT_SHA=5cf736f
 W=$HOME/work; L=$W/logs; mkdir -p "$L" "$W/up"; S=$W/status.txt; : > "$S"
 CERT=$PWD/.github/devrun/cert.pem
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$S"; }
-publish() {  # push status + any encrypted parts to the results branch, retrying around the other jobs
-  local d=$W/pub; rm -rf "$d"
+publish() {  # each job owns one branch with one commit: no contention with the other jobs, nothing large to clone
+  local d=$W/pub i; rm -rf "$d"; mkdir -p "$d"; cp "$S" "$d/"; cp "$W"/up/* "$d/" 2>/dev/null
+  git -C "$d" init -q -b x; git -C "$d" add -A; git -C "$d" -c user.name=devrun -c user.email=devrun@local commit -q -m "$JOB $1"
   for i in 1 2 3 4 5 6 7 8; do
-    rm -rf "$d"; git clone -q --depth 1 -b devrun-results "https://x-access-token:${GH_PUSH}@github.com/${GITHUB_REPOSITORY}" "$d" 2>/dev/null || { sleep 10; continue; }
-    mkdir -p "$d/$GITHUB_RUN_NUMBER/$JOB"; cp "$S" "$d/$GITHUB_RUN_NUMBER/$JOB/"; cp "$W"/up/* "$d/$GITHUB_RUN_NUMBER/$JOB/" 2>/dev/null
-    git -C "$d" add -A; git -C "$d" -c user.name=devrun -c user.email=devrun@local commit -q -m "$JOB $1"
-    git -C "$d" push -q 2>/dev/null && return 0; sleep $((RANDOM % 25 + 5))
-  done; echo "publish failed"
+    git -C "$d" push -q -f "https://x-access-token:${GH_PUSH}@github.com/${GITHUB_REPOSITORY}" "x:refs/heads/devrun-out/$GITHUB_RUN_NUMBER/${JOB/@/-ARM-}" 2>/dev/null && return 0
+    sleep $((RANDOM % 25 + 5)); done; echo "publish failed"
 }
 free() { df -BG --output=avail "$1" | tail -1 | tr -dc 0-9; }
 say "start disk before: / $(free /)G"
@@ -49,5 +47,5 @@ rew=$(python3 -c "import json;print(json.load(open('$W/out/artifacts/manifest.js
 grep -rahoE "work: done|look [0-9]: (start, [a-z]+, [0-9]+ min|skipped, -?[0-9]+ min to spare)|work-look\+[0-9]: done|draft: reminder at [0-9]+ %, missing [0-9]+|thin gate [0-9]: [0-9]+ defect|citations: [0-9]+ file|audit [0-9]: ([0-9 +]+finding|skipped, [a-z0-9 ]+)|readers: [0-9 +]+finding|early gate: [0-9]+ urgent of [0-9]+" "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | awk '!x[$0]++' | head -22 >> "$S"; say "memory cuts=$(grep -rah 'context: cut' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l) rewrites=$(grep -rah 'context: replaced' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l)"
 say "run rc=$rc min=$(( ($(date +%s)-t0)/60 )) reward=$rew 429s=$n429 disk-left=$(free /)G"
 kill $BEAT 2>/dev/null; sleep 2; rm -f "$W/local.env"; cd "$W"
-tar cz --ignore-failed-read --exclude='*.sock' out logs 2>/dev/null | openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER -out "$W/all.cms" "$CERT" && split -b 90m -d all.cms up/out.cms.
+tar cz --ignore-failed-read --exclude='*.sock' --exclude='out/tasks/*/environment' out logs 2>/dev/null | openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER -out "$W/all.cms" "$CERT" && split -b 90m -d all.cms up/out.cms.
 say "END done, encrypted $(du -m all.cms | cut -f1)M"; publish done

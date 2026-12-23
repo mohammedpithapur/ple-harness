@@ -1,5 +1,30 @@
-# all new checks together on the packages that scored 0, and the task that hung
-seismic-diaphragm-shear@W
+# all 29 dev tasks, every new switch on (readers, audit, shape checks)
+permission-to-operate-memo@W
+backfeed-energization-reply@W
+roof-deck-design@W
+solar-witness-test-package@W
 data-hall-mep-routing-offset@W
+frame-extension-method@W
 data-hall-mep-routing@W
+foundation-strategy@W
+heat-rejection-life-cycle-cost@W
+mv-conveyance-study@W
+wind-diaphragm-shear@W
+seismic-diaphragm-shear@W
+division-26-specifications@W
+lv-cable-sizing@W
+cooling-water-flush-plan@W
+data-center-site-model@W
+data-hall-device-takeoff@W
+emergency-spillway-check@W
+engineers-estimate-check@W
+eor-review-corrections@W
+fill-compaction-acceptance@W
+fire-solve-convergence@W
+fire-test-validation-memo@W
+footing-settlement-verification@W
+landscape-sheet-revision@W
+les-mesh-resolution@W
 pre-application-capacity-response@W
+shoring-design-verification@W
+solar-supplemental-review@W
