@@ -2,7 +2,7 @@
 # Runs one public dev task with the official kit. The repository is public, so nothing from the task is printed:
 # all output goes to files, which are encrypted before they leave this machine. Only status lines are plain text.
 set -u
-HARNESS_SHA=de95965efa28abd1252f835948098d2e84b03004
+HARNESS_SHA=75c0a7fffe3a298bf9a659e268d04510abcc3b2b
 MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 JOB=$TASK; ARM=A; case "$TASK" in *@*) ARM=${TASK##*@}; TASK=${TASK%@*};; esac   # A = submitted settings; B = + PLE_BASIS; C = 200k-token memory; D = C + PLE_LOOKAGAIN + PLE_DRAFTBY; E = D + PLE_CITEFIX; S = submission.yaml as committed (from Dec 23 11:00 IST; arms A-E are no longer reproducible with this SHA)
 EXTRA=""; CTX=40000; case $ARM in B) EXTRA="PLE_BASIS=1";; C) CTX=200000;; D) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1";; S) CTX=200000;; W) CTX=200000; EXTRA="PLE_READERS=1 PLE_AUDIT=1 PLE_SHAPE=1";; U) CTX=200000; EXTRA="PLE_AUDIT=1";; R) CTX=200000; EXTRA="PLE_READERS=1";; E) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1 PLE_CITEFIX=1";; esac
@@ -32,7 +32,7 @@ git clone -q https://github.com/google-research/ple "$W/ple" && git -C "$W/ple" 
 git clone -q "https://github.com/${GITHUB_REPOSITORY}" "$W/h" && git -C "$W/h" checkout -q $HARNESS_SHA && EXTRA_ENV="$EXTRA" MIN_INTERVAL=6 bash "$W/h/dev/make_dev_entry.sh" "$W/entry" $MODEL pipeline >> "$L/setup.log" 2>&1 && sed -i "s/COMPACT_AT_TOKENS: .*/COMPACT_AT_TOKENS: \"$CTX\"/" "$W/entry/submission.yaml" && git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam ctx --allow-empty && say "entry ok ctx=$CTX extra=[$EXTRA] arm=$ARM model=$MODEL basis=$(grep -c PLE_BASIS "$W/entry/submission.yaml")" || say "entry FAILED"
 [ -n "${HF_TOKEN:-}" ] || say "secret HF_TOKEN missing"; [ -n "${NVIDIA_KEYS:-}" ] || say "secret NVIDIA_KEYS missing"
 if [ -z "${HF_TOKEN:-}" ] || [ -z "${NVIDIA_KEYS:-}" ]; then say "END no-secrets"; publish "no secrets"; exit 0; fi
-NVIDIA_KEYS=$(echo "$NVIDIA_KEYS" | tr -s ' \n\r;,' ',' | sed 's/^,//;s/,$//'); K1=${NVIDIA_KEYS%%,*}
+NVIDIA_KEYS=$(echo "$NVIDIA_KEYS" | tr -s ' \n\r;,' ',' | sed 's/^,//;s/,$//'); K1=$(echo "$NVIDIA_KEYS" | tr ',' '\n' | sed -n "$(( $(printf '%s' "$JOB" | cksum | cut -d' ' -f1) % $(echo "$NVIDIA_KEYS" | tr ',' '\n' | grep -c .) + 1 ))p")
 ( umask 077; printf 'MODEL_API_KEY=%s\nJUDGE_API_KEY=%s\nJUDGE_BASE_URL=https://integrate.api.nvidia.com/v1\nJUDGE_MODEL=nvidia/nemotron-3-ultra-550b-a55b\nHF_TOKEN=%s\n' "$NVIDIA_KEYS" "$K1" "$HF_TOKEN" > "$W/local.env" )
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $HF_TOKEN" -L https://huggingface.co/datasets/google/physical-engineerings-last-exam/resolve/main/README.md); say "dataset access http=$code"
 key() { curl -s -m 90 -o /dev/null -w '%{http_code}' https://integrate.api.nvidia.com/v1/chat/completions -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d '{"model":"'$MODEL'","messages":[{"role":"user","content":"ok"}],"max_tokens":5}'; }
