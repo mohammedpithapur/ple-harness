@@ -1,0 +1,7 @@
+2026-12-23T14:31:34Z start disk before: / 85G
+2026-12-23T14:34:21Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-23T14:34:24Z harbor ok
+2026-12-23T14:34:25Z kit ok
+2026-12-23T14:34:30Z entry ok ctx=200000 extra=[PLE_READERS=1 PLE_AUDIT=1 PLE_SHAPE=1] arm=W model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-23T14:34:31Z dataset access http=200
+2026-12-23T14:34:33Z model keys http=200 200 200 200 
