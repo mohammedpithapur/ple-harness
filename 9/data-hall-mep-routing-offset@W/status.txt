@@ -11,3 +11,21 @@
 2026-12-23T12:07:05Z alive min=182 mem-free=14G disk=123G turns=0 containers=4
 2026-12-23T12:52:11Z alive min=227 mem-free=14G disk=122G turns=0 containers=4
 2026-12-23T13:37:19Z alive min=272 mem-free=14G disk=122G turns=0 containers=4
+work: done
+early gate: 3 urgent of 7
+look 1: start, tables, 73 min
+work-look+1: done
+look 2: start, tables, 114 min
+work-look+2: done
+audit 1: 6 + 8 finding
+audit 2: skipped, 10 min to spare
+citations: 0 file
+thin gate 1: 25 defect
+thin gate 2: 11 defect
+thin gate 3: 11 defect
+thin gate 4: 3 defect
+thin gate 5: 3 defect
+thin gate 6: 3 defect
+2026-12-23T13:43:47Z memory cuts=7 rewrites=1
+2026-12-23T13:43:47Z run rc=0 min=278 reward=0.0 429s=0 disk-left=122G
+2026-12-23T13:43:50Z END done, encrypted 3M
