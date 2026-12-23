@@ -1735,3 +1735,54 @@ def test_early_gate_runs_only_for_urgent_defects():
   found[:] = ["[CHECK] small", "[FORMAT] model.ifc does not open"]; asyncio.run(p.early_gate())
   assert asked[0][0] == "work-early" and "model.ifc" in asked[0][1] and asked[0][2] <= 0.15 * 10800 + 1
   p.end = time.monotonic() + 600; asyncio.run(p.early_gate()); assert len(asked) == 1
+
+
+def test_saved_paths_and_package_kind():
+  import contract, harness
+  assert contract.saved_paths("Use the template and save the finished record as /filesystem/A_2026-0708.docx. Read /filesystem/in/x.pdf") == ["/filesystem/A_2026-0708.docx"]
+  assert contract.saved_paths("Read /filesystem/in/x.pdf first.") == []
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  for paths, want in ((["/f/a.docx"], False), ([], False), (["/f/submission.zip"], True), (["/f/a.docx", "/f/b.xlsx"], False), (["/f/m.ifc"], True)):
+    p.paths = paths
+    assert p.is_package() is want, paths
+
+
+def test_readers_feed_the_review_pass(monkeypatch):
+  import asyncio, harness, json, serve, time
+  monkeypatch.setenv("PLE_READERS", "1")
+  for lens in harness.READER_LENSES:  # the prompt renders as serve.Agent renders it
+    text = harness.Pipeline.fill(harness.READER_COMMON.replace("{lens}", lens), work="/w", me="r1")
+    assert '[{"finding"' in text.format(workdir="/f", minutes=5, mcp="") and "{lens}" not in text
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.total, p.end, p.paths, p.summary, sent, logs = 16800.0, time.monotonic() + 14000, ["/f/a.docx"], "x", [], []
+  p.left = lambda: p.end - time.monotonic()
+  p.session = FakeSession("/tmp")
+  async def log(t): logs.append(t)
+  async def side(name, system, sec, late="", file="", parse=None):
+    return json.dumps([{"finding": f"{name} item {{x}}", "source": "s", "rule": "r", "consequence": "c"}, {"bad": 1}])
+  async def resume(name, n, text, deadline, raw=False):
+    sent.append(text); return "ok"
+  p.log, p.side_agent, p.resume_in_context = log, side, resume
+  async def go():
+    p.readers = asyncio.create_task(p.read_beside())
+    await p.look_again()
+  asyncio.run(go())
+  assert len(sent) == 2 and "reader-1 item {x}" in sent[0] and "reader-2 item" in sent[0] and "{left}" not in sent[0] + sent[1]
+  assert "make the document explicit" in sent[1] and any("1 + 1 finding" in l for l in logs)
+
+
+def test_images_are_dropped_when_the_endpoint_refuses_them():
+  import asyncio, serve
+  a = serve.Agent.__new__(serve.Agent)
+  logs = []
+  class S:
+    async def log(self, t): logs.append(t)
+  a.session = S()
+  def fresh():
+    a.image_fails = 0
+    a.tools = [{"function": {"name": "view_image"}}, {"function": {"name": "bash"}}]
+    a.messages = [{"role": "user", "content": "x"}, {"role": "user", "content": [{"type": "text", "text": "i"}, {"type": "image_url"}]}]
+  fresh(); assert asyncio.run(a.drop_images(503)) is False and asyncio.run(a.drop_images(503)) is True
+  assert isinstance(a.messages[1]["content"], str) and [t["function"]["name"] for t in a.tools] == ["bash"] and logs
+  assert asyncio.run(a.drop_images(503)) is False  # nothing left to drop
+  fresh(); assert asyncio.run(a.drop_images(429)) is False and asyncio.run(a.drop_images(400)) is True

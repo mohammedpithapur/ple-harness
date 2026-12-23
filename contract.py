@@ -61,6 +61,14 @@ def _columns_from(chunk: str) -> list[str]:
   return []
 
 
+SAVED = re.compile(r"(?i)\b(?:sav|writ|deliver|creat|produc|put|plac|export|output)\w*\b[^\n]{0,160}?[\s`'\"(]((?:/[\w.\-]+)+\.(?:docx|pdf|xlsx|md|pptx|csv|dxf|txt))\b")
+
+
+def saved_paths(text: str) -> list[str]:
+  """Absolute file paths the task tells the engineer to save, in order."""
+  return list(dict.fromkeys(m.group(1) for m in SAVED.finditer(text or "")))
+
+
 def _column_sentence(after: str) -> str:
   """The part of a sheet's description that lists its columns: without the brackets that explain a column or list its
   allowed values, and up to the end of the sentence (Dec 23: `none`, `slope`, `openpyxl` were read as columns)."""

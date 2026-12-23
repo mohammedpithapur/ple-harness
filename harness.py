@@ -391,6 +391,64 @@ yours if the record supports it better.
 5. Add what is missing, briefly and in the right place. Keep the format, recipient and file names that were asked for,
 and leave only the requested files in the output folder.""",
 )
+# PLE_READERS (Dec 23). On document tasks the builder finishes in 25-45 of 280 minutes and the points lost are things a
+# senior engineer sees at once and the builder never asks: an installed item its own schedule shows to be against the
+# adopted code, a test result that belongs to another material, an action no document authorises, a question left open.
+# Two readers look for them in the record from the start, without seeing the builder; the builder verifies and uses them.
+READER_SEC, READER_SHARE = 3000.0, 0.22
+READER_COMMON = """You are a senior licensed engineer. A colleague is writing the document requested below; you will not see it
+and they will not see you. Your job is to read the record and tell them what they are likely to miss. Read the task text and
+every file yourself with the tools: also the schedules, logs, forms, drawings, photographs, cover pages, footnotes, hidden
+sheets and cell comments. Convert files to text with short scripts under {work}/readers/{me}/, and look at drawings and images
+as images when text extraction leaves something out. Do not create or change any deliverable, and change nothing in any
+connected system.
+
+{lens}
+
+Keep only what matters to the request, and check each finding against the source before you list it. Mark what comes from
+your professional knowledge and not from a file, and give the code, edition and article. End with ONLY a JSON list, most
+important first, at most 20 items:
+[{{"finding": "one full sentence a reader can check, with the item, the value and the unit", "source": "file and place",
+"rule": "what it is measured against, with the clause", "consequence": "what follows for the request, what has to be done,
+by whom and before what"}}]"""
+READER_LENSES = (
+    """YOUR ANGLE: faults in the thing itself. Go row by row and sheet by sheet through everything that describes what was
+built, installed, supplied, tested, modelled or drawn: material, type, rating, size, finish, location, exposure, support,
+protection, spacing, method, frequency, settings. For each, ask whether the codes and standards adopted for this project allow
+it in that place and use, from the rule as you know it when the code itself is not in the record. A schedule often shows a fault
+that no report mentions. A sign-off, an accepted status or a clean checklist does not show that the item complies.""",
+    """YOUR ANGLE: whether the evidence supports the conclusion the record invites.
+- For each test, calculation, approval, reference value, model or certificate that the obvious answer rests on: is it for this
+material, source, location, revision, date, load and configuration? Was it done by the required party, at the required
+frequency, with the required record? If it does not apply, the limits or results built on it are undetermined, and say so.
+- For each action, discharge, connection, use or work that is proposed: which document permits it, who can grant it, and was it
+granted? If no document does, that is a finding.
+- For each difference between a result and its reference: which causes does the pattern rule out, which remain, in which
+direction is the error, is it conservative, and which other results, items or decisions does it reach?
+- What does the task put out of scope, what stays open, what is not affected, and what does the record not contain?
+- Two sources that give different values for one quantity.""",
+)
+READER_MERGE = """
+
+Two colleagues read the same record separately, without seeing your document. Their findings are below. They can be wrong:
+check each one against its source, or against the code article as you know it, before you use it. Where a finding holds and
+bears on the request, the document must state it plainly, with its basis, what it means for the answer, and what must be done,
+by whom and before when. If it changes your conclusion, change the conclusion wherever it appears, including in any record or
+system the task asked you to update. Say nothing about the colleagues.
+{findings}"""
+LOOK_EXPLICIT = """About {left} minutes are left. Last pass: make the document explicit. A reviewer credits only what is written, not
+what can be inferred.
+1. Read the finished file itself, rendered or converted to text, as someone who has not seen the record.
+2. For every question or instruction in the task, find the sentence that answers it. It must be direct (yes or no, met or not
+met, accepted or rejected, open or closed), and carry its basis.
+3. For every finding, check that these are written, not implied: the value and unit exactly as the source gives it; the
+requirement with document and article; the difference; what it follows from; what it does and does not affect; who acts, and by
+when. For every assumption, write what was assumed, and also what was not applied or not included.
+4. For every matter the record leaves undetermined, say that it is undetermined, what is missing, and who provides it.
+5. Add missing sentences where they belong and delete repetition, so that the main answer stays at the top and easy to find.
+Do not add anything you cannot support. Keep only the requested files in the output folder."""
+
+
 DRAFT_NOTE = ("[Time check: {pct} percent of your time is used and no deliverable has been written yet. Write a complete"
               " first version of every requested file now, from what you already know, with your best values and no"
               " placeholders. Then improve it in place with the time left. Work that is not in the output files counts"
@@ -2069,6 +2127,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 OFF_BY_DEFAULT = {
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
     "PLE_CITEFIX",  # one document and one full clause per register row, rewritten by code (Dec 23)
+    "PLE_READERS",  # document tasks: two readers work beside the builder, plus an explicitness pass (Dec 23); A/B first
     "PLE_LOOKAGAIN",  # use the time left: go back through the sources against the finished work (Dec 23); A/B first
     "PLE_DRAFTBY",  # tell the work step once to write a complete first version when none exists at 35 % of the time
     "PLE_BASIS",  # two independent derivations of the starting quantities, compared by code (Dec 22); A/B first
@@ -2177,6 +2236,7 @@ class Pipeline:
     self.flood_started = False
     self.flood_alive = True
     self.flood_extra = ""  # requirement lines the floodnote sent
+    self.readers: Any = None  # PLE_READERS task
     self.on_agent: Any = None  # called with the next phase's agent before it runs
     self.spec_task: Any = None  # PLE_SPECLIST: the parallel spec reader
     self.spec_reqs: list[dict] = []
@@ -3368,7 +3428,11 @@ class Pipeline:
     (capped, then submit). No phase restarts, no model self-review, no keep-best (council, Dec 8)."""
     compiled = contract.compile_contract(self.session.instruction) if flag("PLE_CONTRACT") else []
     self.contract = [d for d in compiled if d["path"].startswith("/") or (d.get("in") or "").startswith("/")]
-    # no planning step names the files here: with no contract, fall back to output paths in the task text
+    # "Save it as /filesystem/Memo.docx": a full path without backticks (Dec 23: document tasks had no known deliverable)
+    known = {os.path.basename(d["path"]) for d in self.contract}
+    if not self.contract:
+      self.contract = [{"path": p, "source": "text"} for p in contract.saved_paths(self.session.instruction)
+                       if os.path.basename(p) not in known]
     self.apply_deliverables(self.contract)
     plain = flag("PLE_PLAINSTART")  # r9: the plain loop's start (no starting files, no notes) beat ours, 0.290 vs 0.254
     if self.paths and not plain:
@@ -3392,6 +3456,8 @@ class Pipeline:
     if flag("PLE_BASIS"):
       self.basis_task = asyncio.create_task(self.basis_reader())
       self.on_agent = lambda agent: setattr(agent, "inject", self.basis_inject)
+    if flag("PLE_READERS") and not self.is_package():
+      self.readers = asyncio.create_task(self.read_beside())
     if flag("PLE_DRAFTBY") and self.on_agent is None:
       self.on_agent = lambda agent: setattr(agent, "inject", self.draft_inject)
     if plain:  # exactly the plain loop's prompt and no mid-run checks; the harness only acts after it finishes
@@ -3556,21 +3622,56 @@ class Pipeline:
   async def look_again(self) -> None:
     """PLE_LOOKAGAIN: the work step often ends with most of the time unused (Dec 22: 12-46 of 180 min on four of six
     tasks). The builder goes back through the sources in its own conversation, with raw messages."""
-    tables = any(p.lower().rsplit(".", 1)[-1] in ("zip", "xlsx", "xlsm", "csv", "json", "ifc", "dxf") for p in self.paths)
-    for n, text in enumerate(LOOK_TABLES if tables else LOOK_PROSE):
+    tables = self.is_package()
+    passes = list(LOOK_TABLES if tables else LOOK_PROSE)
+    if not tables and flag("PLE_READERS"):
+      passes[0] += await self.reader_findings()
+      passes.append(LOOK_EXPLICIT)
+    for n, text in enumerate(passes):
       spare = self.left() - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0)
       if n >= LOOK_ROUNDS or spare < LOOK_MIN_SEC:
         await self.log(f"look {n + 1}: skipped, {int(spare / 60)} min to spare")
         return
-      share = spare if n + 1 == len(LOOK_TABLES if tables else LOOK_PROSE) else LOOK_SHARE * spare
+      share = spare if n + 1 == len(passes) else LOOK_SHARE * spare
       share = max(LOOK_MIN_SEC, share)
       await self.log(f"look {n + 1}: start, {'tables' if tables else 'prose'}, {int(share / 60)} min")
       resumed = await self.resume_in_context(
-          "work-look", n, text.format(left=int(share / 60)), time.monotonic() + share, raw=True)
+          "work-look", n, text.replace("{left}", str(int(share / 60))), time.monotonic() + share, raw=True)
       if resumed is None:
         await self.log("look: no builder conversation to resume")
         return
       self.summary = resumed or self.summary
+
+  def is_package(self) -> bool:
+    """A design package (archive, model, data file) as against a written document."""
+    return any(p.lower().rsplit(".", 1)[-1] in ("zip", "ifc", "json", "csv", "dxf", "py", "xlsm") for p in self.paths) or (
+        bool(self.paths) and all(p.lower().endswith(".xlsx") for p in self.paths))
+
+  async def read_beside(self) -> list[dict]:
+    """PLE_READERS: the two readers, at the same time as the builder."""
+    late = "Your time is over. Do not open more files. Output the JSON list now, in the required format, and stop."
+    await self.session.exec(f"mkdir -p {WORK}/readers/r1 {WORK}/readers/r2", 30)
+    got = await asyncio.gather(*(self.side_agent(
+        f"reader-{i + 1}", self.fill(READER_COMMON.replace("{lens}", lens), work=WORK, me=f"r{i + 1}"),
+        min(READER_SEC, READER_SHARE * self.total), late) for i, lens in enumerate(READER_LENSES)))
+    lists = [[f for f in parse_json_list(a) if isinstance(f, dict) and f.get("finding")][:20] for a in got]
+    await self.log(f"readers: {' + '.join(str(len(x)) for x in lists)} finding(s)")
+    return [f for x in lists for f in x]
+
+  async def reader_findings(self) -> str:
+    """The readers' findings as text for the builder's review pass; empty when there are none."""
+    if self.readers is None:
+      return ""
+    try:
+      found = await asyncio.wait_for(self.readers, max(30.0, min(READER_SEC, self.left() / 3)))
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.log(f"readers: failed: {type(exc).__name__}: {str(exc)[:160]}")
+      return ""
+    if not found:
+      return ""
+    text = "\n".join(f"{n}. " + " | ".join(f"{k}: {' '.join(str(f[k]).split())[:700]}" for k in
+                     ("finding", "source", "rule", "consequence") if f.get(k)) for n, f in enumerate(found, 1))
+    return READER_MERGE.replace("{findings}", text)
 
   async def side_agent(self, name: str, system: str, seconds: float, late: str = "", file: str = "",
                        parse: Any = parse_json_list) -> str:

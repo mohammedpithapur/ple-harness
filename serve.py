@@ -1136,7 +1136,7 @@ class Agent:
     self.watch_fired = 0
     self.tools = [
         t for t in TOOLS
-        if (not read_only or t["function"]["name"] in ("bash", "read_file"))
+        if (not read_only or t["function"]["name"] in ("bash", "read_file", "view_image"))
         and (only_tools is None or t["function"]["name"] in only_tools)
     ]
     self.only_tools = only_tools
@@ -1391,6 +1391,23 @@ class Agent:
       if extra:
         self.messages[-1]["content"] += "\n" + extra
 
+  async def drop_images(self, status: int) -> bool:
+    """When a call that carries an image is refused (4xx at once, 5xx the second time), goes on without images: the
+    task must not stop because the endpoint does not take them now. True if the call can be repeated as text."""
+    carried = [m for m in self.messages if m.get("role") == "user" and isinstance(m.get("content"), list)]
+    if not carried or status in (401, 403, 408, 409, 429):
+      return False
+    self.image_fails = getattr(self, "image_fails", 0) + 1
+    if status >= 500 and self.image_fails < 2:
+      return False
+    for m in carried:
+      m["content"] = ("The images cannot be shown now (the model endpoint does not accept them). Work from the text and"
+                      " geometry in the files instead: pdftotext -layout, pdfplumber words with positions, ezdxf, OCR if"
+                      " installed. Where a drawing cannot be read, say so.")
+    self.tools = [t for t in self.tools if t["function"]["name"] != "view_image"]
+    await self.session.log(f"vision: off for this conversation (http {status})")
+    return True
+
   def attach_images(self) -> None:
     """Sends the images view_image prepared as one user message, and turns images sent
     earlier into text placeholders (each image is paid for once, not on every turn)."""
@@ -1600,6 +1617,8 @@ class Agent:
         rate_limited.n = 0
         return reply
       except openai.APIStatusError as exc:
+        if await self.drop_images(exc.status_code):
+          continue
         if exc.status_code == 400 and await self.remedy(str(exc)):
           continue
         if not (exc.status_code in (408, 409, 429) or exc.status_code >= 500):
