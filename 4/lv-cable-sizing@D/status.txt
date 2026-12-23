@@ -1,0 +1,15 @@
+2026-12-22T21:24:23Z start disk before: / 85G
+2026-12-22T21:27:38Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-22T21:27:41Z harbor ok
+2026-12-22T21:27:41Z kit ok
+2026-12-22T21:27:44Z entry ok ctx=200000 extra=[PLE_LOOKAGAIN=1 PLE_DRAFTBY=1] arm=D model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-22T21:27:44Z dataset access http=429
+2026-12-22T21:27:46Z model keys http=200 200 200 200 
+draft: reminder at 36 %, missing 1
+work: done
+look 1: skipped, 9 min to spare
+thin gate 1: 3 defect
+thin gate 2: 0 defect
+2026-12-23T00:06:04Z memory cuts=10 rewrites=2
+2026-12-23T00:06:04Z run rc=0 min=158 reward=0.185974 429s=0 disk-left=120G
+2026-12-23T00:06:04Z END done, encrypted 4M

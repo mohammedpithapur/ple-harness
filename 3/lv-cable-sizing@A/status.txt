@@ -1,0 +1,9 @@
+2026-12-22T17:14:31Z start disk before: / 85G
+2026-12-22T17:17:16Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-22T17:17:19Z harbor ok
+2026-12-22T17:17:19Z kit ok
+2026-12-22T17:17:20Z entry ok arm=A model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-22T17:17:20Z dataset access http=200
+2026-12-22T17:17:22Z model keys http=200 200 200 200 
+2026-12-22T20:16:08Z run rc=0 min=178 reward=0.098701 429s=0 disk-left=121G
+2026-12-22T20:16:08Z END done, encrypted 4M

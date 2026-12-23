@@ -1,0 +1,8 @@
+2026-12-22T16:49:17Z start disk before: / 85G
+2026-12-22T16:52:31Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-22T16:52:33Z harbor ok
+2026-12-22T16:52:34Z kit ok
+2026-12-22T16:52:35Z entry ok
+2026-12-22T16:52:35Z dataset access http=200
+2026-12-22T16:56:35Z model keys http=000 000 000 000 
+2026-12-22T17:29:56Z END model-refused http=000

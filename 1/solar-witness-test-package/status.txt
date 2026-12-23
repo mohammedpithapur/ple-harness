@@ -1,0 +1,8 @@
+2026-12-22T12:15:43Z start disk before: / 85G
+2026-12-22T12:20:13Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-22T12:20:15Z harbor ok
+2026-12-22T12:20:16Z kit ok
+2026-12-22T12:20:16Z entry ok
+2026-12-22T12:20:16Z secret HF_TOKEN missing
+2026-12-22T12:20:16Z secret NVIDIA_KEYS missing
+2026-12-22T12:20:16Z END no-secrets
