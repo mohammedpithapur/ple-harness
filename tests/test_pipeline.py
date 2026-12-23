@@ -1611,3 +1611,49 @@ def test_draft_reminder(monkeypatch):
   p.end = time.monotonic() + 6000
   assert "no deliverable has been written" in asyncio.run(p.draft_inject())
   gone.clear(); assert asyncio.run(p.draft_inject()) == ""
+
+
+def test_citefix_rules():
+  import citefix as c
+  assert c.cite("29 CFR 1926.451", "451(a)(1)") == [("29 CFR 1926.451", "1926.451(a)(1)")]
+  assert c.cite("29 CFR 1926.451(b)(2); TWP-09", "4.1") == [("29 CFR 1926.451", "1926.451(b)(2)"), ("TWP-09", "4.1")]
+  assert c.cite("specs/23_25_16 Rev3", "cl 3.3") == [("23_25_16 Rev3", "cl 3.3")]
+  for keep in (("NFPA 70 2023", "310.15(B)(3)(a)"), ("UFC 3-501-01", "3-2.7.4.3"), ("Section 23 25 16 Rev 3", "cl.3.2"),
+               ("Plan and Profile", "Sheet C-9"), ("AISC 360-22", "Table J3.2 / note"), ("", "")):
+    assert c.cite(*keep) == [keep], keep
+
+
+def test_citefix_files(tmp_path):
+  import csv, io, subprocess, sys, zipfile, citefix, openpyxl
+  text = "id,requirement,document,clause,value\nR1,\"strength, 4x\",29 CFR 1926.451(a)(1); TWP-09,4.1,4\nR2,ok,TWP-09,3.3,250\n"
+  (tmp_path / "constraint_register.csv").write_text(text)
+  (tmp_path / "wire_schedule.csv").write_text("document,clause,requirement\nA1; B2,1,x\n")
+  with zipfile.ZipFile(tmp_path / "submission.zip", "w") as z:
+    z.writestr("constraint_register.csv", text); z.writestr("notes.md", "keep")
+  wb = openpyxl.Workbook(); wb.active.title = "Register"; wb.create_sheet("Calc")["A1"] = "=1+1"
+  for r in (["req_id", "document", "clause", "requirement"], ["R1", "29 CFR 1926.451", "451(a)(1)", "x"]): wb["Register"].append(r)
+  wb["Register"].delete_rows(1) if wb["Register"]["A1"].value is None else None
+  wb.save(tmp_path / "book.xlsx")
+  run = lambda: subprocess.run([sys.executable, citefix.__file__, str(tmp_path)], capture_output=True, text=True).stdout
+  assert "constraint_register.csv" in run()
+  rows = list(csv.DictReader(io.StringIO((tmp_path / "constraint_register.csv").read_text())))
+  assert [(r["id"], r["document"], r["clause"], r["value"]) for r in rows] == [
+      ("R1", "29 CFR 1926.451", "1926.451(a)(1)", "4"), ("R1b", "TWP-09", "4.1", "4"), ("R2", "TWP-09", "3.3", "250")]
+  assert rows[0]["requirement"] == "strength, 4x" and "A1; B2" in (tmp_path / "wire_schedule.csv").read_text()
+  with zipfile.ZipFile(tmp_path / "submission.zip") as z:
+    assert z.read("notes.md") == b"keep" and b"1926.451(a)(1)" in z.read("constraint_register.csv")
+  wb = openpyxl.load_workbook(tmp_path / "book.xlsx")
+  assert wb["Register"]["C2"].value == "1926.451(a)(1)" and wb["Calc"]["A1"].value == "=1+1"
+  assert run() == ""
+
+
+def test_fix_citations_in_pipeline(monkeypatch, tmp_path):
+  import asyncio, harness
+  monkeypatch.setenv("PLE_CITEFIX", "1")
+  (tmp_path / "constraint_register.csv").write_text("requirement,document,clause\nx,29 CFR 1926.451,451(a)(1)\n")
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.session, p.paths, logs = FakeSession(str(tmp_path)), [str(tmp_path / "submission.zip")], []
+  async def log(t): logs.append(t)
+  p.log = log
+  asyncio.run(p.fix_citations())
+  assert "1926.451(a)(1)" in (tmp_path / "constraint_register.csv").read_text(), logs

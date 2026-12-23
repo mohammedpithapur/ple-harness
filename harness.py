@@ -353,7 +353,10 @@ RFI answers, the task text). Open each one and go through it clause by clause. F
 minimum, a method, a permitted choice, a spacing, a duration or a required record, write one line: document, clause,
 requirement, value.
 2. Check each line against the constraint register, if the task asks for one: add what is missing, with the exact
-document, clause and value; correct what differs.
+document, clause and value; correct what differs. A register row cites one document and one clause, written in full as
+the document prints it (1926.451(a)(1), not 451(a)(1); Table 5-2; section 3.4). Cite the source that sets the
+requirement. When a project document repeats a requirement of a code or standard, file one row for each. Never cite a
+data file, a drawing name or a folder in place of the document that sets the rule, and never a superseded revision.
 3. Write one script that, for every item in the deliverables, recomputes the demand from the source inputs and prints
 item, clause, demand, limit, pass or fail. Include the clauses you did not use before; they are the likely misses.
 Recompute the governing starting quantities too, listing what each one includes.
@@ -1939,6 +1942,8 @@ except OSError:
   PLEKIT = ""
 
 try:
+  with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "citefix.py")) as _f:
+    CITEFIX = _f.read()
   with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "reqscan.py")) as _f:
     REQSCAN = _f.read()
 except OSError:
@@ -2058,6 +2063,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #                   turns when no values had been computed)
 OFF_BY_DEFAULT = {
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
+    "PLE_CITEFIX",  # one document and one full clause per register row, rewritten by code (Dec 23)
     "PLE_LOOKAGAIN",  # use the time left: go back through the sources against the finished work (Dec 23); A/B first
     "PLE_DRAFTBY",  # tell the work step once to write a complete first version when none exists at 35 % of the time
     "PLE_BASIS",  # two independent derivations of the starting quantities, compared by code (Dec 22); A/B first
@@ -3407,6 +3413,7 @@ class Pipeline:
     rounds = THIN_GATE_MAX if flag("PLE_GATEMORE") else THIN_GATE_ROUNDS
     if not flag("PLE_THINGATE"):  # r11: the end gate added nothing on top of the plain loop; test checkers alone
       rounds = 0
+    await self.fix_citations()
     for n in range(rounds):
       problems = await self.gate()
       await self.log(f"thin gate {n + 1}: {len(problems)} defect(s): {problems[:6]}")
@@ -3441,6 +3448,7 @@ class Pipeline:
     if flag("PLE_REGFLOOD"):
       await self.flood_register("final")
     await self.sync_archives()
+    await self.fix_citations()
     return await self.final()
 
   async def checker_round(self, roles: list[str], claim: str) -> None:
@@ -3478,6 +3486,20 @@ class Pipeline:
       resumed = await self.resume_in_context(
           "work-gate", THIN_GATE_ROUNDS + 2, thin_gate_message(problems, None, claim), self.end - FINAL_SEC)
       self.summary = resumed or self.summary
+
+  async def fix_citations(self) -> None:
+    """PLE_CITEFIX: puts register citations into a form that can be looked up (citefix.py). Changes no requirement,
+    value or design file."""
+    folders = sorted({os.path.dirname(p) for p in self.paths if os.path.dirname(p)})
+    if not flag("PLE_CITEFIX") or not folders:
+      return
+    try:
+      out = (await self.session.exec(f"python3 - {' '.join(map(shlex.quote, folders))} <<'EOF_CITE'\n{CITEFIX}\nEOF_CITE", 90)
+             ).get("output") or ""
+      await self.log(f"citations: {len([l for l in out.splitlines() if l.startswith('citations:')])} file(s) rewritten"
+                     + ("" if "citations" in out or not out.strip() else f"; {out.strip()[-160:]}"))
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.log(f"citations: {type(exc).__name__}: {str(exc)[:160]}")
 
   async def draft_inject(self) -> str | None:
     """PLE_DRAFTBY: one reminder when the time share is used and nothing is delivered (Dec 22: lv and cooling first
