@@ -1786,3 +1786,25 @@ def test_images_are_dropped_when_the_endpoint_refuses_them():
   assert isinstance(a.messages[1]["content"], str) and [t["function"]["name"] for t in a.tools] == ["bash"] and logs
   assert asyncio.run(a.drop_images(503)) is False  # nothing left to drop
   fresh(); assert asyncio.run(a.drop_images(429)) is False and asyncio.run(a.drop_images(400)) is True
+
+
+def test_audit_rounds_stop_when_clean(monkeypatch):
+  import asyncio, harness, json, time
+  for lens in harness.AUDIT_LENSES:
+    text = harness.Pipeline.fill(harness.AUDIT_COMMON.replace("{lens}", lens), work="/w", me="a01").format(workdir="/f", minutes=5, mcp="")
+    assert '[{"rule"' in text and "/w/audit/a01/" in text
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.total, p.end, p.paths, p.summary, sent, logs, asked, gone = 16800.0, time.monotonic() + 14000, ["/f/submission.zip"], "x", [], [], [], []
+  p.left = lambda: p.end - time.monotonic()
+  p.session = FakeSession("/tmp")
+  async def log(t): logs.append(t)
+  async def missing(): return gone
+  async def side(name, system, sec, late="", file="", parse=None):
+    asked.append(name)
+    return json.dumps([{"rule": "cl 1 {a}", "where": "x"}]) if name.startswith("audit-1") else "[]"
+  async def resume(name, n, text, deadline, raw=False): sent.append(text); return "ok"
+  p.log, p.side_agent, p.resume_in_context, p.missing = log, side, resume, missing
+  asyncio.run(p.audit_rounds())
+  assert len(asked) == 4 and len(sent) == 1 and "cl 1 {a}" in sent[0] and "{left}" not in sent[0] and "0 + 0" in logs[-1]
+  p.end = time.monotonic() + 3000; asyncio.run(p.audit_rounds()); assert len(asked) == 4 and "skipped" in logs[-1]
+  p.end = time.monotonic() + 14000; gone.append("x"); asyncio.run(p.audit_rounds()); assert len(asked) == 4

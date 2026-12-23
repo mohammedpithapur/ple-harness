@@ -449,6 +449,50 @@ when. For every assumption, write what was assumed, and also what was not applie
 Do not add anything you cannot support. Keep only the requested files in the output folder."""
 
 
+# PLE_AUDIT (Dec 23). frame passed 24 of 29 requirement families and scored .32: each miss was one rule read slightly wrong
+# (a day count, a capacity in the wrong unit, a width no product gives) and repeated on all 31 items, with 199 of 280
+# minutes unused. The builder's own audit repeats its own reading, so two fresh auditors test the delivered files.
+AUDIT_SEC, AUDIT_SHARE = 2400.0, 0.16
+AUDIT_ROUNDS = 2
+AUDIT_FIX_SEC = 1500.0  # a round needs this much after the audit, for the builder's repair
+AUDIT_COMMON = """You are an independent checking engineer. Another engineer delivered the package the task below asks for. You see
+the task, its documents and the delivered files, not their reasoning or scripts. Find what is wrong in the delivered files
+before the client does. Ignore everything under {work} except your own folder {work}/audit/{me}/, where your scripts go. Do
+not create, change or delete any delivered file or any project document.
+
+{lens}
+
+Read values from the delivered files themselves (open archives, workbooks, drawings and models with code). Use only the
+current revision of each document. Report only what you can show with a number or a quotation, and say how you got it. If a
+rule can be read two ways, give both results and say which wording decides. End with ONLY a JSON list, the most widespread
+failure first, at most 14 items; [] if everything holds:
+[{{"rule": "document, clause and what it requires", "where": "file, column or sheet, and how many of the items fail",
+"delivered": "value with unit, one example item", "expected": "value or limit with unit, and how it is computed", "fix":
+"what has to change in the design or the file"}}]"""
+AUDIT_LENSES = (
+    """YOUR PART: the limits. Read the task text and every governing document clause by clause and write down each rule that
+sets a limit, a minimum, a sequence, a waiting time, a count, a spacing or a permitted method. Then write a script that applies
+each rule to every delivered item, computing the demand yourself from the source inputs. Take care at the edges, where most
+errors are: does a period of n days count the start day; is the time the start or the end of an activity; is the limit per
+unit, per bay, per area or per length; gross or net; nominal or actual size; which load cases, stages or elevations act
+together; does a factor apply to the demand or to the capacity; is equality allowed; does a clause for one condition apply to
+all items or only some.""",
+    """YOUR PART: the definitions and the data. For every column, sheet, key, field and drawing layer the task text defines, check
+that the delivered values mean what the text says: the quantity, unit, sign, reference point, per item or in total, allowed
+values, and one row per what. Check that each product, size, identifier, count and rating in the deliverables exists in the
+supplied catalogues and schedules with exactly that name and value, that dimensions built up from products can be made from
+whole products, that stock and quantity limits hold at every date, and that totals, narrative, tables and drawings agree. Check
+which revision each value came from, and that conflicts between documents are resolved and explained as the task asks.""",
+)
+AUDIT_MERGE = """Two independent checking engineers tested your delivered files against the documents, without seeing your
+reasoning. Their findings are below. About {left} minutes are left. For each finding: open the clause or the definition again,
+recompute one example by hand, and decide who is right. Where they are right, correct the design for every item with the same
+condition, not only the example, then update every file, total, drawing, narrative and register row that depends on it, and rerun
+your own audit so that nothing else broke. Where they are wrong, leave the design and state the reading you used in the
+narrative. Finish with all delivered files complete and consistent.
+{findings}"""
+
+
 DRAFT_NOTE = ("[Time check: {pct} percent of your time is used and no deliverable has been written yet. Write a complete"
               " first version of every requested file now, from what you already know, with your best values and no"
               " placeholders. Then improve it in place with the time left. Work that is not in the output files counts"
@@ -661,6 +705,12 @@ def thin_gate_reserve(total: float) -> float:
   """Seconds kept for the code-gate rounds: 15% of the budget, at least 1500 s unless that is over a third of a
   short budget, at most 2700 s."""
   return max(min(THIN_GATE_SEC, total / 3), min(THIN_GATE_CAP, THIN_GATE_FRAC * total))
+
+
+def numbered(found: list[dict], keys: tuple[str, ...]) -> str:
+  """Findings as numbered lines, each field on one line and cut to a readable length."""
+  return "\n".join(f"{n}. " + " | ".join(f"{k}: {' '.join(str(f[k]).split())[:700]}" for k in keys if f.get(k))
+                   for n, f in enumerate(found, 1))
 
 
 def thin_gate_message(problems: list[str], last_answer: str, claim: str) -> str:
@@ -2127,6 +2177,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 OFF_BY_DEFAULT = {
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
     "PLE_CITEFIX",  # one document and one full clause per register row, rewritten by code (Dec 23)
+    "PLE_AUDIT",  # packages: two fresh auditors test the delivered files, the builder repairs, up to two rounds (Dec 23)
     "PLE_READERS",  # document tasks: two readers work beside the builder, plus an explicitness pass (Dec 23); A/B first
     "PLE_LOOKAGAIN",  # use the time left: go back through the sources against the finished work (Dec 23); A/B first
     "PLE_DRAFTBY",  # tell the work step once to write a complete first version when none exists at 35 % of the time
@@ -3480,6 +3531,8 @@ class Pipeline:
     if flag("PLE_LOOKAGAIN"):
       await self.early_gate()
       await self.look_again()
+    if flag("PLE_AUDIT") and self.is_package():
+      await self.audit_rounds()
     if flag("PLE_SPECLIST"):  # before the gate, so the format gate still runs after any design change
       await self.closure_round(claim)
     rounds = THIN_GATE_MAX if flag("PLE_GATEMORE") else THIN_GATE_ROUNDS
@@ -3642,6 +3695,37 @@ class Pipeline:
         return
       self.summary = resumed or self.summary
 
+  async def audit_rounds(self) -> None:
+    """PLE_AUDIT: fresh auditors test the delivered files; the builder verifies and repairs; again until they find
+    nothing, the rounds are used or the time is short."""
+    late = "Your time is over. Do not open more files. Output the JSON list now, in the required format, and stop."
+    for n in range(AUDIT_ROUNDS):
+      sec = min(AUDIT_SEC, AUDIT_SHARE * self.total)
+      spare = self.left() - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0)
+      if spare < sec + AUDIT_FIX_SEC:
+        await self.log(f"audit {n + 1}: skipped, {int(spare / 60)} min to spare")
+        return
+      if await self.missing():
+        await self.log(f"audit {n + 1}: skipped, a deliverable is missing")
+        return
+      await self.session.exec(f"mkdir -p {WORK}/audit/a{n}1 {WORK}/audit/a{n}2", 30)
+      got = await asyncio.gather(*(self.side_agent(
+          f"audit-{n + 1}{i + 1}", self.fill(AUDIT_COMMON.replace("{lens}", lens), work=WORK, me=f"a{n}{i + 1}"), sec, late)
+          for i, lens in enumerate(AUDIT_LENSES)))
+      lists = [[f for f in parse_json_list(a) if isinstance(f, dict) and f.get("rule")][:14] for a in got]
+      found = [f for x in lists for f in x]
+      await self.log(f"audit {n + 1}: {' + '.join(str(len(x)) for x in lists)} finding(s)")
+      if not found:
+        return
+      left = self.left() - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0)
+      resumed = await self.resume_in_context(
+          "work-audit", n, AUDIT_MERGE.replace("{left}", str(int(left / 60))).replace(
+              "{findings}", numbered(found, ("rule", "where", "delivered", "expected", "fix"))),
+          time.monotonic() + left, raw=True)
+      if resumed is None:
+        return
+      self.summary = resumed or self.summary
+
   def is_package(self) -> bool:
     """A design package (archive, model, data file) as against a written document."""
     return any(p.lower().rsplit(".", 1)[-1] in ("zip", "ifc", "json", "csv", "dxf", "py", "xlsm") for p in self.paths) or (
@@ -3669,9 +3753,7 @@ class Pipeline:
       return ""
     if not found:
       return ""
-    text = "\n".join(f"{n}. " + " | ".join(f"{k}: {' '.join(str(f[k]).split())[:700]}" for k in
-                     ("finding", "source", "rule", "consequence") if f.get(k)) for n, f in enumerate(found, 1))
-    return READER_MERGE.replace("{findings}", text)
+    return READER_MERGE.replace("{findings}", numbered(found, ("finding", "source", "rule", "consequence")))
 
   async def side_agent(self, name: str, system: str, seconds: float, late: str = "", file: str = "",
                        parse: Any = parse_json_list) -> str:
