@@ -44,3 +44,4 @@ jobs:
           timeout 900 python3 /tmp/p.py >> $O 2>&1
           git clone -q --depth 1 -b devrun-results "https://x-access-token:${GH_PUSH}@github.com/${GITHUB_REPOSITORY}" $HOME/p; cp $O $HOME/p/probe-$GITHUB_RUN_NUMBER.txt; cd $HOME/p; git add -A; git -c user.name=d -c user.email=d@l commit -qm probe; for i in 1 2 3 4 5; do git push -q && break; git pull -q --rebase; done
 # probe again 08:59
+# probe again 23-15:10
