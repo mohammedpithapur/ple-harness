@@ -1,9 +1,5 @@
-# packages: submission settings + PLE_AUDIT; compare with run 6 (arm S)
-frame-extension-method@U
-seismic-diaphragm-shear@U
-wind-diaphragm-shear@U
-cooling-water-flush-plan@U
-lv-cable-sizing@U
-mv-conveyance-study@U
-data-hall-mep-routing@U
-heat-rejection-life-cycle-cost@U
+# all new checks together on the packages that scored 0, and the task that hung
+seismic-diaphragm-shear@W
+data-hall-mep-routing-offset@W
+data-hall-mep-routing@W
+pre-application-capacity-response@W
