@@ -1384,7 +1384,10 @@ class Agent:
     except Exception:  # pylint: disable=broad-except
       extra = ""
     if extra is not None:
-      self.inject = None
+      if isinstance(extra, tuple):  # (text,): keep asking, more reminders may follow
+        extra = extra[0]
+      else:
+        self.inject = None
       if extra:
         self.messages[-1]["content"] += "\n" + extra
 

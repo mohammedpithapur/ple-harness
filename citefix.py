@@ -68,6 +68,34 @@ def columns(header):
   return (d, c, low) if d is not None and c is not None and any("requirement" in h for h in low) else None
 
 
+def realign(row, header):
+  """A hand-written row with an unquoted comma has more cells than the header: join the pieces again. A piece that
+  starts with a space continues the cell before it."""
+  extra = len(row) - len(header)
+  if extra <= 0:
+    return row
+  if not any(str(x or "").strip() for x in row[len(header):]):
+    return row[:len(header)]
+  out = [row[0]]
+  for x in row[1:]:
+    if extra and x.startswith(" "):
+      out[-1] += "," + x
+      extra -= 1
+    else:
+      out.append(x)
+  return out if not extra else row
+
+
+def vague(rows):
+  """Row ids whose clause cell holds no number although a document is cited."""
+  cols = columns(rows[0]) if rows else None
+  if not cols:
+    return [], 0
+  d, c, low = cols
+  body = [r for r in rows[1:] if len(r) > max(d, c) and str(r[d] or "").strip()]
+  return [str(r[0])[:24] for r in body if not re.search(r"\d", str(r[c] or ""))], len(body)
+
+
 def fix_rows(rows):
   """(new rows, number of source rows changed). rows[0] is the header."""
   cols = columns(rows[0]) if rows else None
@@ -77,12 +105,13 @@ def fix_rows(rows):
   ids = next((i for i, h in enumerate(low) if h in ("id", "req_id", "requirement_id")), None)
   out, changed = [rows[0]], 0
   for r in rows[1:]:
-    r = list(r)
+    r0, r = r, realign(list(r), rows[0]) if all(isinstance(x, str) for x in r) else list(r)
+    changed += r != list(r0)
     if len(r) <= max(d, c) or not str(r[d] or "").strip():
       out.append(r)
       continue
     pairs = cite(r[d], r[c])
-    changed += pairs != [(str(r[d] or "").strip(), str(r[c] or "").strip())]
+    changed += r == list(r0) and pairs != [(str(r[d] or "").strip(), str(r[c] or "").strip())]
     for n, (doc, clause) in enumerate(pairs):
       new = list(r)
       new[d], new[c] = doc, clause
@@ -124,6 +153,23 @@ def fix_bytes(name, data):
   return None
 
 
+def report(name, data):
+  """Prints the rows whose clause has no number, when they are more than a few."""
+  try:
+    if name.lower().endswith(".csv"):
+      tables = [list(csv.reader(io.StringIO(data.decode("utf-8-sig"), newline="")))]
+    else:
+      import openpyxl
+      tables = [[list(r) for r in ws.values] for ws in openpyxl.load_workbook(io.BytesIO(data), data_only=True).worksheets
+                if "register" in (os.path.basename(name) + ws.title).lower()]
+    for rows in tables:
+      ids, total = vague(rows)
+      if len(ids) >= 3 and len(ids) >= 0.15 * total:
+        print(f"noclause: {os.path.basename(name)}: {len(ids)} of {total} rows ({', '.join(ids[:12])})")
+  except Exception:
+    pass
+
+
 def wanted(name):
   base = os.path.basename(name).lower()
   return ("register" in base and base.endswith((".csv", ".xlsx"))) or base.endswith(".xlsx")
@@ -139,6 +185,9 @@ def run(root):
         with zipfile.ZipFile(path) as z:
           members = [(i, z.read(i)) for i in z.infolist()]
         new = {i.filename: fix_bytes(i.filename, b) for i, b in members if wanted(i.filename)}
+        for i, b in members:
+          if wanted(i.filename):
+            report(i.filename, new.get(i.filename) or b)
         if any(new.values()):
           with zipfile.ZipFile(path + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
             for i, b in members:
@@ -147,7 +196,9 @@ def run(root):
           print("citations:", name, [k for k, v in new.items() if v])
       elif wanted(name):
         with open(path, "rb") as f:
-          new = fix_bytes(name, f.read())
+          data = f.read()
+        new = fix_bytes(name, data)
+        report(name, new or data)
         if new:
           with open(path + ".tmp", "wb") as f:
             f.write(new)

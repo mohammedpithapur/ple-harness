@@ -61,6 +61,15 @@ def _columns_from(chunk: str) -> list[str]:
   return []
 
 
+def _column_sentence(after: str) -> str:
+  """The part of a sheet's description that lists its columns: without the brackets that explain a column or list its
+  allowed values, and up to the end of the sentence (Dec 23: `none`, `slope`, `openpyxl` were read as columns)."""
+  part = re.split(r"\n\s*\n|\*\*[A-Za-z]", after, maxsplit=1)[0]
+  part = re.sub(r"\([^()]*\)", "", part)
+  stop = re.search(r"`\s*(?:\.(?=\s|$)|for\s+`)", part)
+  return part[: stop.start() + 1] if stop else part
+
+
 def compile_contract(text: str) -> list[dict[str, Any]]:
   win = _window(text or "")
   names: list[str] = []
@@ -71,6 +80,8 @@ def compile_contract(text: str) -> list[dict[str, Any]]:
   # drop files the instruction clearly describes as inputs it gives
   outs = []
   for n in names:
+    if not re.search(rf"`{re.escape(n)}`", re.sub(rf"(?i)\bread `{re.escape(n)}`", "", win)):
+      continue  # only ever named as a file to read ("read `task.md` there first")
     lines = [l for l in win.splitlines() if f"`{n}`" in l]
     if lines and all(NOT_OURS.search(l) and not re.search(r"(?i)\b(write|deliver|produce|submit|contain|named|^\s*[|#*\d])", l) for l in lines):
       continue
@@ -107,9 +118,7 @@ def compile_contract(text: str) -> list[dict[str, Any]]:
       # '**Items** — one row per item: `item_id`, `type`, ...' (bold sheet name, then columns)
       for bm in re.finditer(r"(?m)^\*\*([A-Za-z][\w \-]{0,30})\*\*\s*[—–:-]", chunk):
         after = chunk[bm.end(): bm.end() + 1500]
-        nxt = re.search(r"(?m)^\*\*[A-Za-z]", after)
-        part = after[: nxt.start() if nxt else len(after)]
-        cols = re.findall(r"`([a-z][a-z0-9_]{1,40})`", part)
+        cols = re.findall(r"`([a-z][a-z0-9_]{1,40})`", _column_sentence(after))
         if len(cols) >= 2:
           sheets.setdefault(bm.group(1).strip(), list(dict.fromkeys(cols)))
       # '* `DeckZones`: one row per zone — `zone_id, deck_code, ...`' (bulleted sheet, one

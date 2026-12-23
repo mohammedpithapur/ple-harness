@@ -7,9 +7,12 @@ install: >-
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/harness.py
 env:
-  # The configuration measured on the dev tasks (same switches and the same 3 h working budget).
+  # The configuration used for artifacts/ on the dev tasks. The working budget is 4 h 40 min of the 6 h limit.
   PLE_THIN: "1"
   PLE_PLAINSTART: "1"
   PLE_REGFLOOD: "0"
-  PLE_BUDGET_SEC: "10800"
-  COMPACT_AT_TOKENS: "40000"
+  PLE_LOOKAGAIN: "1"
+  PLE_DRAFTBY: "1"
+  PLE_CITEFIX: "1"
+  PLE_BUDGET_SEC: "16800"
+  COMPACT_AT_TOKENS: "200000"

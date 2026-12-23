@@ -343,6 +343,7 @@ LOOK_ROUNDS = 2  # passes over the finished work while time is left
 LOOK_MIN_SEC = 1200.0  # a pass needs at least this much time
 LOOK_SHARE = 0.6  # of the time left, so the last pass cannot take all of it
 DRAFT_AT = 0.35  # share of the budget by which a first complete version should exist
+DRAFT_AGAIN = (0.35, 0.50, 0.65)  # reminders while a required file is still missing
 
 LOOK_TABLES = (
     """You have delivered a complete package and about {left} minutes are left. Use them: most packages fail on one or
@@ -963,7 +964,8 @@ for p in paths:
                        for st in getattr(log, "statements", [])
                        if not isinstance(st, dict) or st.get("level", "error") == "error"]
                 if bad:
-                    raise ValueError(f"{len(bad)} IFC schema violation(s), first: {bad[0][:300]}")
+                    kinds = list(dict.fromkeys(b[:200] for b in bad))
+                    raise ValueError(f"{len(bad)} IFC schema violation(s), {len(kinds)} different: " + "; ".join(kinds[:8]))
             body = open(p, "rb").read().upper()
             gone = [e for e in (b"IFCPROJECT(", b"IFCSITE(", b"IFCBUILDING(", b"IFCBUILDINGSTOREY(") if e not in body]
             if gone:  # data-center-site-model (all29): no IfcBuilding, extraction failed, score 0
@@ -1609,9 +1611,9 @@ for root, _, files in os.walk(sys.argv[1]):
         log = iv.json_logger(); iv.validate(ifcopenshell.open(p), log)
         bad = [st for st in getattr(log, "statements", []) if not isinstance(st, dict) or st.get("level", "error") == "error"]
         if bad:
-            st = bad[0]
-            first = f"{st.get('message')} ({st.get('attribute') or st.get('type')})" if isinstance(st, dict) else str(st)
-            print(f"IFCBAD {rel}: {len(bad)} schema violation(s), first: {first[:300]}")
+            kinds = list(dict.fromkeys((f"{st.get('message')} ({st.get('attribute') or st.get('type')})"
+                                        if isinstance(st, dict) else str(st)).replace("\n", " ")[:200] for st in bad))
+            print(f"IFCBAD {rel}: {len(bad)} schema violation(s), {len(kinds)} different: {'; '.join(kinds[:8])}")
 """
 
 IFC_ATTRS = r"""
@@ -1786,6 +1788,9 @@ def networks(model, b):
     if not rb:
         rb = [raw[e.GlobalId] for e in model.by_type("IfcWall") + model.by_type("IfcSlab") if e.GlobalId in raw]
     env = (np.min([x[0] for x in rb], 0), np.max([x[1] for x in rb], 0)) if rb else None
+    # a room modelled as a floor slab only has no height: judge the plan position, not the elevation (Dec 23: every
+    # overhead run was reported as "outside the room (z 0..10 mm)")
+    axes = [k for k in range(3) if k < 2 or env[1][2] - env[0][2] > 1500] if env is not None else []
     systems = {}
     for e in model.by_type("IfcFlowSegment"):
         key = (e.is_a(), str(getattr(e, "PredefinedType", "") or ""), e.ObjectType or "")
@@ -1815,7 +1820,7 @@ def networks(model, b):
             lines.append(f"IFCNET {tag}: {len(ids)} segments form {len(parts)} separate networks (segments more than"
                          f" {JOINT_MM:.0f} mm apart are not joined); e.g. {names[g]} at {fmt(*raw[g])}")
         if env is not None:
-            out = [i for i in ids if any(raw[i][0][k] < env[0][k] - 100 or raw[i][1][k] > env[1][k] + 100 for k in range(3))]
+            out = [i for i in ids if any(raw[i][0][k] < env[0][k] - 100 or raw[i][1][k] > env[1][k] + 100 for k in axes)]
             if out:
                 lines.append(f"IFCPLACE {tag}: {len(out)} of {len(ids)} segment(s) lie outside the room ({fmt(*env)});"
                              f" e.g. {names[out[0]]} at {fmt(*raw[out[0]])}")
@@ -3407,15 +3412,16 @@ class Pipeline:
     if flag("PLE_BASIS"):
       await self.basis_round()
     if flag("PLE_LOOKAGAIN"):
+      await self.early_gate()
       await self.look_again()
     if flag("PLE_SPECLIST"):  # before the gate, so the format gate still runs after any design change
       await self.closure_round(claim)
     rounds = THIN_GATE_MAX if flag("PLE_GATEMORE") else THIN_GATE_ROUNDS
     if not flag("PLE_THINGATE"):  # r11: the end gate added nothing on top of the plain loop; test checkers alone
       rounds = 0
-    await self.fix_citations()
     for n in range(rounds):
-      problems = await self.gate()
+      vague = await self.fix_citations()
+      problems = await self.gate() + vague
       await self.log(f"thin gate {n + 1}: {len(problems)} defect(s): {problems[:6]}")
       if not problems or self.left() < MIN_ROUND_SEC / 2:
         break
@@ -3487,25 +3493,33 @@ class Pipeline:
           "work-gate", THIN_GATE_ROUNDS + 2, thin_gate_message(problems, None, claim), self.end - FINAL_SEC)
       self.summary = resumed or self.summary
 
-  async def fix_citations(self) -> None:
+  async def fix_citations(self) -> list[str]:
     """PLE_CITEFIX: puts register citations into a form that can be looked up (citefix.py). Changes no requirement,
-    value or design file."""
+    value or design file. Returns the rows only the author can repair (no clause number)."""
     folders = sorted({os.path.dirname(p) for p in self.paths if os.path.dirname(p)})
     if not flag("PLE_CITEFIX") or not folders:
-      return
+      return []
     try:
       out = (await self.session.exec(f"python3 - {' '.join(map(shlex.quote, folders))} <<'EOF_CITE'\n{CITEFIX}\nEOF_CITE", 90)
              ).get("output") or ""
-      await self.log(f"citations: {len([l for l in out.splitlines() if l.startswith('citations:')])} file(s) rewritten"
-                     + ("" if "citations" in out or not out.strip() else f"; {out.strip()[-160:]}"))
+      lines = out.splitlines()
+      await self.log(f"citations: {len([l for l in lines if l.startswith('citations:')])} file(s) rewritten"
+                     + ("" if "citations" in out or "noclause" in out or not out.strip() else f"; {out.strip()[-160:]}"))
+      return list(dict.fromkeys(
+          f"[CHECK] register {l[10:]}: the clause cell names a topic, not a place in the document. Open each document and"
+          " give the number printed there (paragraph, section, article, table or sheet detail)"
+          for l in lines if l.startswith("noclause: ")))[:2]
     except Exception as exc:  # pylint: disable=broad-except
       await self.log(f"citations: {type(exc).__name__}: {str(exc)[:160]}")
+      return []
 
-  async def draft_inject(self) -> str | None:
-    """PLE_DRAFTBY: one reminder when the time share is used and nothing is delivered (Dec 22: lv and cooling first
-    touched the output folder after 80-90 % of their commands)."""
+  async def draft_inject(self) -> Any:
+    """PLE_DRAFTBY: reminders at DRAFT_AGAIN of the time while a required file is missing (Dec 22: lv and cooling first
+    touched the output folder after 80-90 % of their commands; Dec 23: one reminder at 36 % was ignored for 400
+    commands and foundation ended the work step with nothing delivered)."""
     used = 1 - self.left() / max(self.total, 1.0)
-    if used < DRAFT_AT:
+    sent = getattr(self, "draft_sent", 0)
+    if used < DRAFT_AGAIN[sent]:
       return None
     try:
       gone = await self.missing() if self.paths else []
@@ -3513,8 +3527,31 @@ class Pipeline:
       return ""
     if not gone:
       return ""
+    while sent < len(DRAFT_AGAIN) and used >= DRAFT_AGAIN[sent]:
+      sent += 1
+    self.draft_sent = sent
     await self.log(f"draft: reminder at {int(used * 100)} %, missing {len(gone)}")
-    return DRAFT_NOTE.format(pct=int(used * 100))
+    text = DRAFT_NOTE.format(pct=int(used * 100))
+    if getattr(self, "draft_told", False):
+      names = ", ".join(os.path.basename(p) for p in gone[:6])
+      text += (f"\n[This is a repeated reminder. Still missing: {names}. Your next command must write these files. Stop"
+               " reading until they exist.]")
+    self.draft_told = True
+    return (text,) if sent < len(DRAFT_AGAIN) else text
+
+  async def early_gate(self) -> None:
+    """Before the review passes: a file that is missing or does not open is fixed first, while there is time (Dec 23:
+    a building model with five one-line schema errors was found only at the end and scored 0)."""
+    spare = self.left() - FINAL_SEC - thin_gate_reserve(self.total)
+    if spare < LOOK_MIN_SEC:
+      return
+    problems = await self.gate()
+    urgent = [p for p in problems if p.startswith(("[MISSING]", "[FORMAT]")) or "invalid IFC" in p]
+    await self.log(f"early gate: {len(urgent)} urgent of {len(problems)}")
+    if urgent:
+      resumed = await self.resume_in_context(
+          "work-early", 0, thin_gate_message(problems, None, ""), time.monotonic() + min(spare, 0.15 * self.total))
+      self.summary = resumed or self.summary
 
   async def look_again(self) -> None:
     """PLE_LOOKAGAIN: the work step often ends with most of the time unused (Dec 22: 12-46 of 180 min on four of six

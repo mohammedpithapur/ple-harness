@@ -1609,7 +1609,8 @@ def test_draft_reminder(monkeypatch):
   p.end = time.monotonic() + 9000
   assert asyncio.run(p.draft_inject()) is None
   p.end = time.monotonic() + 6000
-  assert "no deliverable has been written" in asyncio.run(p.draft_inject())
+  assert "no deliverable has been written" in asyncio.run(p.draft_inject())[0]
+  p.end = time.monotonic() + 5000
   gone.clear(); assert asyncio.run(p.draft_inject()) == ""
 
 
@@ -1657,3 +1658,80 @@ def test_fix_citations_in_pipeline(monkeypatch, tmp_path):
   p.log = log
   asyncio.run(p.fix_citations())
   assert "1926.451(a)(1)" in (tmp_path / "constraint_register.csv").read_text(), logs
+
+
+def test_citefix_realigns_unquoted_commas_and_reports_vague_clauses(tmp_path):
+  import csv, io, subprocess, sys, citefix
+  rows = [["id", "document", "clause", "requirement", "value"], ["R1", "DC-02 Rev 3", "6.3", "with one cell out", " temperature shall hold", "95"],
+          ["R2", "DC-02 Rev 3", "6.4", "fine", "3"]]
+  out, n = citefix.fix_rows(rows)
+  assert out[1] == ["R1", "DC-02 Rev 3", "6.3", "with one cell out, temperature shall hold", "95"] and n == 1 and out[2] == rows[2]
+  assert citefix.fix_rows([rows[0], ["R1", "A 1", "2", "x", "1", "z"]])[0][1] == ["R1", "A 1", "2", "x", "1", "z"]  # unclear: left alone
+  (tmp_path / "constraint_register.csv").write_text("id,document,clause,requirement\n" + "".join(f"R{i},NFPA 70,Series ratings,x\n" for i in range(4)))
+  text = subprocess.run([sys.executable, citefix.__file__, str(tmp_path)], capture_output=True, text=True).stdout
+  assert text.startswith("noclause: constraint_register.csv: 4 of 4 rows (R0, R1")
+
+
+def test_sheet_columns_stop_at_the_sentence_and_skip_values():
+  import contract
+  text = """# Deliverables
+Work under `/x/` (read `task.md` there first). Write `/x/output/submission.zip` with `study.xlsx`:
+
+**Segments** — one row: `item_id`, `soil` (code `A`/`B`), `system` (`none`,
+`slope` or `box`), `dewatering` (`Y`/`N`).
+
+**LaborRates** — `class` (position), `rate_usd`. **EquipmentRates** — `equipment_id`, `source`.
+
+**Markups** — `parameter`, `value` for `jooh_pct`, `hooh_pct`.
+
+**Findings** — every error: `finding_id`, `defect` (the values), `correction` (what you used).
+
+### Live formulas
+`cost_usd` must be a formula. Python with `openpyxl` is installed. `study.xlsx` holds `design_record.json` data.
+"""
+  items = contract.compile_contract(text)
+  book = next(i for i in items if i["path"] == "study.xlsx")
+  assert book["sheets"]["Segments"] == ["item_id", "soil", "system", "dewatering"]
+  assert book["sheets"]["LaborRates"] == ["class", "rate_usd"]
+  assert book["sheets"]["Markups"] == ["parameter", "value"]
+  assert book["sheets"]["Findings"] == ["finding_id", "defect", "correction"]
+  assert not any(i["path"] == "task.md" for i in items)
+
+
+def test_draft_reminders_repeat_until_files_exist(monkeypatch):
+  import asyncio, harness
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.total, p.paths, logs, state = 100.0, ["/x/a.csv"], [], {"left": 80.0, "gone": ["/x/a.csv"]}
+  p.left = lambda: state["left"]
+  async def log(t): logs.append(t)
+  async def missing(): return state["gone"]
+  p.log, p.missing = log, missing
+  ask = lambda: asyncio.run(p.draft_inject())
+  assert ask() is None
+  state["left"] = 60; first = ask(); assert isinstance(first, tuple) and "repeated" not in first[0]
+  assert ask() is None
+  state["left"] = 45; second = ask(); assert isinstance(second, tuple) and "a.csv" in second[0] and "repeated" in second[0]
+  state["left"] = 30; assert isinstance(ask(), str) and len(logs) == 3
+  p.draft_sent = 1; state["gone"] = []; assert ask() == ""
+
+
+def test_room_without_height_is_judged_in_plan():
+  import harness, inspect
+  src = open(harness.__file__).read()
+  assert "for k in axes)]" in src and "env[1][2] - env[0][2] > 1500" in src
+
+
+def test_early_gate_runs_only_for_urgent_defects():
+  import asyncio, harness, time
+  p = harness.Pipeline.__new__(harness.Pipeline)
+  p.total, p.end, asked, found = 10800.0, time.monotonic() + 6000, [], []
+  p.left = lambda: p.end - time.monotonic()
+  async def gate(): return list(found)
+  async def log(t): pass
+  async def resume(name, n, text, deadline, raw=False):
+    asked.append((name, text, deadline - time.monotonic())); return "fixed"
+  p.gate, p.log, p.resume_in_context, p.summary = gate, log, resume, "x"
+  found[:] = ["[CHECK] register small thing"]; asyncio.run(p.early_gate()); assert not asked
+  found[:] = ["[CHECK] small", "[FORMAT] model.ifc does not open"]; asyncio.run(p.early_gate())
+  assert asked[0][0] == "work-early" and "model.ifc" in asked[0][1] and asked[0][2] <= 0.15 * 10800 + 1
+  p.end = time.monotonic() + 600; asyncio.run(p.early_gate()); assert len(asked) == 1
