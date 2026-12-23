@@ -5,3 +5,17 @@
 2026-12-23T08:08:06Z entry ok ctx=200000 extra=[PLE_AUDIT=1] arm=U model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
 2026-12-23T08:08:06Z dataset access http=200
 2026-12-23T08:08:09Z model keys http=200 200 200 200 
+work: done
+early gate: 0 urgent of 1
+look 1: start, tables, 82 min
+work-look+1: done
+look 2: start, tables, 63 min
+work-look+2: done
+audit 1: skipped, 43 min to spare
+citations: 2 file
+thin gate 1: 4 defect
+thin gate 2: 0 defect
+citations: 0 file
+2026-12-23T11:41:35Z memory cuts=7 rewrites=2
+2026-12-23T11:41:35Z run rc=0 min=211 reward=0.078442 429s=0 disk-left=118G
+2026-12-23T11:41:35Z END done, encrypted 4M
