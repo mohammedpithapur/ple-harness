@@ -1,0 +1,12 @@
+models 33 ['google/gemma-3-12b-it', 'google/gemma-3-4b-it', 'moonshotai/kimi-k3.1-pro', 'nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'z-ai/glm-5.3-flash']
+nvidia/nemotron-3-ultra-550b-a55b short http 404 b'{"status":404,"title":"Not Found","detail":"Function \'8c5526a6-7ce6-4d65-b5d6-62c72144cf15\': Not found for account \'NyTX' 0 s
+nvidia/nemotron-3-ultra-550b-a55b long http 404 b'{"status":404,"title":"Not Found","detail":"Function \'8c5526a6-7ce6-4d65-b5d6-62c72144cf15\': Not found for account \'NyTX' 0 s
+nvidia/nemotron-3-ultra-550b-a55b long http 404 b'{"status":404,"title":"Not Found","detail":"Function \'8c5526a6-7ce6-4d65-b5d6-62c72144cf15\': Not found for account \'NyTX' 0 s
+nvidia/nemotron-3.5-super-vl-120b-a12b short ok 8 s tokens 51 271 {"passed": false, "reason": "No text was provided that states pump P-700 deliver
+nvidia/nemotron-3.5-super-vl-120b-a12b long ok 5 s tokens 44128 155 {"passed": true, "reason": "Section 700 states: 'the pump P-700 delivers 2107 gp
+nvidia/nemotron-3.5-super-vl-120b-a12b long ok 3 s tokens 44128 174 {"passed": true, "reason": "The text explicitly states: 'Section 700: the pump P
+700 PNG 0 24 KB http 503 b'{"error":{"message":"content safety screening is temporarily unavailable"}}'
+1400 PNG 0 46 KB http 503 b'{"error":{"message":"content safety screening is temporarily unavailable"}}'
+1400 PNG 1 1010 KB http 503 b'{"error":{"message":"content safety screening is temporarily unavailable"}}'
+2000 PNG 1 2052 KB http 503 b'{"error":{"message":"content safety screening is temporarily unavailable"}}'
+1400 JPEG 1 291 KB http 503 b'{"error":{"message":"content safety screening is temporarily unavailable"}}'
