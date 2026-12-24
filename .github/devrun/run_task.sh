@@ -2,10 +2,10 @@
 # Runs one public dev task with the official kit. The repository is public, so nothing from the task is printed:
 # all output goes to files, which are encrypted before they leave this machine. Only status lines are plain text.
 set -u
-HARNESS_SHA=2707814e63e448e65c201bbbd9a08e312402950e
+HARNESS_SHA=3078fbe891facf41ba2ec11537f6af9f6799a5cf
 MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 JOB=$TASK; ARM=A; case "$TASK" in *@*) ARM=${TASK##*@}; TASK=${TASK%@*};; esac   # A = submitted settings; B = + PLE_BASIS; C = 200k-token memory; D = C + PLE_LOOKAGAIN + PLE_DRAFTBY; E = D + PLE_CITEFIX; S = submission.yaml as committed (from Dec 23 11:00 IST; arms A-E are no longer reproducible with this SHA)
-EXTRA=""; OFF=""; CTX=40000; case $ARM in B) EXTRA="PLE_BASIS=1";; C) CTX=200000;; D) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1";; S) CTX=200000;; F) CTX=200000;; N) CTX=200000; OFF="PLE_READERS PLE_REGISTRAR";; W) CTX=200000; EXTRA="PLE_READERS=1 PLE_AUDIT=1 PLE_SHAPE=1";; U) CTX=200000; EXTRA="PLE_AUDIT=1";; R) CTX=200000; EXTRA="PLE_READERS=1";; E) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1 PLE_CITEFIX=1";; esac
+EXTRA=""; OFF=""; CTX=40000; case $ARM in B) EXTRA="PLE_BASIS=1";; C) CTX=200000;; D) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1";; S) CTX=200000;; F|G) CTX=200000;; N) CTX=200000; OFF="PLE_READERS PLE_REGISTRAR";; W) CTX=200000; EXTRA="PLE_READERS=1 PLE_AUDIT=1 PLE_SHAPE=1";; U) CTX=200000; EXTRA="PLE_AUDIT=1";; R) CTX=200000; EXTRA="PLE_READERS=1";; E) CTX=200000; EXTRA="PLE_LOOKAGAIN=1 PLE_DRAFTBY=1 PLE_CITEFIX=1";; esac
 KIT_SHA=5cf736f
 W=$HOME/work; L=$W/logs; mkdir -p "$L" "$W/up"; S=$W/status.txt; : > "$S"
 CERT=$PWD/.github/devrun/cert.pem
