@@ -24,8 +24,8 @@ jobs:
             print('models',len(ids),[i for i in ids if any(x in i for x in ('ultra','super','gpt-oss','deepseek','kimi','qwen3','glm','mistral-large','llama-4','gemma'))])
           except Exception as e: print('models',type(e).__name__)
           text=' '.join(f'Section {i}: the pump P-{i} delivers {i*3+7} gpm at {i%90+20} ft of head.' for i in range(1500))
-          for m in ('nvidia/nemotron-3-ultra-550b-a55b','nvidia/nemotron-3.5-super-vl-120b-a12b'):
-            for i,(t,n) in enumerate([('short',0),('long',1),('long',1)]):
+          for m in ('moonshotai/kimi-k3.1-pro','nvidia/nemotron-3-ultra-550b-a55b'):
+            for i,(t,n) in enumerate([('short',0),('long',1),('long',1),('long',1)]):
               msg=(text if n else '')+' Answer in JSON {"passed":true|false,"reason":"..."}: does the text state that pump P-700 delivers 2107 gpm?'
               t0=time.time()
               try:
