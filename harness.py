@@ -505,6 +505,53 @@ narrative. Finish with all delivered files complete and consistent.
 {findings}"""
 
 
+# PLE_REGISTRAR (Dec 24). A family counts only when it is satisfied AND its requirement is in the register. On the Dec 23
+# packages 8-17 families per task were satisfied and not registered (recall of hard requirements .20-.70). Two readers list
+# the requirements of every document from the start; the builder checks and adds what its register lacks.
+REGISTRAR_SEC, REGISTRAR_SHARE, REGISTRAR_PASS_SHARE = 4200.0, 0.27, 0.35
+REGISTRAR_COMMON = """You are a requirements engineer. A colleague is designing the package requested below. Your job is the list of
+requirements the design has to be held to, with the exact place each one is printed. Read every document yourself, from the
+first page to the last, also tables, table notes, figures, appendices, exceptions, schedules, drawing notes, letters and
+answers to questions. Convert files to text with short scripts under {work}/registrar/{me}/ and work through them in order.
+
+{lens}
+
+Write the rows to {work}/registrar/{me}/rows.csv as you go (append after each document; use Python's csv module), with the
+columns document, clause, requirement, value, unit, applies_to:
+- one requirement per row, one document per row: the name and number printed on the document, with its revision;
+- clause: the paragraph, section, table, note, figure, sheet or detail number exactly as printed, in full;
+- requirement: one sentence; value: only a number that this clause prints; empty when it prints none;
+- when two documents set the same requirement, one row for each;
+- only documents in force: never a superseded, cancelled, draft or rejected document, and never the request itself. If two
+documents disagree, take the one that governs and say in applies_to which rule of precedence decides.
+Leave out what cannot bear on the requested work. When all documents are done, read your list against the list of files once
+more and fill the gaps. End with ONLY a JSON list with one object: [{{"rows": 0, "documents": 0, "not_read": []}}]"""
+REGISTRAR_LENSES = (
+    """YOUR PART: rules. Every code, standard, criteria document, specification, manual, permit and approval condition: each limit,
+minimum, factor, coefficient, method that is required or prohibited, selection rule, load, combination, test, frequency, waiting
+time, tolerance and documentation duty. Include the general clauses that decide which edition, category, class, factor or method
+applies, because the whole design rests on them.""",
+    """YOUR PART: the project. Every project-specific document: basis of design, drawings and their notes, schedules, surveys, field
+reports, geotechnical and test reports, manufacturers' data, quotations, meeting records, requests for information and their
+answers, owner's letters, constraints of site, schedule, stock and budget. A row is each value or decision the design has to take
+from there: as-built dimensions that replace drawn ones, ratings, capacities, assigned categories, reserved spaces, deadlines,
+permitted hours, chosen products and which document corrects which.""",
+)
+REGISTRAR_MERGE = """Two colleagues read every document and listed the requirements with their clauses, without seeing your work:
+{files}
+About {left} minutes are left. A requirement earns credit only when the design meets it and the register cites it, so a
+requirement you met and did not register is lost.
+1. Read again what the task text says about the register: columns, limits on rows, clauses and numbers per row, and which rows
+count against it. Those rules come first.
+2. With a script, list the rows of the two files whose document and clause your register does not have.
+3. For each of them that bears on this work: open the document at that clause, confirm the text, the revision in force and the
+number, then check that your design meets it, for every item it binds. If it does not, correct the design first. Then add the row
+in your register's own columns.
+4. Keep every correct row you already have. A correct row that is not needed does no harm unless the task text says so; a row
+that cites a superseded document, a clause that does not exist or a number the clause does not print does harm: remove those.
+5. Rebuild all delivered files so that register, design data, narrative and archive agree."""
+
+
 DRAFT_NOTE = ("[Time check: {pct} percent of your time is used and no deliverable has been written yet. Write a complete"
               " first version of every requested file now, from what you already know, with your best values and no"
               " placeholders. Then improve it in place with the time left. Work that is not in the output files counts"
@@ -1354,11 +1401,9 @@ for path in json.loads(sys.argv[1]):
         share = len(bad) / len(body)
         problems.append(f"[CHECK] register {path}: {len(bad)} of {len(body)} rows break the one-requirement-per-row"
                         f" rule or lack a source ({share:.0%}; graders score register precision): " + "; ".join(bad[:12]))
-    if notes and len(notes) / len(body) > 0.25:
-        problems.append(f"[HARD] register {path}: {len(notes)} of {len(body)} rows read as inputs, assumptions or notes,"
-                        f" not requirements (no shall/must/limit/maximum/minimum/not exceed): rows {notes[:20]}. The grader"
-                        " counts each as wrong and voids the whole task below 60% precision: move them to facts.json"
-                        " and keep only requirements")
+    # Until Dec 24 a register with many rows that state a value and no "shall" was called a [HARD] defect ("read as
+    # inputs ... keep only requirements"). The task texts say the opposite: a genuine row beyond the scored ones is
+    # neutral. The model deleted good rows (wind 78 -> 40, seismic 50 -> 30) and lost the families they registered.
 print("LINT " + json.dumps(problems))
 """
 
@@ -2233,6 +2278,7 @@ OFF_BY_DEFAULT = {
     "PLE_CITEFIX",  # one document and one full clause per register row, rewritten by code (Dec 23)
     "PLE_SHAPE",  # gate: delivered files against supplied templates and schemas; EXPRESS rules; more rounds (Dec 23)
     "PLE_AUDIT",  # packages: two fresh auditors test the delivered files, the builder repairs, up to two rounds (Dec 23)
+    "PLE_REGISTRAR",  # packages: two readers list every requirement with its clause; the builder adds what it lacks (Dec 24)
     "PLE_READERS",  # document tasks: two readers work beside the builder, plus an explicitness pass (Dec 23); A/B first
     "PLE_LOOKAGAIN",  # use the time left: go back through the sources against the finished work (Dec 23); A/B first
     "PLE_DRAFTBY",  # tell the work step once to write a complete first version when none exists at 35 % of the time
@@ -2343,6 +2389,7 @@ class Pipeline:
     self.flood_alive = True
     self.flood_extra = ""  # requirement lines the floodnote sent
     self.readers: Any = None  # PLE_READERS task
+    self.registrars: Any = None  # PLE_REGISTRAR task
     self.on_agent: Any = None  # called with the next phase's agent before it runs
     self.spec_task: Any = None  # PLE_SPECLIST: the parallel spec reader
     self.spec_reqs: list[dict] = []
@@ -3609,6 +3656,8 @@ class Pipeline:
     if flag("PLE_BASIS"):
       self.basis_task = asyncio.create_task(self.basis_reader())
       self.on_agent = lambda agent: setattr(agent, "inject", self.basis_inject)
+    if flag("PLE_REGISTRAR") and self.is_package() and re.search(r"(?i)\bregister\b|_register", self.session.instruction or ""):
+      self.registrars = asyncio.create_task(self.list_requirements())
     if flag("PLE_READERS") and not self.is_package():
       self.readers = asyncio.create_task(self.read_beside())
     if flag("PLE_DRAFTBY") and self.on_agent is None:
@@ -3632,6 +3681,7 @@ class Pipeline:
       await self.basis_round()
     if flag("PLE_LOOKAGAIN"):
       await self.early_gate()
+      await self.register_pass()
       await self.look_again()
     if flag("PLE_AUDIT") and self.is_package():
       await self.audit_rounds()
@@ -3798,6 +3848,42 @@ class Pipeline:
         await self.log("look: no builder conversation to resume")
         return
       self.summary = resumed or self.summary
+
+  async def list_requirements(self) -> list[tuple[str, int]]:
+    """PLE_REGISTRAR: the two requirement lists, made beside the builder. Returns (file, rows) for each list."""
+    late = "Your time is over. Do not open more files. Save the rows you have to rows.csv now, then output the JSON list and stop."
+    await self.session.exec(f"mkdir -p {WORK}/registrar/r1 {WORK}/registrar/r2", 30)
+    await asyncio.gather(*(self.side_agent(
+        f"registrar-{i + 1}", self.fill(REGISTRAR_COMMON.replace("{lens}", lens), work=WORK, me=f"r{i + 1}"),
+        min(REGISTRAR_SEC, REGISTRAR_SHARE * self.total), late, colleague=True) for i, lens in enumerate(REGISTRAR_LENSES)))
+    out = (await self.session.exec(
+        f"for f in {WORK}/registrar/r?/rows.csv; do test -s $f && python3 -c \"import csv,sys; print('ROWS', sys.argv[1],"
+        " sum(1 for r in csv.reader(open(sys.argv[1], errors='replace')) if len(r) > 2) - 1)\" $f; done; true", 60)
+           ).get("output") or ""
+    found = [(m.group(1), int(m.group(2))) for m in re.finditer(r"ROWS (\S+) (\d+)", out) if int(m.group(2)) > 0]
+    await self.log(f"registrar: {' + '.join(str(n) for _, n in found) or '0'} row(s)")
+    return found
+
+  async def register_pass(self) -> None:
+    """The builder checks the lists against its register, corrects the design where needed and adds the rows."""
+    if self.registrars is None:
+      return
+    spare = self.left() - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0)
+    if spare < LOOK_MIN_SEC:
+      await self.log(f"registrar: pass skipped, {int(spare / 60)} min to spare")
+      return
+    try:
+      found = await asyncio.wait_for(self.registrars, max(30.0, min(REGISTRAR_SEC, spare / 3)))
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.log(f"registrar: failed: {type(exc).__name__}: {str(exc)[:160]}")
+      return
+    if not found:
+      return
+    share = max(LOOK_MIN_SEC, REGISTRAR_PASS_SHARE * spare)
+    text = REGISTRAR_MERGE.replace("{left}", str(int(share / 60))).replace(
+        "{files}", "\n".join(f"- {f} ({n} rows)" for f, n in found))
+    resumed = await self.resume_in_context("work-register", 0, text, time.monotonic() + share, raw=True)
+    self.summary = resumed or self.summary
 
   async def audit_rounds(self) -> None:
     """PLE_AUDIT: fresh auditors test the delivered files; the builder verifies and repairs; again until they find

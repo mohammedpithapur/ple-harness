@@ -1873,3 +1873,33 @@ def test_models_are_checked_here_when_the_task_container_cannot(tmp_path, monkey
   p.log = log
   found = asyncio.run(p.shapes())
   assert any("length unit" in f for f in found) and all(f.startswith("[FORMAT]") for f in found), (found, logs)
+
+
+def test_genuine_rows_are_never_called_a_defect(tmp_path):
+  import harness, json, subprocess, sys
+  f = tmp_path / "constraint_register.csv"
+  f.write_text("document,clause,requirement,value\n" + "".join(f"ASCE 7-22,26.{i}.1,Exposure factor taken from the table,{i}\n" for i in range(1, 30)))
+  name = next(n for n in dir(harness) if isinstance(getattr(harness, n), str) and "print(\"LINT \"" in getattr(harness, n))
+  out = subprocess.run([sys.executable, "-", json.dumps([str(f)])], input=getattr(harness, name), capture_output=True, text=True).stdout
+  assert out.strip() == "LINT []", out
+
+
+def test_registrars_and_register_pass(tmp_path, monkeypatch):
+  import asyncio, harness, time
+  monkeypatch.setattr(harness, "WORK", str(tmp_path))
+  for lens in harness.REGISTRAR_LENSES:
+    t = harness.Pipeline.fill(harness.REGISTRAR_COMMON.replace("{lens}", lens), work="/w", me="r1").format(workdir="/f", minutes=5, mcp="")
+    assert '[{"rows": 0' in t and "/w/registrar/r1/rows.csv" in t
+  p = harness.Pipeline.__new__(harness.Pipeline); logs, sent = [], []
+  p.total, p.end, p.summary, p.session = 16800.0, time.monotonic() + 9000, "x", FakeSession(str(tmp_path))
+  p.left = lambda: p.end - time.monotonic()
+  async def log(t): logs.append(t)
+  async def side(name, system, sec, late="", file="", parse=None, colleague=False):
+    n = name[-1]; (tmp_path / f"registrar/r{n}/rows.csv").write_text("document,clause,requirement\n" + "A,1,\"x, y\"\n" * int(n)); return "[]"
+  async def resume(name, n, text, deadline, raw=False): sent.append(text); return "ok"
+  p.log, p.side_agent, p.resume_in_context, p.registrars = log, side, resume, None
+  asyncio.run(p.register_pass()); assert not sent
+  async def go():
+    p.registrars = asyncio.create_task(p.list_requirements()); await p.register_pass()
+  asyncio.run(go())
+  assert "registrar: 1 + 2 row(s)" in logs and "r2/rows.csv (2 rows)" in sent[0] and "{left}" not in sent[0]

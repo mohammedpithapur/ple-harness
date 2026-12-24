@@ -101,10 +101,6 @@ def add_requirement(req_id: str, document: str, clause: str, requirement: str, v
     problems.append("no requirement text")
   if len(re.findall(r"-?\d+(?:\.\d+)?", str(value))) > 2:
     problems.append("several values: one requirement per row")
-  if not ACTS.search(f"{requirement} {value}"):
-    problems.append("this reads as an input, assumption or note, not a requirement (no shall/must/limit/maximum/"
-                    "minimum/at least/not exceed/<=/>= ...): record it with fact_set instead; graders count"
-                    " non-requirement rows as wrong and void the task when under 60% of rows are right")
   if str(kind).upper() not in ("HARD", "SOFT"):
     problems.append("kind must be HARD or SOFT")
   doc = str(document).lower()
