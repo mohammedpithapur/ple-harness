@@ -34,7 +34,7 @@ jobs:
               except urllib.error.HTTPError as e: print(m,t,'http',e.code,e.read()[:120],round(time.time()-t0),'s')
               except Exception as e: print(m,t,type(e).__name__,round(time.time()-t0),'s')
           PY
-          timeout 700 python3 /tmp/j.py >> $O 2>&1
+          true
           cat > /tmp/p.py <<'PY'
           import base64,io,json,os,random,time,urllib.request,urllib.error
           from PIL import Image,ImageDraw,ImageFont
@@ -65,3 +65,4 @@ jobs:
           git clone -q --depth 1 -b devrun-results "https://x-access-token:${GH_PUSH}@github.com/${GITHUB_REPOSITORY}" $HOME/p; cp $O $HOME/p/probe-$GITHUB_RUN_NUMBER.txt; cd $HOME/p; git add -A; git -c user.name=d -c user.email=d@l commit -qm probe; for i in 1 2 3 4 5; do git push -q && break; git pull -q --rebase; done
 # probe again 08:59
 # probe again 23-15:10
+# images 24-07:36
