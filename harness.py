@@ -508,6 +508,15 @@ narrative. Finish with all delivered files complete and consistent.
 # PLE_REGISTRAR (Dec 24). A family counts only when it is satisfied AND its requirement is in the register. On the Dec 23
 # packages 8-17 families per task were satisfied and not registered (recall of hard requirements .20-.70). Two readers list
 # the requirements of every document from the start; the builder checks and adds what its register lacks.
+DELIVER_AT, DELIVER_SHARE = 0.50, 0.22
+DELIVER_NOTE = """Reading is over. {pct}% of the time is used and these required files do not exist yet: {gone}. A task without them
+scores zero, however good the analysis is. Write them now, in this order, with the decisions and numbers you already have:
+1. one script that holds the design data and writes every required file, with all sheets, columns, rows and items the task asks
+for; where a value is not settled, take your best engineering value from what you have read and mark it in the script, not in the
+delivered file;
+2. run it, open each file once with code and repair what is wrong;
+3. only then go back to the open questions, the most important first, and rerun the script after each change.
+Do not open further documents before step 2 is done. Keep every command small enough to finish.{lists}"""
 REGISTRAR_SEC, REGISTRAR_SHARE, REGISTRAR_PASS_SHARE = 4200.0, 0.27, 0.35
 REGISTRAR_COMMON = """You are a requirements engineer. A colleague is designing the package requested below. Your job is the list of
 requirements the design has to be held to, with the exact place each one is printed. Read every document yourself, from the
@@ -2278,6 +2287,7 @@ OFF_BY_DEFAULT = {
     "PLE_CITEFIX",  # one document and one full clause per register row, rewritten by code (Dec 23)
     "PLE_SHAPE",  # gate: delivered files against supplied templates and schemas; EXPRESS rules; more rounds (Dec 23)
     "PLE_AUDIT",  # packages: two fresh auditors test the delivered files, the builder repairs, up to two rounds (Dec 23)
+    "PLE_DELIVER",  # half the time used and a required file missing: the reading step ends, a delivery step starts (Dec 24)
     "PLE_REGISTRAR",  # packages: two readers list every requirement with its clause; the builder adds what it lacks (Dec 24)
     "PLE_READERS",  # document tasks: two readers work beside the builder, plus an explicitness pass (Dec 23); A/B first
     "PLE_LOOKAGAIN",  # use the time left: go back through the sources against the finished work (Dec 23); A/B first
@@ -3679,6 +3689,8 @@ class Pipeline:
     claim, last, before = self.summary or "", None, None
     if flag("PLE_BASIS"):
       await self.basis_round()
+    if flag("PLE_DELIVER"):
+      await self.deliver_step()
     if flag("PLE_LOOKAGAIN"):
       await self.early_gate()
       await self.register_pass()
@@ -3810,7 +3822,33 @@ class Pipeline:
       text += (f"\n[This is a repeated reminder. Still missing: {names}. Your next command must write these files. Stop"
                " reading until they exist.]")
     self.draft_told = True
+    if flag("PLE_DELIVER") and used >= DELIVER_AT and self.last:
+      # reminders inside a tool result are ignored (heat, Dec 24: three of them, nothing delivered in 280 min)
+      self.last[1].deadline = min(self.last[1].deadline, time.monotonic() + 60)
+      await self.log("deliver: the reading step ends")
+      return ""
     return (text,) if sent < len(DRAFT_AGAIN) else text
+
+  async def deliver_step(self) -> None:
+    """PLE_DELIVER: a new message in the same conversation that asks only for the missing files, up to two rounds."""
+    for n in range(2):
+      gone = await self.missing() if self.paths else []
+      spare = self.left() - FINAL_SEC - thin_gate_reserve(self.total)
+      if not gone or spare < 300:
+        return
+      lists = ""
+      if self.registrars is not None and self.registrars.done() and not self.registrars.exception() and self.registrars.result():
+        lists = ("\nFor the requirements register, use the lists two colleagues made from all documents, with clauses: "
+                 + ", ".join(f"{f} ({k} rows)" for f, k in self.registrars.result())
+                 + ". Take the rows your design is held to; follow the task's own rules for the register.")
+      names = ", ".join(os.path.basename(p) for p in gone[:12])
+      text = (DELIVER_NOTE.replace("{pct}", str(int(100 * (1 - self.left() / max(self.total, 1.0)))))
+              .replace("{gone}", names).replace("{lists}", lists))
+      resumed = await self.resume_in_context(
+          "work-deliver", n, text, time.monotonic() + min(spare, max(1200.0, DELIVER_SHARE * self.total)), raw=True)
+      if resumed is None:
+        return
+      self.summary = resumed or self.summary
 
   async def early_gate(self) -> None:
     """Before the review passes: a file that is missing or does not open is fixed first, while there is time (Dec 23:

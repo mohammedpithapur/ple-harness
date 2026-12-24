@@ -1903,3 +1903,27 @@ def test_registrars_and_register_pass(tmp_path, monkeypatch):
     p.registrars = asyncio.create_task(p.list_requirements()); await p.register_pass()
   asyncio.run(go())
   assert "registrar: 1 + 2 row(s)" in logs and "r2/rows.csv (2 rows)" in sent[0] and "{left}" not in sent[0]
+
+
+def test_reading_step_ends_at_half_time_and_delivery_starts(monkeypatch):
+  import asyncio, harness, time, types
+  monkeypatch.setenv("PLE_DELIVER", "1")
+  p = harness.Pipeline.__new__(harness.Pipeline); logs, sent, gone = [], [], ["/x/output/submission.zip"]
+  p.total, p.end, p.paths, p.summary = 16800.0, time.monotonic() + 8000, list(gone), "s"
+  p.left = lambda: p.end - time.monotonic()
+  phase = types.SimpleNamespace(deadline=time.monotonic() + 6000); p.last = (object(), phase)
+  async def log(t): logs.append(t)
+  async def missing(): return list(gone)
+  async def resume(name, n, text, deadline, raw=False):
+    sent.append((text, deadline - time.monotonic())); gone.clear(); return "ok"
+  p.log, p.missing, p.resume_in_context = log, missing, resume
+  assert asyncio.run(p.draft_inject()) == "" and phase.deadline - time.monotonic() <= 61
+  async def go():
+    async def lists(): return [("/w/r1/rows.csv", 90)]
+    p.registrars = asyncio.create_task(lists()); await asyncio.sleep(0)
+    await p.deliver_step()
+  asyncio.run(go())
+  assert len(sent) == 1 and "submission.zip" in sent[0][0] and "rows.csv (90 rows)" in sent[0][0] and "{" not in sent[0][0] and sent[0][1] < 3800
+  # before half time it stays a reminder
+  gone.append("/x/a"); p.end = time.monotonic() + 0.6 * p.total; p.draft_sent, p.draft_told = 0, False; phase.deadline = time.monotonic() + 6000
+  assert isinstance(asyncio.run(p.draft_inject()), tuple) and phase.deadline - time.monotonic() > 5000
