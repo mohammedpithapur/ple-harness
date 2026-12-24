@@ -8,13 +8,33 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - env:
           NVIDIA_KEYS: ${{ secrets.NVIDIA_KEYS }}
           GH_PUSH: ${{ github.token }}
         run: |
           set -u; O=$HOME/probe.txt; : > $O; pip install -q pillow >/dev/null 2>&1
+          cat > /tmp/j.py <<'PY'
+          import json,os,time,urllib.request,urllib.error
+          K=[k for k in os.environ['NVIDIA_KEYS'].replace('\n',',').replace(' ',',').split(',') if k]
+          U='https://integrate.api.nvidia.com/v1/'
+          try:
+            ids=[m['id'] for m in json.load(urllib.request.urlopen(urllib.request.Request(U+'models',headers={'Authorization':'Bearer '+K[0]}),timeout=60))['data']]
+            print('models',len(ids),[i for i in ids if any(x in i for x in ('ultra','super','gpt-oss','deepseek','kimi','qwen3','glm','mistral-large','llama-4','gemma'))])
+          except Exception as e: print('models',type(e).__name__)
+          text=' '.join(f'Section {i}: the pump P-{i} delivers {i*3+7} gpm at {i%90+20} ft of head.' for i in range(1500))
+          for m in ('nvidia/nemotron-3-ultra-550b-a55b','nvidia/nemotron-3.5-super-vl-120b-a12b'):
+            for i,(t,n) in enumerate([('short',0),('long',1),('long',1)]):
+              msg=(text if n else '')+' Answer in JSON {"passed":true|false,"reason":"..."}: does the text state that pump P-700 delivers 2107 gpm?'
+              t0=time.time()
+              try:
+                r=urllib.request.Request(U+'chat/completions',json.dumps({'model':m,'messages':[{'role':'user','content':msg}],'max_tokens':4000}).encode(),{'Authorization':'Bearer '+K[i%len(K)],'Content-Type':'application/json'})
+                j=json.load(urllib.request.urlopen(r,timeout=170)); print(m,t,'ok',round(time.time()-t0),'s tokens',j['usage']['prompt_tokens'],j['usage']['completion_tokens'],(j['choices'][0]['message'].get('content') or '')[:80].replace('\n',' '))
+              except urllib.error.HTTPError as e: print(m,t,'http',e.code,e.read()[:120],round(time.time()-t0),'s')
+              except Exception as e: print(m,t,type(e).__name__,round(time.time()-t0),'s')
+          PY
+          timeout 700 python3 /tmp/j.py >> $O 2>&1
           cat > /tmp/p.py <<'PY'
           import base64,io,json,os,random,time,urllib.request,urllib.error
           from PIL import Image,ImageDraw,ImageFont
