@@ -1,8 +1,11 @@
-name: devrun
+name: devrun-v2
 on:
   push:
-    branches: [devrun]
-    paths: [".github/devrun/tasks.txt"]
+    branches: [devrun-v2]
+    paths: [".github/devrun/tasks-v2.txt"]
+concurrency:
+  group: ple-devrun-v2
+  cancel-in-progress: false
 permissions:
   contents: write
 jobs:
@@ -13,14 +16,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: t
-        run: echo "tasks=$(grep -v '^#' .github/devrun/tasks.txt | grep . | python3 -c 'import sys,json;print(json.dumps(sys.stdin.read().split()))')" >> "$GITHUB_OUTPUT"
+        run: echo "tasks=$(grep -v '^#' .github/devrun/tasks-v2.txt | grep . | python3 -c 'import sys,json;print(json.dumps(sys.stdin.read().split()))')" >> "$GITHUB_OUTPUT"
   run:
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 358
     strategy:
       fail-fast: false
-      max-parallel: 18
+      max-parallel: 1
       matrix:
         task: ${{ fromJson(needs.plan.outputs.tasks) }}
     steps:
@@ -31,4 +34,5 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           GH_PUSH: ${{ github.token }}
           TASK: ${{ matrix.task }}
+          PLE_RUNNER_KIND: ${{ runner.environment }}
         run: bash .github/devrun/run_task.sh
