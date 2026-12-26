@@ -29,9 +29,11 @@ for Claude, GLM, GPT-6 and DeepSeek-V4, `high` for other models).
 from __future__ import annotations
 
 import asyncio
+from email.utils import parsedate_to_datetime
 import json
 import os
 import posixpath
+import random
 import re
 import shlex
 import sys
@@ -81,16 +83,40 @@ _last_call = [0.0]
 
 class rate_limited:  # pylint: disable=invalid-name
   n = 0  # 429s seen so far in this process
+  until = 0.0  # monotonic time when the endpoint allows another request
 
 
-async def throttle() -> None:
-  """Keeps at least MIN_INTERVAL seconds between this process's model calls."""
-  if MIN_INTERVAL <= 0:
-    return
-  gap = _last_call[0] + MIN_INTERVAL - time.monotonic()
-  if gap > 0:
+def retry_after(exc: openai.APIStatusError) -> float:
+  """Retry-After may contain seconds or an HTTP date. Some proxies omit it."""
+  headers = getattr(getattr(exc, "response", None), "headers", {})
+  value = (headers.get("retry-after") or headers.get("Retry-After") or "").strip()
+  if not value:
+    return 0.0
+  try:
+    if re.fullmatch(r"[0-9]+", value):
+      return float(value)
+    when = parsedate_to_datetime(value)
+    if when.tzinfo is not None:
+      return max(0.0, when.timestamp() - time.time())
+  except (ValueError, TypeError, OverflowError, OSError):
+    pass
+  return 0.0
+
+
+async def throttle(session: Any = None, reserve: float = 0) -> None:
+  """Space starts across concurrent agents without serializing their streams."""
+  while True:
+    now = time.monotonic()
+    gap = max(_last_call[0] + MIN_INTERVAL, rate_limited.until) - now
+    left = session.time_left() if session is not None else None
+    if left is not None and left <= reserve + max(0, gap):
+      raise OutOfTime("not enough time for model request before reserve")
+    if gap <= 0:
+      # No await between checking and claiming a slot on this event loop.
+      _last_call[0] = now
+      return
+    # A sibling may wake first or extend the cooldown while we sleep.
     await asyncio.sleep(gap)
-  _last_call[0] = time.monotonic()
 
 
 RETRY_WAITS = (5, 15, 30, 60, 120, 180, 300)  # free tiers rate-limit for minutes
@@ -1609,7 +1635,7 @@ class Agent:
     waits = iter(RETRY_WAITS)
     while True:
       try:
-        await throttle()
+        await throttle(self.session, reserve)
         reply = await self.stream(self.messages, tool_choice, reserve, head)
         if reply.finish is None:
           raise StreamCut("the stream ended without a finish reason")
@@ -1624,16 +1650,22 @@ class Agent:
         if not (exc.status_code in (408, 409, 429) or exc.status_code >= 500):
           raise
         failure = exc
+        after = retry_after(exc) if exc.status_code in (429, 503) else 0
         if exc.status_code == 429:
           # a rate limit clears with time: wait as long as the task allows
           # rather than giving up after the fixed retry schedule
           left = self.session.time_left()
-          wait = 30 + 30 * min(rate_limited.n, 4)
+          wait = max(after, 30 + 30 * min(rate_limited.n, 4)) + random.uniform(0, 3)
           rate_limited.n += 1
-          if left is None or left - wait > reserve:
-            await self.session.log(f"rate limited (429); again in {wait}s")
-            await asyncio.sleep(wait)
-            continue
+          if MIN_INTERVAL > 0 or after:
+            rate_limited.until = max(rate_limited.until, time.monotonic() + wait)
+          if left is not None and left - wait <= reserve:
+            raise OutOfTime("rate limited (429) until beyond reserve") from exc
+          await self.session.log(f"rate limited (429); again in {wait:.1f}s")
+          await asyncio.sleep(wait)
+          continue
+        if after:
+          rate_limited.until = max(rate_limited.until, time.monotonic() + after)
       except StreamBadRequest as exc:
         if await self.remedy(str(exc)):
           continue
@@ -2453,12 +2485,15 @@ class Agent:
     if cut < 10:  # too few turns to be worth a notes call
       return bool(cuts)
     try:
+      await throttle(self.session, self.finish_margin)
       notes = await self.stream(
           self.messages[:cut] + [{"role": "user", "content": SUMMARY_PROMPT}],
           "none",
           self.finish_margin,
       )
-    except (openai.APIError, StreamCut, asyncio.TimeoutError) as exc:
+    except (openai.APIError, StreamCut, asyncio.TimeoutError, OutOfTime) as exc:
+      if isinstance(exc, openai.APIStatusError) and exc.status_code in (429, 503):
+        rate_limited.until = max(rate_limited.until, time.monotonic() + retry_after(exc))
       await self.session.log(
           f"context: notes failed ({str(exc)[:200] or 'out of time'})"
       )

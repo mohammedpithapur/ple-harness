@@ -7,6 +7,8 @@ import json
 import os
 import re
 import sys
+import tempfile
+import zipfile
 
 LIMIT = 14
 
@@ -122,34 +124,90 @@ def supplied(base, output):
   return found
 
 
-def run(output):
+def compare(path, plain, mine, base, label):
+  out = []
+  try:
+    if plain.endswith(".json"):
+      with open(path, "rb") as f:
+        want = json.load(f)
+      with open(mine, "rb") as f:
+        got = json.load(f)
+      if re.search(r"schema", os.path.basename(path), re.I) or isinstance(want, dict) and "$schema" in want:
+        out = [f"breaks the supplied schema: {e}" for e in schema_errors(want, got)]
+      else:
+        shape(want, got, "", out)
+    elif plain.endswith((".xlsx", ".xlsm")):
+      book(path, mine, out)
+    elif plain.endswith(".dxf"):
+      layers(path, mine, out)
+  except Exception as exc:
+    print(f"skipped {os.path.basename(path)}: {type(exc).__name__}")
+  for line in out[:LIMIT]:
+    print(f"SHAPE {label}: {line} ({os.path.relpath(path, base)})")
+
+
+MAX_MEMBER_BYTES = 32 * 1024 * 1024
+MAX_TOTAL_BYTES = 96 * 1024 * 1024
+
+
+def check_archive(path, templates, base):
+  """Inspect actual delivered bytes, even when a different loose draft exists."""
+  total = 0
+  checked = set()
+  try:
+    with zipfile.ZipFile(path) as package, tempfile.TemporaryDirectory() as tmp:
+      for info in package.infolist():
+        if info.is_dir():
+          continue
+        plain = os.path.basename(info.filename).lower()
+        ext = os.path.splitext(plain)[1]
+        if ext not in (".json", ".xlsx", ".xlsm", ".dxf") or plain not in templates:
+          continue
+        label = f"{os.path.basename(path)}!{info.filename}"
+        if info.file_size > MAX_MEMBER_BYTES or total + info.file_size > MAX_TOTAL_BYTES:
+          print(f"skipped {label}: size limit")
+          continue
+        total += info.file_size
+        # Never interpret a ZIP member name as a filesystem path.
+        mine = os.path.join(tmp, "member" + ext)
+        with package.open(info) as f, open(mine, "wb") as target:
+          target.write(f.read(MAX_MEMBER_BYTES + 1))
+        checked.add(plain)
+        if ext == ".json":
+          try:
+            with open(mine, "rb") as f:
+              json.load(f)
+          except (ValueError, UnicodeError) as exc:
+            print(f"SHAPE {label}: invalid JSON ({str(exc)[:120]})")
+            continue
+        for template in templates[plain]:
+          compare(template, plain, mine, base, label)
+  except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+    # The main gate diagnoses corrupt archives.
+    print(f"skipped {os.path.basename(path)}: {type(exc).__name__}")
+  return checked
+
+
+def run(output, archives=(), standalone=()):
   base = os.path.dirname(os.path.abspath(output.rstrip("/")))
   if base in ("/", ""):
     return
   names = {f.lower(): os.path.join(output, f) for f in os.listdir(output) if os.path.isfile(os.path.join(output, f))}
+  templates = {}
   for path, plain in sorted(supplied(base, output).items()):
-    mine = names.get(plain)
-    if not mine:
-      continue
-    out = []
-    try:
-      if plain.endswith(".json"):
-        want, got = json.load(open(path)), json.load(open(mine))
-        if re.search(r"schema", os.path.basename(path), re.I) or isinstance(want, dict) and "$schema" in want:
-          out = [f"breaks the supplied schema: {e}" for e in schema_errors(want, got)]
-        else:
-          shape(want, got, "", out)
-      elif plain.endswith((".xlsx", ".xlsm")):
-        book(path, mine, out)
-      elif plain.endswith(".dxf"):
-        layers(path, mine, out)
-    except Exception as exc:  # an unreadable template or file is not a difference
-      print(f"skipped {os.path.basename(path)}: {type(exc).__name__}")
-    for line in out[:LIMIT]:
-      print(f"SHAPE {os.path.basename(mine)}: {line} ({os.path.relpath(path, base)})")
+    templates.setdefault(plain, []).append(path)
+  checked = set()
+  for archive in archives:
+    if os.path.dirname(os.path.abspath(archive)) == os.path.abspath(output) and os.path.isfile(archive):
+      checked.update(check_archive(archive, templates, base))
+  for plain, paths in templates.items():
+    if plain in names and (plain not in checked or os.path.abspath(names[plain]) in standalone):
+      for path in paths:
+        compare(path, plain, names[plain], base, os.path.basename(names[plain]))
 
 
 if __name__ == "__main__":
+  archives = [p for p in sys.argv[1:] if p.lower().endswith(".zip")]
   for folder in sys.argv[1:]:
     if os.path.isdir(folder):
-      run(folder)
+      run(folder, archives, {os.path.abspath(p) for p in sys.argv[1:] if os.path.isfile(p)})

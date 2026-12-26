@@ -103,6 +103,7 @@ def fix_rows(rows):
     return rows, 0
   d, c, low = cols
   ids = next((i for i, h in enumerate(low) if h in ("id", "req_id", "requirement_id")), None)
+  used = {str(r[ids]).strip().casefold() for r in rows[1:] if ids is not None and len(r) > ids}
   out, changed = [rows[0]], 0
   for r in rows[1:]:
     r0, r = r, realign(list(r), rows[0]) if all(isinstance(x, str) for x in r) else list(r)
@@ -115,8 +116,14 @@ def fix_rows(rows):
     for n, (doc, clause) in enumerate(pairs):
       new = list(r)
       new[d], new[c] = doc, clause
-      if n and ids is not None and new[ids] not in (None, ""):
-        new[ids] = f"{new[ids]}{chr(97 + min(n, 25))}"
+      if n and ids is not None and ids < len(new) and new[ids] not in (None, ""):
+        stem = f"{new[ids]}{chr(97 + min(n, 25))}"
+        candidate, attempt = stem, 1
+        while candidate.strip().casefold() in used:
+          attempt += 1
+          candidate = f"{stem}{attempt}"
+        used.add(candidate.strip().casefold())
+        new[ids] = candidate
       out.append(new)
   return out, changed
 
@@ -139,6 +146,10 @@ def fix_bytes(name, data):
       if "register" not in (os.path.basename(low) + ws.title.lower()) or ws.max_row > 5000:
         continue
       rows, n = fix_rows([[cell.value for cell in row] for row in ws.iter_rows()])
+      # Reassigning cells would shift formula inputs, styles and cross-sheet references.
+      # Leave structural changes to the author. In-place citation fixes remain safe.
+      if len(rows) != ws.max_row:
+        continue
       total += n
       if n:
         for i, row in enumerate(rows, 1):

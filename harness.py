@@ -41,6 +41,7 @@ from typing import Any
 import contract
 import serve
 import taskbridge
+import playbook
 
 DEFAULT_BUDGET_SEC = 6 * 3600
 # fractions of the whole task time at which each phase must end, counted from
@@ -546,13 +547,21 @@ answers, owner's letters, constraints of site, schedule, stock and budget. A row
 from there: as-built dimensions that replace drawn ones, ratings, capacities, assigned categories, reserved spaces, deadlines,
 permitted hours, chosen products and which document corrects which.""",
 )
+REGISTRAR_COMPARE = "2. With a script, list the rows of the two files whose document and clause your register does not have."
+RULE_REVIEW = """2. Use a script to group the supplied rows and the delivered register by governing document, revision and
+full clause. A single clause can impose multiple duties. Within each group compare each distinct obligation, including
+its applicability, inequality, units, threshold, exceptions and required wording. Treat equivalent paraphrases as one.
+Prioritise rules shared by many items. Test those rules against the values read back from the delivered files across all
+applicable items. For each discrepancy keep a short scratch record of the source, item, expected and observed values.
+Recheck the source before editing. Preserve the requested register granularity and row cap. Do not duplicate equivalent
+rows, invent missing values or add scratch records to the submission."""
 REGISTRAR_MERGE = """Two colleagues read every document and listed the requirements with their clauses, without seeing your work:
 {files}
 About {left} minutes are left. A requirement earns credit only when the design meets it and the register cites it, so a
 requirement you met and did not register is lost.
 1. Read again what the task text says about the register: columns, limits on rows, clauses and numbers per row, and which rows
 count against it. Those rules come first.
-2. With a script, list the rows of the two files whose document and clause your register does not have.
+""" + REGISTRAR_COMPARE + """
 3. For each of them that bears on this work: open the document at that clause, confirm the text, the revision in force and the
 number, then check that your design meets it, for every item it binds. If it does not, correct the design first. Then add the row
 in your register's own columns.
@@ -784,6 +793,12 @@ def numbered(found: list[dict], keys: tuple[str, ...]) -> str:
 def thin_gate_message(problems: list[str], last_answer: str, claim: str) -> str:
   """The defects for one gate round. After an empty reply, ask for one defect at a time and quote the model's own
   'complete' claim back (thinsmoke heat: three empty gate replies, score 0)."""
+  if flag("PLE_PACKAGE_CHECK"):
+    def urgency(problem):
+      if "invalid IFC" in problem:
+        return 1
+      return next((i for i, tag in enumerate(PRIORITY) if problem.startswith(tag)), len(PRIORITY))
+    problems = sorted(problems, key=urgency)
   if last_answer is not None and not last_answer.strip():
     quote = " ".join(claim.split())[:300]
     return ("your last reply was empty and nothing changed. "
@@ -1037,6 +1052,7 @@ import io, json, os, shutil, sys, zipfile
 paths = json.loads(sys.argv[1])
 includes = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
 specs = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
+check_members = sys.argv[4:5] == ["check-members"]
 problems = []
 
 def norm(v):
@@ -1169,8 +1185,30 @@ for p in paths:
             else:
                 problems.append(f"[MISSING] {p} lacks required entry {need!r}; it holds: {sorted(names)[:30]}")
                 continue
-            problems.extend(check_content(f"{p}!{need}", os.path.splitext(key)[1], z.read(member),
-                                          specs.get(f"{p}!{need}")))
+            label = f"{p}!{need}"
+            suffix = os.path.splitext(key)[1]
+            if check_members:
+                if raw.count(member) > 1:
+                    problems.append(f"[FORMAT] {label} appears more than once. Rebuild the archive with one copy.")
+                    continue
+                if not z.getinfo(member).file_size:
+                    problems.append(f"[MISSING] {label} is empty")
+                    continue
+                try:
+                    if suffix == ".json":
+                        json.loads(z.read(member))
+                    elif suffix in (".docx", ".xlsx", ".xlsm", ".pptx"):
+                        with zipfile.ZipFile(io.BytesIO(z.read(member))) as inner:
+                            if "[Content_Types].xml" not in inner.namelist():
+                                raise ValueError("missing Office content types")
+                    elif suffix == ".pdf":
+                        with z.open(member) as stream:
+                            if b"%PDF-" not in stream.read(1024):
+                                raise ValueError("missing PDF header")
+                except (ValueError, zipfile.BadZipFile, RuntimeError, OSError) as exc:
+                    problems.append(f"[FORMAT] {label} cannot be opened: {str(exc)[:160]}")
+                    continue
+            problems.extend(check_content(label, suffix, z.read(member), specs.get(label)))
 for p, needs in includes.items():
     if p.endswith("/") and os.path.isdir(p):
         found = set()
@@ -1567,6 +1605,20 @@ for root in roots:
                 print(f"# skipped {p}: {e}", file=sys.stderr)
 """
 
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rulecheck.py")) as _rules:
+  RULECHECK = _rules.read()
+
+RULE_NOTE = """
+After writing the deliverables, if a delivered CSV or TSV contains values with explicit numeric hard limits,
+write a JSON list of up to 24 high-impact checks in {work}/rules.json (create its parent; never submit it).
+Use this illustrative shape, substituting real source evidence, actual paths and exact headers:
+[{"source":"Spec 4.2","file":"/absolute/package.zip::schedule.csv","key":"id","column":"velocity",
+"unit":"ft/s","unit_column":"units","items":["P1","P2"],"op":">=","limit":"4.0"}]
+Use the absolute requested output path, adding ::member only for ZIPs. Omit unit_column only if the measured
+column has a single known unit. Convert the limit into that unit. Use <, <=, ==, >= or >. Derive the applicable
+IDs from governing inputs independently of the delivered rows. Never invent requirements or copy this example.
+Recheck flagged values against the source before editing. Do not weaken rules to silence a failure."""
+
 BINDCHECK = r"""
 # Reads bindings.json [{"id","file","where","op","limit","unit"}] and checks each bound value against its limit.
 import csv, io, json, os, re, sys, zipfile
@@ -1876,7 +1928,7 @@ def label(e):
     return (e.Name or e.is_a())[:40]
 def bvh(path, out):
     import ifcopenshell, ifcopenshell.geom
-    model = ifcopenshell.open(path); els = solid(model); pairs = []
+    model = ifcopenshell.open(path); els = solid(model); pairs = set()
     if els:
         tree = ifcopenshell.geom.tree()
         it = ifcopenshell.geom.iterator(ifcopenshell.geom.settings(), model, 1, include=els)
@@ -1885,11 +1937,22 @@ def bvh(path, out):
                 tree.add_element(it.get())
                 if not it.next():
                     break
-            for res in (tree.clash_intersection_many(els, els, tolerance=TOL_M, check_all=False),
-                        tree.clash_collision_many(els, els, allow_touching=False)):
-                for c in res:
-                    pairs.append([c.a.GlobalId, c.b.GlobalId])
-    json.dump(pairs, open(out, "w"))
+            # Clash results contain native wrapper entities, not Python IFC
+            # instances. Attribute zero on an IfcRoot is its GlobalId.
+            for query, options in ((tree.clash_intersection_many, dict(tolerance=TOL_M, check_all=False)),
+                                   (tree.clash_collision_many, dict(allow_touching=False))):
+                for c in query(els, els, **options):
+                    a, b = c.a.get_argument(0), c.b.get_argument(0)
+                    if a != b:
+                        pairs.add((min(a, b), max(a, b)))
+                    if len(pairs) >= CAP:
+                        break
+                if len(pairs) >= CAP:
+                    break
+        else:
+            raise RuntimeError("could not initialise IFC geometry")
+    with open(out, "w") as stream:
+        json.dump(sorted(pairs), stream)
 def boxes(model):
     import ifcopenshell.geom, numpy as np
     s = ifcopenshell.geom.settings(); s.set("use-world-coords", True)
@@ -1905,8 +1968,7 @@ def boxes(model):
             box = float(np.prod(np.maximum(hi - lo, 1e-9)))
             isbox = vol / box > 0.98 if box > 0 else False
             if not isbox:
-                # a round pipe or duct: keep the square inscribed in its cross-section
-                # (0.707 of the diameter), so AABB overlap means the solids overlap
+                # Approximate round pipes by inscribed squares when BVH fails.
                 d = hi - lo; small = np.argsort(d)[:2]; cut = np.zeros(3); cut[small] = d[small] * 0.1465
                 lo, hi = lo + cut, hi - cut
             out[g.guid] = (lo, hi, isbox, v.min(0), v.max(0))
@@ -1918,14 +1980,18 @@ def check(path, budget):
     model = ifcopenshell.open(path)
     els = {e.GlobalId: e for e in solid(model)}
     found = set()
+    native = None
     tmp = path + ".clash.json"
     try:
         p = multiprocessing.get_context("spawn").Process(target=bvh, args=(path, tmp)); p.start()
         p.join(budget)
         if p.is_alive():
-            p.terminate(); print("CLASHNOTE BVH timed out; AABB only")
-        elif os.path.exists(tmp):
-            found |= {frozenset(x) for x in json.load(open(tmp)) if x[0] != x[1]}
+            p.terminate(); p.join(2); print("CLASHNOTE BVH timed out; AABB only")
+        elif p.exitcode != 0 or not os.path.exists(tmp):
+            print(f"CLASHNOTE BVH exited {p.exitcode} without results; AABB only")
+        else:
+            with open(tmp) as stream:
+                native = json.load(stream)
     except Exception as exc:
         print(f"CLASHNOTE BVH failed: {exc}")
     finally:
@@ -1951,17 +2017,31 @@ def check(path, budget):
             scale = (f"the model spans {span[0]/1000:.0f} x {span[1]/1000:.0f} x {span[2]/1000:.0f} m: lengths are probably"
                      " in millimetres while the IFC length unit is metres")
     keys = sorted(b, key=lambda k: b[k][0][0]); where = {}
-    capped = False
+    capped = native is not None and len(native) >= CAP
+    tol_mm = TOL_M * 1000
+    for a, c in native or ():
+        if a in b and c in b:
+            # A surface collision alone can be a sub-tolerance overlap.
+            # Use the original world bounds, not the shrunk pipe proxy.
+            la, ha = b[a][3:]
+            lc, hc = b[c][3:]
+            if min(min(ha[k], hc[k]) - max(la[k], lc[k]) for k in range(3)) <= tol_mm:
+                continue
+        found.add(frozenset((a, c)))
     for i, a in enumerate(keys):
         if len(found) >= CAP:
             capped = True; break
         la, ha, boxa = b[a][:3]
         for c in keys[i + 1:]:
             lc, hc, boxc = b[c][:3]
-            if lc[0] >= ha[0] - 2.0:
+            if lc[0] >= ha[0] - tol_mm:
                 break
+            if native is not None and not capped and not (boxa and boxc):
+                # Rotated or curved meshes can have overlapping bounds with
+                # no contact. Trust the completed geometry test in this case.
+                continue
             ov = [min(ha[k], hc[k]) - max(la[k], lc[k]) for k in range(3)]
-            if min(ov) > 2.0:
+            if min(ov) > tol_mm:
                 pair = frozenset((a, c))
                 where[pair] = [round((max(la[k], lc[k]) + min(ha[k], hc[k])) / 2) for k in range(3)]
                 found.add(pair)
@@ -2283,6 +2363,11 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
 #                   turns when no values had been computed)
 OFF_BY_DEFAULT = {
+    "PLE_PLAYBOOK",  # optional topic checklists without additional calls
+    "PLE_EXEC_RULES",  # evaluate declarative numeric checks on delivered CSV/TSV files
+    "PLE_REVIEW_RESERVE",  # protect one review on long packages, release for missing files
+    "PLE_PACKAGE_CHECK",  # preserve relative output contracts and check the actual ZIP members
+    "PLE_RULE_REVIEW",  # check separate obligations sharing a clause within the existing review
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
     "PLE_CITEFIX",  # one document and one full clause per register row, rewritten by code (Dec 23)
     "PLE_SHAPE",  # gate: delivered files against supplied templates and schemas; EXPRESS rules; more rounds (Dec 23)
@@ -2935,6 +3020,30 @@ class Pipeline:
     wanted = {i["path"] for i in self.skeleton_items()}
     return [p for p in left if p in wanted]
 
+  def playbook_cards(self):
+    if not flag("PLE_PLAYBOOK"):
+      return []
+    meta = getattr(self.session, "task", None)
+    title = meta.get("title") if isinstance(meta, dict) else None
+    return playbook.select(self.session.instruction, self.paths, title)
+
+  async def executable_rules(self) -> list[str]:
+    if not flag("PLE_EXEC_RULES") or not any(
+        p.lower().endswith((".zip", ".csv", ".tsv")) for p in self.paths):
+      return []
+    command = (f"python3 - {shlex.quote(WORK + '/rules.json')} {shlex.quote(json.dumps(self.paths))}"
+               f" <<'PLE_RULES'\n{RULECHECK}\nPLE_RULES")
+    try:
+      result = await self.session.exec(command, 45)
+      report = json.loads(next(line[6:] for line in (result.get("output") or "").splitlines()
+                               if line.startswith("RULES ")))
+      issues = report.pop("issues")
+    except Exception as exc:  # the normal file gate must still run
+      await self.log(f"rules: unverified ({type(exc).__name__})")
+      return []
+    await self.log(f"rules: {json.dumps(report)}")
+    return issues
+
   async def gate(self) -> list[str]:
     """Deterministic pre-finish check of the deliverables (see GATE)."""
     if not self.paths:
@@ -2943,24 +3052,25 @@ class Pipeline:
         f"mkdir -p {WORK} && cat > {WORK}/gate.py <<'PLE_GATE'\n{GATE}\nPLE_GATE\n"
         f"python3 {WORK}/gate.py {shlex.quote(json.dumps(self.paths))}"
         f" {shlex.quote(json.dumps(self.includes))} {shlex.quote(json.dumps(self.specs))}"
+        + (" check-members" if flag("PLE_PACKAGE_CHECK") else "")
     )
     try:
       result = await self.session.exec(command, 300)
     except Exception:  # pylint: disable=broad-except
       return []
     out = result.get("output") or ""
-    if "GATE" not in out:
+    if not any(line.startswith("GATE[") for line in out.splitlines()):
       await self.log(f"gate: could not run ({out[-200:]})")
       return []
     try:
-      problems = json.loads(out.rsplit("GATE", 1)[1].strip())
+      problems = json.loads(next(line[4:] for line in reversed(out.splitlines()) if line.startswith("GATE[")))
     except json.JSONDecodeError:
       problems = []
     stale = [
         f"[MISSING] {p} is still the empty starting file the harness wrote: fill it with the real content"
         for p in await self.untouched()
     ]
-    return (problems + stale + await self.placeholders() + await self.lint_register() + await self.trace()
+    return (problems + stale + await self.executable_rules() + await self.placeholders() + await self.lint_register() + await self.trace()
             + await self.superseded_notes() + await self.conventions()
             + await self.dry_runs() + await self.ifc_clashes() + await self.shapes())
 
@@ -2974,7 +3084,11 @@ class Pipeline:
     problems = []
     try:
       if folders:
-        out = (await self.session.exec(f"python3 - {' '.join(map(shlex.quote, folders))} <<'EOF_SHAPE'\n{SHAPECHECK}\nEOF_SHAPE",
+        targets = folders
+        if flag("PLE_PACKAGE_CHECK"):
+          # Inspect the exact archive(s) the prompt requests, excluding unrelated ZIPs.
+          targets = folders + [p for p in self.paths if not p.endswith("/")]
+        out = (await self.session.exec(f"python3 - {' '.join(map(shlex.quote, targets))} <<'EOF_SHAPE'\n{SHAPECHECK}\nEOF_SHAPE",
                                        120)).get("output") or ""
         problems += [f"[FORMAT] {l[6:]}: follow the supplied file exactly (names, nesting, type of each value), because the"
                      " client reads these files with a program" for l in out.splitlines() if l.startswith("SHAPE ")]
@@ -3639,6 +3753,19 @@ class Pipeline:
     compiled = contract.compile_contract(self.session.instruction) if flag("PLE_CONTRACT") else []
     self.contract = [d for d in compiled if d["path"].startswith("/") or (d.get("in") or "").startswith("/")]
     # "Save it as /filesystem/Memo.docx": a full path without backticks (Dec 23: document tasks had no known deliverable)
+    if flag("PLE_PACKAGE_CHECK") and not self.contract:
+      # Keep member names and specifications when the instruction names a relative
+      # output archive. Do not promote bare input filenames to deliverables.
+      saved = contract.saved_paths(self.session.instruction)
+      if not any(p.startswith("/") for p in saved):
+        for d in compiled:
+          field = "in" if d.get("in") else "path"
+          if d[field].startswith("output/") and not placeholder_path(d[field]):
+            self.contract.append({**d, field: _resolve(d[field], self.workdir())})
+        # Preserve other explicit outputs even when only some were backticked.
+        seen = {d["path"] for d in self.contract if not d.get("in")}
+        self.contract.extend({"path": _resolve(p, self.workdir()), "source": "text"}
+                             for p in saved if _resolve(p, self.workdir()) not in seen)
     known = {os.path.basename(d["path"]) for d in self.contract}
     if not self.contract:
       self.contract = [{"path": _resolve(p, self.workdir()), "source": "text"} for p in contract.saved_paths(self.session.instruction)
@@ -3672,16 +3799,30 @@ class Pipeline:
       self.readers = asyncio.create_task(self.read_beside())
     if flag("PLE_DRAFTBY") and self.on_agent is None:
       self.on_agent = lambda agent: setattr(agent, "inject", self.draft_inject)
+    instruction = self.session.instruction
+    cards = self.playbook_cards()
+    if cards:
+      await self.log("playbook: " + ", ".join(cards))
+      note = playbook.render(cards)
+      instruction += note
+      user += note
+    if flag("PLE_EXEC_RULES") and any(p.lower().endswith((".zip", ".csv", ".tsv")) for p in self.paths):
+      note = RULE_NOTE.replace("{work}", WORK)
+      instruction += note
+      user += note
+    work_end = (self.end - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0)
+                - checker_reserve(self.total) - spec_reserve(self.total) - basis_reserve(self.total))
+    review = self.review_reserve()
+    if review:
+      await self.log(f"review: reserving {int(review / 60)} min, missing files take priority")
     if plain:  # exactly the plain loop's prompt and no mid-run checks; the harness only acts after it finishes
       self.summary = await self.phase(
-          "work", serve.SYSTEM, self.session.instruction,
-          self.end - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0) - checker_reserve(self.total)
-          - spec_reserve(self.total) - basis_reserve(self.total))
+          "work", serve.SYSTEM, instruction,
+          work_end - review)
     else:
       self.summary = await self.phase(
           "work", serve.SYSTEM + THIN_NOTE, user,
-          self.end - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0) - checker_reserve(self.total)
-          - spec_reserve(self.total) - basis_reserve(self.total),
+          work_end - review,
           complete=self.thin_check if flag("PLE_EARLYGATE") else self.files_complete, milestone=0.25,
       )
     if self.fatal:
@@ -3691,6 +3832,13 @@ class Pipeline:
       await self.basis_round()
     if flag("PLE_DELIVER"):
       await self.deliver_step()
+    elif review and time.monotonic() < work_end - 180:
+      gone = await self.missing()
+      if gone:
+        await self.log("review: returning reserved time to finish missing deliverables")
+        resumed = await self.resume_in_context("work-finish", 0,
+            "Finish these missing files before review: " + ", ".join(gone[:12]), work_end, raw=True)
+        self.summary = resumed or self.summary
     if flag("PLE_LOOKAGAIN"):
       await self.early_gate()
       await self.register_pass()
@@ -3829,6 +3977,13 @@ class Pipeline:
       return ""
     return (text,) if sent < len(DRAFT_AGAIN) else text
 
+  def review_reserve(self) -> float:
+    # One 20-minute pass plus a small allowance for validation on long runs.
+    if (flag("PLE_REVIEW_RESERVE") and flag("PLE_LOOKAGAIN") and self.is_package()
+        and self.total >= 10800 and self.left() >= 7200):
+      return LOOK_MIN_SEC + 300
+    return 0.0
+
   async def deliver_step(self) -> None:
     """PLE_DELIVER: a new message in the same conversation that asks only for the missing files, up to two rounds."""
     for n in range(2):
@@ -3869,6 +4024,13 @@ class Pipeline:
     tasks). The builder goes back through the sources in its own conversation, with raw messages."""
     tables = self.is_package()
     passes = list(LOOK_TABLES if tables else LOOK_PROSE)
+    if tables and flag("PLE_RULE_REVIEW"):
+      passes[0] += """
+Derive expected item IDs independently from governing inputs. Compare them with the delivered IDs,
+including missing, duplicate and unexpected items. For each shared rule report checked versus applicable counts.
+Validate your audit on scratch copies only: omit one expected item and separately inject a known violation
+just beyond a verified limit. Require the audit to flag each specific fault. If it misses, repair the check.
+Never change the actual submission for these tests. Rerun on the original and fix only confirmed defects."""
     if not tables and flag("PLE_READERS"):
       passes[0] += await self.reader_findings()
       passes.append(LOOK_EXPLICIT)
@@ -3917,8 +4079,16 @@ class Pipeline:
       return
     if not found:
       return
+    if flag("PLE_REVIEW_RESERVE"):
+      spare = self.left() - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0)
+      if spare < LOOK_MIN_SEC:
+        await self.log("registrar: pass skipped after waiting for readers")
+        return
     share = max(LOOK_MIN_SEC, REGISTRAR_PASS_SHARE * spare)
-    text = REGISTRAR_MERGE.replace("{left}", str(int(share / 60))).replace(
+    merge = REGISTRAR_MERGE
+    if flag("PLE_RULE_REVIEW"):
+      merge = merge.replace(REGISTRAR_COMPARE, RULE_REVIEW)
+    text = merge.replace("{left}", str(int(share / 60))).replace(
         "{files}", "\n".join(f"- {f} ({n} rows)" for f, n in found))
     resumed = await self.resume_in_context("work-register", 0, text, time.monotonic() + share, raw=True)
     self.summary = resumed or self.summary
@@ -4017,6 +4187,8 @@ class Pipeline:
       # Dec 23: with the bare task as its message an auditor carried the task out: it edited the builder's script, rebuilt
       # the zip and reported "[]"; a reader wrote its own memo. The message now says whose task it is.
       user = (SIDE_FRAME[0] + self.task() + SIDE_FRAME[1]) if colleague else self.task()
+      if colleague:
+        user += playbook.render(self.playbook_cards(), reader=True)
       agent = serve.Agent(phase, system=system, user=user, read_only=True, trace=f"{WORK}/transcript.log|{name}")
       answer = await agent.run() or ""
     except Exception as exc:  # pylint: disable=broad-except
