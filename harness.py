@@ -1052,7 +1052,8 @@ import io, json, os, shutil, sys, zipfile
 paths = json.loads(sys.argv[1])
 includes = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
 specs = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
-check_members = sys.argv[4:5] == ["check-members"]
+check_members = "check-members" in sys.argv[4:]
+check_csv = "check-csv" in sys.argv[4:]
 problems = []
 
 def norm(v):
@@ -1092,12 +1093,35 @@ def check_content(label, ext, data, spec):
                         out.append(f"[MISSING] {label} sheet {sheet!r} has a header but no data rows")
         elif ext == ".csv" and spec.get("columns"):
             import csv
-            rows = [r for r in csv.reader(io.StringIO(data.decode("utf-8", "replace"))) if any(r)]
+            if check_csv:
+                reader = csv.reader(io.StringIO(data.decode("utf-8-sig", "replace"), newline=""), strict=True)
+                rows = [r for r in reader if any(r)]
+            else:
+                rows = [r for r in csv.reader(io.StringIO(data.decode("utf-8", "replace"))) if any(r)]
             miss, head = header_gap(rows[:15], spec["columns"])
             if miss:
                 out.append(f"[FORMAT] {label} lacks column(s) {miss}")
             elif len(rows) <= head + 1:
                 out.append(f"[MISSING] {label} has a header but no data rows")
+            elif check_csv:
+                # Compare actual names, since the permissive header matcher can alias distinct labels.
+                header = rows[head]
+                expected = set(spec["columns"])
+                repeated = sorted({c for c in header if c in expected and header.count(c) > 1})
+                if repeated:
+                    out.append(f"[FORMAT] {label} repeats required CSV column(s) {repeated[:5]}. "
+                               "Readers keyed by column name may discard earlier values.")
+                # Only apply a rectangular contract when the complete header is explicitly specified.
+                elif len(expected) >= 2 and len(header) == len(expected) and set(header) == expected:
+                    bad = []
+                    for n, row in enumerate(rows, 1):
+                        if n > head + 1 and len(row) != len(header):
+                            bad.append((n, len(row)))
+                            if len(bad) == 3:
+                                break
+                    if bad:
+                        out.append(f"[FORMAT] {label} expects {len(header)} fields. Nonempty CSV records "
+                                   f"(index, fields): {bad}. Check quoting, commas and blank fields.")
         elif ext == ".json" and spec.get("keys"):
             obj = json.loads(data)
             if isinstance(obj, dict):
@@ -1116,7 +1140,16 @@ for p in files:
     if not os.path.isfile(p) or os.path.getsize(p) == 0:
         twins = [q for q in files if q != p and os.path.basename(q) == os.path.basename(p)
                  and os.path.isfile(q) and os.path.getsize(q) > 0]
-        if twins:
+        # A plant and its neighbour may require different reports of the same name.
+        # Only recover an unambiguous path alias with the full output suffix in common.
+        def output_suffix(q):
+            parts = os.path.normpath(q).split(os.sep)
+            for i, part in enumerate(parts[:-1]):
+                if part in ("out", "output"):
+                    return parts[max(0, i - 1):] if i > 0 and parts[i - 1] else parts[i:]
+            return None
+        suffix = output_suffix(p)
+        if twins and ("safe-alias" not in sys.argv[4:] or (suffix and len(twins) == 1 and suffix == output_suffix(twins[0]))):
             os.makedirs(os.path.dirname(p), exist_ok=True)
             shutil.copy2(twins[0], p)
 for p in paths:
@@ -1607,6 +1640,17 @@ for root in roots:
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rulecheck.py")) as _rules:
   RULECHECK = _rules.read()
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "workbook_probe.py")) as _probe:
+  WORKBOOK_PROBE = _probe.read()
+
+PROBE_NOTE = """
+For a calculation workbook, write {work}/probes.json outside the deliverables as a JSON list of up to six
+independent scenarios. Example [{"file":"/absolute/path/to.xlsx","input":"Data!B2","value":12,"output":"Summary!C3","expected":80}].
+Use /path/to.zip::member.xlsx for a packaged workbook. Vary one numeric input constant at a time, covering
+different inputs. Derive expected numbers independently from the specified engineering relationship, including
+caps and rounding. Skip uncertain cases. The verifier recalculates scratch copies and reports mismatches.
+"""
 
 RULE_NOTE = """
 After writing the deliverables, if a delivered CSV or TSV contains values with explicit numeric hard limits,
@@ -2366,6 +2410,9 @@ OFF_BY_DEFAULT = {
     "PLE_PLAYBOOK",  # optional topic checklists without additional calls
     "PLE_EXEC_RULES",  # evaluate declarative numeric checks on delivered CSV/TSV files
     "PLE_REVIEW_RESERVE",  # protect one review on long packages, release for missing files
+    "PLE_SAFE_ALIAS",
+    "PLE_WORKBOOK_PROBE",
+    "PLE_CSV_INTEGRITY",  # detect dropped or shifted fields in contract tables
     "PLE_PACKAGE_CHECK",  # preserve relative output contracts and check the actual ZIP members
     "PLE_RULE_REVIEW",  # check separate obligations sharing a clause within the existing review
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
@@ -3027,6 +3074,25 @@ class Pipeline:
     title = meta.get("title") if isinstance(meta, dict) else None
     return playbook.select(self.session.instruction, self.paths, title)
 
+  def wants_probe(self):
+    return flag("PLE_WORKBOOK_PROBE") and any(p.lower().endswith((".zip", ".xlsx")) for p in self.paths)
+
+  async def workbook_checks(self):
+    if not self.wants_probe():
+      return []
+    command = (f"timeout 40 python3 - {shlex.quote(WORK + '/probes.json')} {shlex.quote(json.dumps(self.paths))}"
+               f" <<'PLE_PROBE'\n{WORKBOOK_PROBE}\nPLE_PROBE")
+    try:
+      result = await self.session.exec(command, 45)
+      report = json.loads(next(l[6:] for l in (result.get("output") or "").splitlines() if l.startswith("PROBE ")))
+      issues = report.pop("issues")
+    except Exception as exc:
+      await self.log(f"workbook probes unavailable ({type(exc).__name__})")
+      return []
+    await self.log(f"workbook probes checked={report.get('checked', 0)} skipped={report.get('skipped', 0)} "
+                   f"mismatches={len(issues)} {report.get('status', '')}")
+    return issues
+
   async def executable_rules(self) -> list[str]:
     if not flag("PLE_EXEC_RULES") or not any(
         p.lower().endswith((".zip", ".csv", ".tsv")) for p in self.paths):
@@ -3053,6 +3119,8 @@ class Pipeline:
         f"python3 {WORK}/gate.py {shlex.quote(json.dumps(self.paths))}"
         f" {shlex.quote(json.dumps(self.includes))} {shlex.quote(json.dumps(self.specs))}"
         + (" check-members" if flag("PLE_PACKAGE_CHECK") else "")
+        + (" safe-alias" if flag("PLE_SAFE_ALIAS") else "")
+        + (" check-csv" if flag("PLE_CSV_INTEGRITY") else "")
     )
     try:
       result = await self.session.exec(command, 300)
@@ -3070,7 +3138,7 @@ class Pipeline:
         f"[MISSING] {p} is still the empty starting file the harness wrote: fill it with the real content"
         for p in await self.untouched()
     ]
-    return (problems + stale + await self.executable_rules() + await self.placeholders() + await self.lint_register() + await self.trace()
+    return (problems + stale + await self.workbook_checks() + await self.executable_rules() + await self.placeholders() + await self.lint_register() + await self.trace()
             + await self.superseded_notes() + await self.conventions()
             + await self.dry_runs() + await self.ifc_clashes() + await self.shapes())
 
@@ -3804,6 +3872,10 @@ class Pipeline:
     if cards:
       await self.log("playbook: " + ", ".join(cards))
       note = playbook.render(cards)
+      instruction += note
+      user += note
+    if self.wants_probe():
+      note = PROBE_NOTE.replace("{work}", WORK)
       instruction += note
       user += note
     if flag("PLE_EXEC_RULES") and any(p.lower().endswith((".zip", ".csv", ".tsv")) for p in self.paths):
