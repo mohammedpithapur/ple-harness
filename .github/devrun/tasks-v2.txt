@@ -1,0 +1,2 @@
+frame-extension-method@BASE
+frame-extension-method@PLAY
