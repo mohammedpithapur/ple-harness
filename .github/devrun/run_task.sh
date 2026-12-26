@@ -5,16 +5,18 @@ set -u
 set -o pipefail
 umask 077
 [[ "${GITHUB_ACTIONS:-}/${PLE_RUNNER_KIND:-}" == true/github-hosted ]] || exit 2
-HARNESS_TREE=2f85ca7fc131b54171a16e4021ab855448ff0643
+HARNESS_TREE=935d7d899d072052386bdf5ded61f8951a0f3474
 MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 JOB=$TASK
-[[ "$JOB" =~ ^[a-z0-9-]+@(BASE|PLAY)$ ]] || exit 2
+[[ "$JOB" =~ ^[a-z0-9-]+@(BASE|VERIFY)$ ]] || exit 2
 ARM=${TASK##*@}
 TASK=${TASK%@*}
 CTX=200000
 OFF=""
 EXTRA="PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_EXEC_RULES=0"
-if [[ $ARM == PLAY ]]; then EXTRA="PLE_DELIVER=0 PLE_PLAYBOOK=1 PLE_EXEC_RULES=0"; fi
+enabled=0
+if [[ $ARM == VERIFY ]]; then enabled=1; fi
+EXTRA="$EXTRA PLE_CSV_INTEGRITY=$enabled PLE_SAFE_ALIAS=$enabled PLE_WORKBOOK_PROBE=$enabled"
 KIT_SHA=5cf736f
 W=$HOME/work; L=$W/logs; mkdir -p "$L" "$W/up"; S=$W/status.txt; : > "$S"
 CERT=$PWD/.github/devrun/cert-v2.pem
@@ -29,7 +31,7 @@ publish() {  # each job owns one branch with one commit: no contention with the 
   local d=$W/pub i; rm -rf "$d"; mkdir -p "$d"; cp "$S" "$d/"; cp "$W"/up/* "$d/" 2>/dev/null
   git -C "$d" init -q -b x; git -C "$d" add -A; git -C "$d" -c user.name=devrun -c user.email=devrun@local commit -q -m "$JOB $1"
   for i in 1 2 3 4 5 6 7 8; do
-    git -C "$d" push -q -f "https://x-access-token:${GH_PUSH}@github.com/${GITHUB_REPOSITORY}" "x:refs/heads/devrun-v2-out/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/${JOB/@/-ARM-}" 2>/dev/null && return 0
+    git -C "$d" push -q -f "https://x-access-token:${GH_PUSH}@github.com/${GITHUB_REPOSITORY}" "x:refs/heads/devrun-v3-out/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/${JOB/@/-ARM-}" 2>/dev/null && return 0
     sleep $((RANDOM % 25 + 5)); done; echo "publish failed"; return 1
 }
 free() { df -BG --output=avail "$1" | tail -1 | tr -dc 0-9; }
@@ -44,7 +46,7 @@ say "disk after cleanup: / $(free /)G, docker $(sudo df -BG --output=avail /var/
 curl -LsSf https://astral.sh/uv/install.sh 2>/dev/null | sh >> "$L/setup.log" 2>&1; export PATH=$HOME/.local/bin:$PATH
 uv tool install harbor==0.20.0 --with websockets >> "$L/setup.log" 2>&1 && say "harbor ok" || { say "harbor FAILED"; exit 1; }
 git clone -q https://github.com/google-research/ple "$W/ple" && git -C "$W/ple" checkout -q $KIT_SHA && (cd "$W/ple" && uv sync -q >> "$L/setup.log" 2>&1) && say "kit ok" || { say "kit FAILED"; exit 1; }
-git clone -q --depth 1 --single-branch -b ple-accuracy-v2 "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
+git clone -q --depth 1 --single-branch -b ple-accuracy-v3 "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
 test "$(git -C "$W/h" rev-parse 'HEAD^{tree}')" = "$HARNESS_TREE" && EXTRA_ENV="$EXTRA" MIN_INTERVAL=6 bash "$W/h/dev/make_dev_entry.sh" "$W/entry" $MODEL pipeline >> "$L/setup.log" 2>&1 && sed -i "s/COMPACT_AT_TOKENS: .*/COMPACT_AT_TOKENS: \"$CTX\"/" "$W/entry/submission.yaml" && for x in $OFF; do sed -i "s/^  $x: .*/  $x: \"0\"/" "$W/entry/submission.yaml"; done && git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam ctx --allow-empty && say "entry ok readers=$(grep -c "PLE_READERS: \"1\"" "$W/entry/submission.yaml") ctx=$CTX extra=[$EXTRA] arm=$ARM model=$MODEL basis=$(grep -c PLE_BASIS "$W/entry/submission.yaml")" || { say "entry FAILED"; exit 1; }
 [ -n "${HF_TOKEN:-}" ] || say "secret HF_TOKEN missing"; [ -n "${NVIDIA_KEYS:-}" ] || say "secret NVIDIA_KEYS missing"
 if [ -z "${HF_TOKEN:-}" ] || [ -z "${NVIDIA_KEYS:-}" ]; then say "END no-secrets"; publish "no secrets"; exit 1; fi
@@ -61,6 +63,8 @@ timeout -s INT -k 180 332m uv run python eval/run.py "$W/entry" --env-file "$W/l
 n429=$(find "$W/out" -name verify-gated-engineer.txt -exec cat {} + 2>/dev/null | grep -acE "rate limited \(429\)|Error code: 429")
 rew=$(python3 -c "import json;print(json.load(open('$W/out/artifacts/manifest.json'))['tasks']['$TASK'].get('reward'))" 2>/dev/null || echo none)
 grep -rahoE "work: done|look [0-9]: (start, [a-z]+, [0-9]+ min|skipped, -?[0-9]+ min to spare)|work-look\+[0-9]: done|draft: reminder at [0-9]+ %, missing [0-9]+|thin gate [0-9]: [0-9]+ defect|citations: [0-9]+ file|registrar: [0-9 +]+row|registrar: pass skipped|audit [0-9]: ([0-9 +]+finding|skipped, [a-z0-9 ]+)|readers: [0-9 +]+finding|early gate: [0-9]+ urgent of [0-9]+" "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | awk '!x[$0]++' | head -22 >> "$S"; say "memory cuts=$(grep -rah 'context: cut' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l) rewrites=$(grep -rah 'context: replaced' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l)"
+probe=$(find "$W/out" -name verify-gated-engineer.txt -exec grep -ahoE 'workbook probes checked=[0-9]+ skipped=[0-9]+ mismatches=[0-9]+' {} + 2>/dev/null | tail -1)
+say "probe summary: ${probe:-no-record}"
 say "run rc=$rc min=$(( ($(date +%s)-t0)/60 )) reward=$rew 429s=$n429 disk-left=$(free /)G"
 kill "$BEAT" 2>/dev/null; wait "$BEAT" 2>/dev/null || true; rm -f "$W/local.env"; cd "$W"
 if ! tar cz --exclude='*.sock' --exclude='out/tasks/*/environment' out logs 2>/dev/null |
