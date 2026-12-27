@@ -15,6 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -q -r requirements.txt openpyxl pyyaml numpy pillow python-docx reportlab ezdxf pypdf httpx pdfplumber scipy jsonschema pymupdf matplotlib
+      - run: python -m pip install -q -r requirements.txt openpyxl pyyaml numpy pillow python-docx reportlab ezdxf pypdf httpx pycel
+      - run: python -c 'from pycel import ExcelCompiler'
       - run: python -m pytest -q tests/test_memory.py tests/test_auto_memory.py tests/test_semantic_memory.py tests/test_evidence_repair.py
       - run: python -m pytest -q
