@@ -1,0 +1,29 @@
+2026-12-27T02:33:31Z start disk before: / 85G
+2026-12-27T02:40:59Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-27T02:41:02Z harbor ok
+2026-12-27T02:41:03Z kit ok
+2026-12-27T02:41:03Z entry ok readers=1 ctx=200000 extra=[PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_EXEC_RULES=0 PLE_COMBINED_REVIEW=1 PLE_REVIEW_RESERVE=1 PLE_RULE_REVIEW=1 PLE_CSV_INTEGRITY=0 PLE_SAFE_ALIAS=0 PLE_WORKBOOK_PROBE=0] arm=COMBINED model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-27T02:41:03Z dataset access http=200
+2026-12-27T03:26:05Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-27T04:11:06Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-27T04:56:07Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-27T05:41:09Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+registrar: 55 row
+draft: reminder at 36 %, missing 1
+draft: reminder at 50 %, missing 1
+work: done
+early gate: 0 urgent of 1
+look 1: start, tables, 43 min
+work-look+1: done
+look 2: start, tables, 32 min
+work-look+2: done
+citations: 0 file
+thin gate 1: 1 defect
+thin gate 2: 1 defect
+thin gate 3: 1 defect
+thin gate 4: 1 defect
+2026-12-27T06:23:43Z memory cuts=12 rewrites=1
+2026-12-27T06:23:43Z review summary: challenge: findings=0
+grader aggregates {"hard_pass_rate": 0.0, "register_recall_hard": 0.5897435897435898, "valid": 1}
+2026-12-27T06:23:43Z run rc=0 min=222 reward=0.172641 429s=149 disk-left=120G
+2026-12-27T06:23:43Z END done, encrypted 2M
