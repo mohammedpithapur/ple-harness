@@ -1,0 +1,30 @@
+2026-12-27T19:25:31Z start disk before: / 89G
+2026-12-27T19:28:49Z disk after cleanup: / 127G, docker 127G, cpus 4, mem 15G, docker 28.0.4
+2026-12-27T19:28:51Z harbor ok
+2026-12-27T19:28:51Z kit ok
+2026-12-27T19:28:52Z entry ok readers=1 ctx=200000 extra=[PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_EXEC_RULES=0 PLE_COMBINED_REVIEW=0 PLE_REVIEW_RESERVE=0 PLE_RULE_REVIEW=0 PLE_JOINT_SOLVE=1 PLE_KIT=1 PLE_CSV_INTEGRITY=0 PLE_SAFE_ALIAS=0 PLE_WORKBOOK_PROBE=0] arm=REPAIR model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-27T19:28:52Z dataset access http=200
+2026-12-27T19:28:52Z distinct configured keys=4
+2026-12-27T20:13:54Z alive min=45 mem-free=11G disk=84G turns=0 containers=4
+work: done
+early gate: 0 urgent of 1
+readers: 11 + 13 finding
+look 1: start, prose, 128 min
+work-look+1: done
+look 2: start, prose, 205 min
+work-look+2: done
+thin gate 1: 1 defect
+thin gate 2: 1 defect
+thin gate 3: 1 defect
+thin gate 4: 1 defect
+2026-12-27T20:51:20Z memory cuts=0 rewrites=0
+inventory: candidates=109 linked=2 bound=2 passing=0 conflicts=65
+inventory: candidates=109 linked=2 bound=2 passing=0 conflicts=65
+memory: nodes=330 queries=11 checked=1 pending=1
+memory: nodes=330 queries=11 checked=1 pending=1
+repair: attempts=1 sent=3 compared=0 unknown=1 fixed=0 regressed=0
+repair: attempts=1 sent=3 compared=0 unknown=1 fixed=0 regressed=0
+2026-12-27T20:51:20Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+2026-12-27T20:51:20Z run rc=0 min=82 reward=0.548387 429s=0 disk-left=84G
+2026-12-27T20:51:20Z END done, encrypted 4M
