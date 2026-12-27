@@ -191,7 +191,7 @@ BUDGET_MAX_PDF = 15_000_000  # bytes; larger PDFs are left to the unbudgeted bac
 COST = {".md": 0, ".txt": 0, ".csv": 0, ".docx": 1, ".xlsx": 2, ".xlsm": 2, ".pdf": 3, ".dxf": 4}
 
 
-def scan(root, max_candidates=600, budget=None):
+def scan(root, max_candidates=600, budget=None, inventory=False, exclude=()):
   """budget: seconds; when spent, stop opening new documents and rank what was found
   (sub10a: on task folders with 60+ documents a 300 s scan returned nothing at all)."""
   docs, cands, skipped = [], [], 0
@@ -203,6 +203,8 @@ def scan(root, max_candidates=600, budget=None):
       ext = os.path.splitext(f)[1].lower()
       if ext in (".pdf", ".docx", ".xlsx", ".xlsm", ".dxf") + TEXT_EXT:
         path = os.path.join(base, f)
+        if inventory and (os.path.islink(path) or os.path.realpath(path) in exclude or not os.path.isfile(path)):
+          continue
         try:
           size = os.path.getsize(path)
         except OSError:
@@ -225,6 +227,8 @@ def scan(root, max_candidates=600, budget=None):
       rel = os.path.relpath(path, root)
       clause, head_text, superseded, why, rev = "", [], bool(SUPERSEDED_NAME.search(f)), [], None
       section, paras = "", []
+      replacements = []
+      unreadable = False
       if superseded:
         why.append("file name")
       m = REV.search(f)
@@ -236,6 +240,12 @@ def scan(root, max_candidates=600, budget=None):
         t = " ".join(str(text).split())
         if not t:
           continue
+        if inventory:
+          unreadable |= where == "error"
+          replacement = re.fullmatch(
+              r"(?i)(?:this (?:document|revision) )?(?:supersedes|replaces) rev(?:ision)?[ ._-]*([a-z0-9]{1,8})(?: in full)?[.]?", t)
+          if replacement:
+            replacements.append(replacement[1].casefold())
         if len(head_text) < 60:
           head_text.append(t)
         if not section and len(head_text) <= 3:
@@ -253,7 +263,8 @@ def scan(root, max_candidates=600, budget=None):
         for sm in SUPERSEDES_TEXT.finditer(t):
           why.append(f"{sm.group(1)} {sm.group(2).strip()}")
         sc = score_of(t)
-        if sc >= 3 or (sc >= 2 and MODAL.search(t)):
+        if sc >= 3 or (sc >= 2 and MODAL.search(t)) or (inventory and
+            (NUMUNIT.search(t) or re.search(r"\b[A-Za-z]\w*\s*=\s*[-+.\d]|[≤≥]|[<>]=", t))):
           cands.append({"doc": rel, "where": where, "clause": clause, "text": t[:400], "score": sc})
       head = " ".join(head_text)
       if re.search(r"\bsuperseded\b|\bvoid\b|\bwithdrawn\b|\bnot for (?:use|construction)\b", head, re.I) \
@@ -264,6 +275,9 @@ def scan(root, max_candidates=600, budget=None):
         m = REV.search(head)
         rev = next((g for g in m.groups() if g), None) if m else None
       docs.append({"doc": rel, "kind": ext.lstrip("."), "revision": rev, "superseded": superseded, "why": why[:5]})
+      if inventory:
+        docs[-1]["replaces_revs"] = replacements
+        skipped += int(unreadable)
     except _Out:
       skipped += 1  # budget ran out inside this document: keep what it gave so far
   if timed:

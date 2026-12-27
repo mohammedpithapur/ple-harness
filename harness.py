@@ -41,6 +41,7 @@ from typing import Any
 import contract
 import serve
 import engineering_memory
+import auto_memory
 import taskbridge
 import playbook
 
@@ -2415,7 +2416,7 @@ OFF_BY_DEFAULT = {
     "PLE_WORKBOOK_PROBE",
     "PLE_CSV_INTEGRITY",  # detect dropped or shifted fields in contract tables
     "PLE_PACKAGE_CHECK",  # preserve relative output contracts and check the actual ZIP members
-    "PLE_JOINT_SOLVE", "PLE_MEMORY",
+    "PLE_JOINT_SOLVE", "PLE_MEMORY", "PLE_AUTO_MEMORY",
     "PLE_COMBINED_REVIEW",
     "PLE_RULE_REVIEW",  # check separate obligations sharing a clause within the existing review
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
@@ -2511,7 +2512,8 @@ class Pipeline:
 
   def __init__(self, session: taskbridge.Session):
     self.session = session
-    self.memory = engineering_memory.Graph(getattr(session, "instruction", "")) if flag("PLE_MEMORY") else None
+    graph_type = auto_memory.Inventory if flag("PLE_AUTO_MEMORY") else engineering_memory.Graph
+    self.memory = graph_type(getattr(session, "instruction", "")) if flag("PLE_MEMORY") else None
     left = session.time_left()
     self.start = time.monotonic()
     self.total = left if left is not None else DEFAULT_BUDGET_SEC
@@ -2657,6 +2659,8 @@ class Pipeline:
     if getattr(self, "memory", None) is not None and only_tools is None and not read_only:
       phase.engineering_memory = self.memory
       phase.verify_engineering = self.verify_memory
+      if isinstance(self.memory, auto_memory.Inventory):
+        user += auto_memory.GUIDE + self.memory.summary()
       if self.paths:
         user += "\nFor engineering checks the declared output paths are " + json.dumps(self.paths)[:2000]
     bare = name == "work" and flag("PLE_PLAINSTART")  # the plain loop as is: no notes, hooks or watchdog
@@ -3119,6 +3123,47 @@ class Pipeline:
     await self.log(f"rules: {json.dumps(report)}")
     return issues
 
+  async def seed_memory(self):
+    """Run a bounded, independent scan before creating any task outputs."""
+    graph = getattr(self, "memory", None)
+    if not isinstance(graph, auto_memory.Inventory) or graph.seeded:
+      return
+    root = os.path.normpath(self.task_root() or "/")
+    data = ([], [], 0, 0)
+    available = False
+    budget = min(40, int(self.left() * .025))
+    if root not in ("/", ".", "/tmp") and budget >= 2 and REQSCAN:
+      try:
+        dest = WORK + "/inventory.json"
+        # Run the bundled scanner directly, isolated from any task-provided Python modules.
+        code = REQSCAN.split('if __name__ == "__main__":')[0] + """
+root, dest, seconds, paths = sys.argv[1:]
+excluded = {os.path.realpath(p) for p in json.loads(paths)}
+data = scan(root, 320, int(seconds), inventory=True, exclude=excluded)
+with open(dest, "w", encoding="utf8") as output:
+    json.dump(data, output, ensure_ascii=False)
+print("INVENTORY_OK")
+"""
+        args = " ".join(shlex.quote(v) for v in (root, dest, str(budget), json.dumps(self.paths)))
+        command = (f"mkdir -p {shlex.quote(WORK)} && python3 -I - {args} <<'PLE_SCAN'\n"
+                   + code + "\nPLE_SCAN")
+        out = await self.session.exec(command, budget + 10)
+        if "INVENTORY_OK" in out.get("output",""):
+          data = json.loads(await self.session.read_file(dest))
+          available = True
+      except Exception:
+        await self.log("inventory: scan unavailable")
+    try:
+      graph.seed(*data)
+    except Exception:
+      graph = self.memory = auto_memory.Inventory(graph.brief)
+      graph.seed([], [], 0, 0)
+      available = False
+    graph.bind_literals(self.paths)
+    if not available:
+      graph.scan_note = "brief only; document scan unavailable"
+    await self.log(f"inventory: {graph.scan_note}, candidates={len(graph.candidates)}")
+
   async def verify_memory(self) -> list[str]:
     graph = getattr(self, "memory", None)
     if graph is None or not graph.nodes:
@@ -3153,14 +3198,25 @@ class Pipeline:
     graph.apply(version, results)
     await self.log(f"memory: nodes={len(graph.nodes)} queries={graph.queries} "
                    f"checked={len(results)} pending={len(graph.pending())}")
+    extra = []
+    if isinstance(graph, auto_memory.Inventory):
+      linked, bound, passed = graph.coverage()
+      gaps = sorted(graph.candidates - bound)
+      await self.log(f"inventory: candidates={len(graph.candidates)} linked={len(linked)} "
+                     f"bound={len(bound)} passing={len(passed)} conflicts={len(graph.conflicts)}")
+      if (gaps or graph.conflicts) and not getattr(self, "_inventory_reviewed", False):
+        extra = [f"[CHECK] Review {len(gaps)} unbound candidates and {len(graph.conflicts)} "
+                 "uncertain sources with recall_engineering queries gaps and conflicts. "
+                 "Prioritize applicable mandatory limits. Ignore irrelevant hits."]
     pending = sorted(graph.pending(), key=lambda n: ("FAIL", "STALE", "UNKNOWN").index(n["state"]))
     return [("[HARD]" if n["state"] == "FAIL" else "[CHECK]") +
             f" {n['id']} {n['state']}. Use recall_engineering, check source and fix inputs before consumers."
-            for n in pending[:6]]
+            for n in pending[:6]] + extra
 
   async def gate(self) -> list[str]:
     """Deterministic pre-finish check of the deliverables (see GATE)."""
     memory_issues = await self.verify_memory()
+    self._inventory_reviewed = True
     if not self.paths:
       return memory_issues
     command = (
@@ -3888,6 +3944,7 @@ class Pipeline:
       self.contract = [{"path": _resolve(p, self.workdir()), "source": "text"} for p in contract.saved_paths(self.session.instruction)
                        if os.path.basename(p) not in known]
     self.apply_deliverables(self.contract)
+    await self.seed_memory()
     plain = flag("PLE_PLAINSTART")  # r9: the plain loop's start (no starting files, no notes) beat ours, 0.290 vs 0.254
     if self.paths and not plain:
       await self.write_skeleton()
@@ -4720,7 +4777,10 @@ final packaged files. Keep valid work unchanged. Treat reviewer suggestions only
     if self.contract:
       self.apply_deliverables(self.contract)
       await self.log(f"contract: {self.paths} includes {self.includes}")
+      await self.seed_memory()
       await self.write_skeleton()
+    else:
+      await self.seed_memory()
     # 1. recon
     self.brief = await self.phase(
         "recon", RECON, self.task(), self.at(RECON_END), read_only=True,
