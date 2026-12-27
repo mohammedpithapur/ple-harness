@@ -44,6 +44,7 @@ import engineering_memory
 import auto_memory
 import semantic_memory
 import evidence_repair
+import strategy_router
 import taskbridge
 import playbook
 
@@ -2411,6 +2412,7 @@ FATAL_STATUS = (401, 403, 404, 410)
 #   PLE_SCRIBE      write-only fallback for a file a package left unwritten (cf1: two empty
 #                   turns when no values had been computed)
 OFF_BY_DEFAULT = {
+    "PLE_ROUTER",  # task-local policies for the thin pipeline
     "PLE_PLAYBOOK",  # optional topic checklists without additional calls
     "PLE_EXEC_RULES",  # evaluate declarative numeric checks on delivered CSV/TSV files
     "PLE_REVIEW_RESERVE",  # protect one review on long packages, release for missing files
@@ -3106,8 +3108,25 @@ class Pipeline:
     title = meta.get("title") if isinstance(meta, dict) else None
     return playbook.select(self.session.instruction, self.paths, title)
 
+  def feature(self, key):
+    # Explicit switches remain authoritative for controlled ablations.
+    if key in os.environ:
+      return flag(key)
+    return key in getattr(self, "route", strategy_router.Route()).features or flag(key)
+
+  async def choose_strategy(self):
+    self.route = strategy_router.Route()
+    if not flag("PLE_ROUTER"):
+      return
+    members = [n for names in getattr(self, "includes", {}).values() for n in names]
+    self.route = strategy_router.select(self.session.instruction, self.paths, members)
+    if getattr(self, "review_feedback", None) is not None:
+      self.review_feedback.relevance = self.route.relevant
+    enabled = sorted(k for k in self.route.features if self.feature(k))
+    await self.log(self.route.report() + " enabled=" + (",".join(enabled) or "none"))
+
   def wants_probe(self):
-    return flag("PLE_WORKBOOK_PROBE") and any(p.lower().endswith((".zip", ".xlsx")) for p in self.paths)
+    return self.feature("PLE_WORKBOOK_PROBE") and any(p.lower().endswith((".zip", ".xlsx")) for p in self.paths)
 
   async def workbook_checks(self):
     if not self.wants_probe():
@@ -3126,7 +3145,7 @@ class Pipeline:
     return issues
 
   async def executable_rules(self) -> list[str]:
-    if not flag("PLE_EXEC_RULES") or not any(
+    if not self.feature("PLE_EXEC_RULES") or not any(
         p.lower().endswith((".zip", ".csv", ".tsv")) for p in self.paths):
       return []
     command = (f"python3 - {shlex.quote(WORK + '/rules.json')} {shlex.quote(json.dumps(self.paths))}"
@@ -3274,7 +3293,7 @@ print("INVENTORY_OK")
         f" {shlex.quote(json.dumps(self.includes))} {shlex.quote(json.dumps(self.specs))}"
         + (" check-members" if flag("PLE_PACKAGE_CHECK") else "")
         + (" safe-alias" if flag("PLE_SAFE_ALIAS") else "")
-        + (" check-csv" if flag("PLE_CSV_INTEGRITY") else "")
+        + (" check-csv" if self.feature("PLE_CSV_INTEGRITY") else "")
     )
     try:
       result = await self.session.exec(command, 300)
@@ -3292,9 +3311,11 @@ print("INVENTORY_OK")
         f"[MISSING] {p} is still the empty starting file the harness wrote: fill it with the real content"
         for p in await self.untouched()
     ]
-    return (problems + stale + memory_issues + await self.workbook_checks() + await self.executable_rules() + await self.placeholders() + await self.lint_register() + await self.trace()
-            + await self.superseded_notes() + await self.conventions()
-            + await self.dry_runs() + await self.ifc_clashes() + await self.shapes())
+    # Preserve every common safety check. Prioritize selected findings in the capped repair message.
+    issues = problems + stale + memory_issues
+    for method in getattr(self, "route", strategy_router.Route()).checks():
+      issues.extend(await getattr(self, method)())
+    return issues
 
   async def shapes(self) -> list[str]:
     """PLE_SHAPE: delivered files against the templates and JSON schemas in the task folder (shapecheck.py), and
@@ -3993,6 +4014,7 @@ print("INVENTORY_OK")
       self.contract = [{"path": _resolve(p, self.workdir()), "source": "text"} for p in contract.saved_paths(self.session.instruction)
                        if os.path.basename(p) not in known]
     self.apply_deliverables(self.contract)
+    await self.choose_strategy()
     await self.seed_memory()
     plain = flag("PLE_PLAINSTART")  # r9: the plain loop's start (no starting files, no notes) beat ours, 0.290 vs 0.254
     if self.paths and not plain:
@@ -4023,7 +4045,12 @@ print("INVENTORY_OK")
     if flag("PLE_DRAFTBY") and self.on_agent is None:
       self.on_agent = lambda agent: setattr(agent, "inject", self.draft_inject)
     instruction = self.session.instruction
-    if flag("PLE_JOINT_SOLVE") and getattr(self, "kit_ready", False) and wants_optimum(instruction):
+    routing = self.route.note()
+    use_joint = self.feature("PLE_JOINT_SOLVE") and (
+        "PLE_JOINT_SOLVE" in self.route.features if flag("PLE_ROUTER") else wants_optimum(instruction))
+    user += routing
+    instruction += routing
+    if use_joint and getattr(self, "kit_ready", False):
       await self.log("joint: solver offered")
       note = f"""
 For discrete choices under shared additive bounds, filter catalogue rows for local hard requirements first.
@@ -4045,7 +4072,7 @@ a requirement silently. Check every other constraint separately and recompute to
       note = PROBE_NOTE.replace("{work}", WORK)
       instruction += note
       user += note
-    if flag("PLE_EXEC_RULES") and any(p.lower().endswith((".zip", ".csv", ".tsv")) for p in self.paths):
+    if self.feature("PLE_EXEC_RULES") and any(p.lower().endswith((".zip", ".csv", ".tsv")) for p in self.paths):
       note = RULE_NOTE.replace("{work}", WORK)
       instruction += note
       user += note
@@ -4222,7 +4249,7 @@ a requirement silently. Check every other constraint separately and recompute to
 
   def review_reserve(self) -> float:
     # One 20-minute pass plus a small allowance for validation on long runs.
-    if (flag("PLE_REVIEW_RESERVE") and flag("PLE_LOOKAGAIN") and self.is_package()
+    if (self.feature("PLE_REVIEW_RESERVE") and flag("PLE_LOOKAGAIN") and self.is_package()
         and self.total >= 10800 and self.left() >= 7200):
       return LOOK_MIN_SEC + (900 if flag("PLE_COMBINED_REVIEW") else 300)
     return 0.0
@@ -4303,7 +4330,10 @@ Never invent a limit. If no confirmed issues return []."""
     tasks). The builder goes back through the sources in its own conversation, with raw messages."""
     tables = self.is_package()
     passes = list(LOOK_TABLES if tables else LOOK_PROSE)
-    if tables and flag("PLE_RULE_REVIEW"):
+    priority = getattr(self, "route", strategy_router.Route()).note(review=True)
+    if priority:
+      passes[0] = priority + "\n" + passes[0]
+    if tables and self.feature("PLE_RULE_REVIEW"):
       passes[0] += """
 Derive expected item IDs independently from governing inputs. Compare them with the delivered IDs,
 including missing, duplicate and unexpected items. For each shared rule report checked versus applicable counts.
@@ -4364,14 +4394,14 @@ final packaged files. Keep valid work unchanged. Treat reviewer suggestions only
       return
     if not found:
       return
-    if flag("PLE_REVIEW_RESERVE"):
+    if self.feature("PLE_REVIEW_RESERVE"):
       spare = self.left() - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0)
       if spare < LOOK_MIN_SEC:
         await self.log("registrar: pass skipped after waiting for readers")
         return
     share = max(LOOK_MIN_SEC, REGISTRAR_PASS_SHARE * spare)
     merge = REGISTRAR_MERGE
-    if flag("PLE_RULE_REVIEW"):
+    if self.feature("PLE_RULE_REVIEW"):
       merge = merge.replace(REGISTRAR_COMPARE, RULE_REVIEW)
     text = merge.replace("{left}", str(int(share / 60))).replace(
         "{files}", "\n".join(f"- {f} ({n} rows)" for f, n in found))

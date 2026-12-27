@@ -52,6 +52,7 @@ def signature(n):
 
 class Review:
     def __init__(self):
+        self.relevance = None
         self.delivered = set()
         self.previous = {}
         self.fixed = self.regressed = self.sent = self.attempts = 0
@@ -100,6 +101,8 @@ class Review:
                 r"(?:minimum|maximum|at least|at most|exceed|[≤≥]|[<>]=)",t,re.I))
             dest = any(PurePosixPath(p).name in t for p in paths)
             rank = 2 + 2*int(not numeric) + int(not dest)
+            if self.relevance and self.relevance(t):
+                rank -= 0.5
             rows.append((rank,k,dict(id=k,status="UNVERIFIED",source=n["source"][:130],rule=t[:250])))
         chosen = sorted(rows,key=lambda x:(x[0],x[1]))[:3]
         return [r for _,_,r in chosen]
