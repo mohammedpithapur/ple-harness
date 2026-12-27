@@ -1,0 +1,23 @@
+2026-12-27T02:33:35Z start disk before: / 89G
+2026-12-27T02:36:09Z disk after cleanup: / 127G, docker 127G, cpus 4, mem 15G, docker 28.0.4
+2026-12-27T02:36:11Z harbor ok
+2026-12-27T02:36:12Z kit ok
+2026-12-27T02:36:12Z entry ok readers=1 ctx=200000 extra=[PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_EXEC_RULES=0 PLE_COMBINED_REVIEW=1 PLE_REVIEW_RESERVE=1 PLE_RULE_REVIEW=1 PLE_CSV_INTEGRITY=0 PLE_SAFE_ALIAS=0 PLE_WORKBOOK_PROBE=0] arm=COMBINED model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-27T02:36:12Z dataset access http=200
+2026-12-27T03:21:14Z alive min=45 mem-free=14G disk=123G turns=0 containers=4
+work: done
+early gate: 0 urgent of 2
+look 1: start, tables, 122 min
+registrar: 230 + 1169 row
+work-look+1: done
+look 2: start, tables, 179 min
+work-look+2: done
+citations: 2 file
+thin gate 1: 2 defect
+thin gate 2: 0 defect
+citations: 0 file
+2026-12-27T03:50:55Z memory cuts=1 rewrites=0
+2026-12-27T03:50:55Z review summary: challenge: unverified
+grader aggregates {"valid": 1.0}
+2026-12-27T03:50:55Z run rc=0 min=74 reward=0.3458 429s=0 disk-left=123G
+2026-12-27T03:50:55Z END done, encrypted 1M
