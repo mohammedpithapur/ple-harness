@@ -7,6 +7,7 @@ install: >-
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/harness.py
 env:
+  PLE_MEMORY: "1"
   # The configuration used for artifacts/ on the dev tasks. The working budget is 4 h 40 min of the 6 h limit.
   PLE_THIN: "1"
   PLE_PLAINSTART: "1"

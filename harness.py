@@ -40,6 +40,7 @@ from typing import Any
 
 import contract
 import serve
+import engineering_memory
 import taskbridge
 import playbook
 
@@ -2414,7 +2415,7 @@ OFF_BY_DEFAULT = {
     "PLE_WORKBOOK_PROBE",
     "PLE_CSV_INTEGRITY",  # detect dropped or shifted fields in contract tables
     "PLE_PACKAGE_CHECK",  # preserve relative output contracts and check the actual ZIP members
-    "PLE_JOINT_SOLVE",
+    "PLE_JOINT_SOLVE", "PLE_MEMORY",
     "PLE_COMBINED_REVIEW",
     "PLE_RULE_REVIEW",  # check separate obligations sharing a clause within the existing review
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
@@ -2510,6 +2511,7 @@ class Pipeline:
 
   def __init__(self, session: taskbridge.Session):
     self.session = session
+    self.memory = engineering_memory.Graph(getattr(session, "instruction", "")) if flag("PLE_MEMORY") else None
     left = session.time_left()
     self.start = time.monotonic()
     self.total = left if left is not None else DEFAULT_BUDGET_SEC
@@ -2652,6 +2654,11 @@ class Pipeline:
         f"{name}: start, {int((deadline - time.monotonic()) / 60)} min"
     )
     phase = PhaseSession(self.session, deadline)
+    if getattr(self, "memory", None) is not None and only_tools is None and not read_only:
+      phase.engineering_memory = self.memory
+      phase.verify_engineering = self.verify_memory
+      if self.paths:
+        user += "\nFor engineering checks the declared output paths are " + json.dumps(self.paths)[:2000]
     bare = name == "work" and flag("PLE_PLAINSTART")  # the plain loop as is: no notes, hooks or watchdog
     solve = "" if bare else SOLVE_NOTE if flag("PLE_SOLVE") and PLEKIT and flag("PLE_KIT") and name.split(":")[0].rstrip("0123456789+") in (
         "package", "build", "fix", "gate-fix", "optimise") else ""
@@ -3112,10 +3119,50 @@ class Pipeline:
     await self.log(f"rules: {json.dumps(report)}")
     return issues
 
+  async def verify_memory(self) -> list[str]:
+    graph = getattr(self, "memory", None)
+    if graph is None or not graph.nodes:
+      return []
+    graph.reset_evidence()
+    version = graph.version
+    batch, results = [], []
+    for k, n in graph.nodes.items():
+      if n["state"] == "STALE" or not n.get("check"):
+        continue
+      if n["check"]["file"].partition("::")[0] not in self.paths:
+        results.append([k, "UNKNOWN", "use an exact declared output path"])
+      else:
+        batch.append([k, n["check"], n["unit"]])
+    deadline = min(self.end - 15, time.monotonic() + 45)
+    for i in range(0, len(batch), 12):
+      part = batch[i:i+12]
+      if deadline - time.monotonic() < 2:
+        break
+      try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "evidence.py"), encoding="utf8") as f:
+          script = f.read()
+        command = ("python3 -I - " + shlex.quote(json.dumps(part)) +
+                   " <<'PLE_EVIDENCE'\n" + script + "\nPLE_EVIDENCE")
+        result = await self.session.exec(command, min(15, int(deadline - time.monotonic())))
+        rows = json.loads(next(line[9:] for line in result["output"].splitlines() if line.startswith("EVIDENCE ")))
+        if [k for k, state, detail in rows] != [row[0] for row in part]:
+          raise ValueError("unexpected check response")
+        results.extend(rows)
+      except Exception:
+        results.extend([k, "UNKNOWN", "verification unavailable"] for k, _, _ in part)
+    graph.apply(version, results)
+    await self.log(f"memory: nodes={len(graph.nodes)} queries={graph.queries} "
+                   f"checked={len(results)} pending={len(graph.pending())}")
+    pending = sorted(graph.pending(), key=lambda n: ("FAIL", "STALE", "UNKNOWN").index(n["state"]))
+    return [("[HARD]" if n["state"] == "FAIL" else "[CHECK]") +
+            f" {n['id']} {n['state']}. Use recall_engineering, check source and fix inputs before consumers."
+            for n in pending[:6]]
+
   async def gate(self) -> list[str]:
     """Deterministic pre-finish check of the deliverables (see GATE)."""
+    memory_issues = await self.verify_memory()
     if not self.paths:
-      return []
+      return memory_issues
     command = (
         f"mkdir -p {WORK} && cat > {WORK}/gate.py <<'PLE_GATE'\n{GATE}\nPLE_GATE\n"
         f"python3 {WORK}/gate.py {shlex.quote(json.dumps(self.paths))}"
@@ -3127,11 +3174,11 @@ class Pipeline:
     try:
       result = await self.session.exec(command, 300)
     except Exception:  # pylint: disable=broad-except
-      return []
+      return memory_issues
     out = result.get("output") or ""
     if not any(line.startswith("GATE[") for line in out.splitlines()):
       await self.log(f"gate: could not run ({out[-200:]})")
-      return []
+      return memory_issues
     try:
       problems = json.loads(next(line[4:] for line in reversed(out.splitlines()) if line.startswith("GATE[")))
     except json.JSONDecodeError:
@@ -3140,7 +3187,7 @@ class Pipeline:
         f"[MISSING] {p} is still the empty starting file the harness wrote: fill it with the real content"
         for p in await self.untouched()
     ]
-    return (problems + stale + await self.workbook_checks() + await self.executable_rules() + await self.placeholders() + await self.lint_register() + await self.trace()
+    return (problems + stale + memory_issues + await self.workbook_checks() + await self.executable_rules() + await self.placeholders() + await self.lint_register() + await self.trace()
             + await self.superseded_notes() + await self.conventions()
             + await self.dry_runs() + await self.ifc_clashes() + await self.shapes())
 
@@ -4806,6 +4853,12 @@ final packaged files. Keep valid work unchanged. Treat reviewer suggestions only
 
   async def final(self) -> str:
     fallback = self.summary or self.brief or "Work incomplete."
+    graph = getattr(self, "memory", None)
+    if graph is not None and graph.nodes:
+      await self.verify_memory()
+      if graph.pending():
+        fallback = ("Some engineering checks remain unresolved. Do not claim complete verification. "
+                    + graph.summary() + "\n" + fallback)
     if self.left() < 30:
       return fallback
     phase = PhaseSession(self.session, self.end - 10)

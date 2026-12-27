@@ -1166,6 +1166,12 @@ class Agent:
         and (only_tools is None or t["function"]["name"] in only_tools)
     ]
     self.only_tools = only_tools
+    self.memory = getattr(session, "engineering_memory", None) if only_tools is None else None
+    if self.memory is not None:
+      import engineering_memory
+      self.tools.extend(engineering_memory.definitions(tool, read_only))
+      if not read_only:
+        self.system_template += engineering_memory.GUIDE
     self.mcp: dict[str, tuple[MCPServer, dict[str, Any]]] = {}
     self.messages: list[dict[str, Any]] = []
     self.prompt_tokens = 0
@@ -2081,6 +2087,20 @@ class Agent:
     Returns:
       The tool output or error string.
     """
+    if name in ("remember_engineering", "recall_engineering", "verify_engineering"):
+      if getattr(self, "memory", None) is None or (self.read_only and name != "recall_engineering"):
+        return "error: unavailable in this phase"
+      try:
+        if name == "recall_engineering":
+          return self.memory.recall(**args)
+        if name == "remember_engineering":
+          return self.memory.put(args["records"])
+        issues = await self.session.verify_engineering()
+        return "\n".join([self.memory.summary(), *issues])
+      except (ValueError, KeyError, TypeError) as exc:
+        return "error: " + str(exc)[:200]
+    if getattr(self, "memory", None) is not None and name not in ("read_file", "view_image", "mcp_find"):
+      self.memory.reset_evidence()
     await self.session.log(f"{name} {json.dumps(args)[:400]}")
     try:
       if name == "mcp_call":
@@ -2520,6 +2540,8 @@ class Agent:
                 "Your notes on the work so far (earlier "
                 "turns were removed to save context):\n"
                 + text
+                + ("\nUse recall_engineering for original records. " + self.memory.summary()
+                   if getattr(self, "memory", None) is not None else "")
             ),
         }]
         + self.messages[cut:]
