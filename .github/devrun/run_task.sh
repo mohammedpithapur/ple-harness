@@ -30,7 +30,7 @@ publish() {  # each job owns one branch with one commit: no contention with the 
   local d=$W/pub i; rm -rf "$d"; mkdir -p "$d"; cp "$S" "$d/"; cp "$W"/up/* "$d/" 2>/dev/null
   git -C "$d" init -q -b x; git -C "$d" add -A; git -C "$d" -c user.name=devrun -c user.email=devrun@local commit -q -m "$JOB $1"
   for i in 1 2 3 4 5 6 7 8; do
-    git -C "$d" push -q -f "https://x-access-token:${GH_PUSH}@github.com/${GITHUB_REPOSITORY}" "x:refs/heads/devrun-joint-out/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/${JOB/@/-ARM-}" 2>/dev/null && return 0
+    git -C "$d" push -q -f "https://x-access-token:${GH_PUSH}@github.com/${GITHUB_REPOSITORY}" "x:refs/heads/devrun-panel-out/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/${JOB/@/-ARM-}" 2>/dev/null && return 0
     sleep $((RANDOM % 25 + 5)); done; echo "publish failed"; return 1
 }
 free() { df -BG --output=avail "$1" | tail -1 | tr -dc 0-9; }
@@ -54,6 +54,8 @@ NVIDIA_KEYS=$(echo "$NVIDIA_KEYS" | tr -s ' \n\r;,' ',' | sed 's/^,//;s/,$//'); 
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $HF_TOKEN" -L https://huggingface.co/datasets/google/physical-engineerings-last-exam/resolve/main/README.md); say "dataset access http=$code"
 key() { curl -s -m 90 -o /dev/null -w '%{http_code}' https://integrate.api.nvidia.com/v1/chat/completions -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d '{"model":"'$MODEL'","messages":[{"role":"user","content":"ok"}],"max_tokens":5}'; }
 
+key_count=$(printf '%s' "$NVIDIA_KEYS" | tr ',' '\n' | LC_ALL=C sort -u | grep -c .)
+say "distinct configured keys=$key_count"
 publish started || exit 1
 for i in 1 2 3 4 5; do c=$(key "$K1"); [ "$c" = 200 ] && break; [ $i = 5 ] && { say "END model-refused http=$c"; publish refused; exit 1; }; sleep 420; done
 cd "$W/ple"; t0=$(date +%s)
