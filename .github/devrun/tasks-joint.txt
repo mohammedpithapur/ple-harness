@@ -1,1 +1,1 @@
-lv-cable-sizing@MEMORY
+lv-cable-sizing@SEMANTIC
