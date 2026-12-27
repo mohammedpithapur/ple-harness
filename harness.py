@@ -43,6 +43,7 @@ import serve
 import engineering_memory
 import auto_memory
 import semantic_memory
+import evidence_repair
 import taskbridge
 import playbook
 
@@ -2417,7 +2418,7 @@ OFF_BY_DEFAULT = {
     "PLE_WORKBOOK_PROBE",
     "PLE_CSV_INTEGRITY",  # detect dropped or shifted fields in contract tables
     "PLE_PACKAGE_CHECK",  # preserve relative output contracts and check the actual ZIP members
-    "PLE_JOINT_SOLVE", "PLE_MEMORY", "PLE_AUTO_MEMORY", "PLE_SEMANTIC",
+    "PLE_JOINT_SOLVE", "PLE_MEMORY", "PLE_AUTO_MEMORY", "PLE_SEMANTIC", "PLE_REPAIR",
     "PLE_COMBINED_REVIEW",
     "PLE_RULE_REVIEW",  # check separate obligations sharing a clause within the existing review
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
@@ -2517,6 +2518,8 @@ class Pipeline:
     if flag("PLE_SEMANTIC") and flag("PLE_AUTO_MEMORY"):
       graph_type = semantic_memory.SemanticMemory
     self.memory = graph_type(getattr(session, "instruction", "")) if flag("PLE_MEMORY") else None
+    self.review_feedback = (evidence_repair.Review() if flag("PLE_REPAIR")
+                            and isinstance(self.memory, auto_memory.Inventory) else None)
     left = session.time_left()
     self.start = time.monotonic()
     self.total = left if left is not None else DEFAULT_BUDGET_SEC
@@ -2628,12 +2631,23 @@ class Pipeline:
     await self.log(
         f"{name}+{n + 1}: same conversation, {int((phase.deadline - time.monotonic()) / 60)} min"
     )
+    feedback = getattr(self, "review_feedback", None)
+    note, keys = "", set()
+    if feedback is not None and name in ("work-look", "work-gate"):
+      note, keys = feedback.note(self.memory, self.paths)
+      if keys:
+        feedback.attempts += 1
     try:
-      answer = await agent.resume(gap if raw else
+      message = (gap if raw else
           f"This step is not finished: still missing {gap}. You have more time now."
           " Do not survey again: you already know the files. Finish the missing"
           " parts, then end with the output this step requires."
       )
+      answer = await agent.resume(message + note)
+      if keys and (answer or "").strip():
+        feedback.delivered.update(keys)
+        feedback.sent += len(keys)
+        await self.log(feedback.metrics())
     except Exception as exc:  # pylint: disable=broad-except
       await self.log(f"{name}+{n + 1}: failed: {type(exc).__name__}: {str(exc)[:200]}")
       return phase.final_message or ""
@@ -3165,6 +3179,8 @@ print("INVENTORY_OK")
       graph.seed([], [], 0, 0)
       available = False
     graph.bind_literals(self.paths)
+    if getattr(self, "review_feedback", None) is not None:
+      evidence_repair.bind_explicit(graph, self.paths)
     if not available:
       graph.scan_note = "brief only; document scan unavailable"
     await self.log(f"inventory: {graph.scan_note}, candidates={len(graph.candidates)}")
@@ -3232,7 +3248,11 @@ print("INVENTORY_OK")
       gaps = sorted(graph.candidates - bound)
       await self.log(f"inventory: candidates={len(graph.candidates)} linked={len(linked)} "
                      f"bound={len(bound)} passing={len(passed)} conflicts={len(graph.conflicts)}")
-      if (gaps or graph.conflicts) and not getattr(self, "_inventory_reviewed", False):
+      feedback = getattr(self, "review_feedback", None)
+      if feedback is not None:
+        feedback.observe(graph)
+        await self.log(feedback.metrics())
+      elif (gaps or graph.conflicts) and not getattr(self, "_inventory_reviewed", False):
         extra = [f"[CHECK] Review {len(gaps)} unbound candidates and {len(graph.conflicts)} "
                  "uncertain sources with recall_engineering queries gaps and conflicts. "
                  "Prioritize applicable mandatory limits. Ignore irrelevant hits."]
@@ -3244,7 +3264,8 @@ print("INVENTORY_OK")
   async def gate(self) -> list[str]:
     """Deterministic pre-finish check of the deliverables (see GATE)."""
     memory_issues = await self.verify_memory()
-    self._inventory_reviewed = True
+    if getattr(self, "review_feedback", None) is None:
+      self._inventory_reviewed = True  # legacy control only
     if not self.paths:
       return memory_issues
     command = (
