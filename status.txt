@@ -1,0 +1,34 @@
+2026-12-27T10:08:09Z start disk before: / 85G
+2026-12-27T10:11:43Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-27T10:11:45Z harbor ok
+2026-12-27T10:11:47Z kit ok
+2026-12-27T10:11:47Z entry ok readers=1 ctx=200000 extra=[PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_EXEC_RULES=0 PLE_COMBINED_REVIEW=0 PLE_REVIEW_RESERVE=0 PLE_RULE_REVIEW=0 PLE_JOINT_SOLVE=1 PLE_KIT=1 PLE_CSV_INTEGRITY=0 PLE_SAFE_ALIAS=0 PLE_WORKBOOK_PROBE=0] arm=MEMORY model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-27T10:11:48Z dataset access http=200
+2026-12-27T10:56:50Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-27T11:41:51Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-27T12:26:53Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-27T13:11:55Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+2026-12-27T13:56:56Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+registrar: 215 + 229 row
+draft: reminder at 37 %, missing 1
+draft: reminder at 50 %, missing 1
+work: done
+early gate: 0 urgent of 3
+look 1: start, tables, 44 min
+work-look+1: done
+look 2: start, tables, 41 min
+work-look+2: done
+citations: 0 file
+thin gate 1: 3 defect
+citations: 2 file
+thin gate 2: 1 defect
+thin gate 3: 0 defect
+2026-12-27T14:31:05Z memory cuts=5 rewrites=1
+memory: nodes=326 queries=0 checked=0 pending=0
+memory: nodes=326 queries=0 checked=0 pending=0
+inventory: candidates=163 linked=0 bound=0 passing=0 conflicts=24
+inventory: candidates=163 linked=0 bound=0 passing=0 conflicts=24
+2026-12-27T14:31:05Z joint telemetry offered=yes solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.5, "recall_hard": 1.0, "register_precision": 0.9942196531791907, "register_recall_hard": 1.0, "valid": 1.0}
+2026-12-27T14:31:05Z run rc=0 min=259 reward=0.479892 429s=137 disk-left=120G
+2026-12-27T14:31:06Z END done, encrypted 2M
