@@ -541,3 +541,79 @@ def choose_each(items, options_for, checks_for, cost=None, name: str = "item", r
     raise NoFeasible(f"{len(failed)} of {len(items)} {name}s have no feasible option (the others are chosen): "
                      + " | ".join(failed[:5]))
   return out
+
+
+class SearchLimit(RuntimeError):
+  """Resource budget exhausted. No conclusion about feasibility."""
+
+
+def choose_joint(groups, limits, *, max_states=40000, max_steps=1000000):
+  """Pick one row per group to minimize total cost subject to shared additive bounds.
+
+  groups maps IDs to lists of locally feasible rows, each with 'cost' and a
+  nonnegative contribution per shared resource. limits maps each resource
+  to (inclusive minimum, inclusive maximum or None). Use exact scaled integers
+  throughout. Only use this when future options do not depend on past choices.
+  Returns (selected original rows by ID, totals including cost). No inputs mutated.
+  """
+  def integer(value):
+    if type(value) is not int or value < 0:
+      raise ValueError("scale costs, bounds and usage to nonnegative integers")
+    return value
+
+  if not groups or not limits or "cost" in limits:
+    raise ValueError("provide groups and shared limits, reserving cost for the objective")
+  keys = tuple(limits)
+  bounds = []
+  for k in keys:
+    lo, hi = limits[k]
+    if hi is not None and integer(hi) < integer(lo):
+      raise ValueError(f"reversed bounds: {k}")
+    bounds.append((integer(lo), hi))
+  if len(groups) > 200 or len(keys) > 16:
+    raise SearchLimit("reduce model dimensions")
+  rows = []
+  for name, options in groups.items():
+    if not options:
+      raise NoFeasible(f"no locally feasible options for {name}")
+    rows.append([(integer(r["cost"]), tuple(integer(r[k]) for k in keys)) for r in options])
+  # Remaining best/worst possible usage bounds. They deliberately ignore correlations.
+  low = [0]*len(keys)
+  high = [0]*len(keys)
+  ranges = []
+  for options in reversed(rows):
+    ranges.append(list(zip(low, high)))
+    for j in range(len(keys)):
+      amounts = [v[j] for _, v in options]
+      low[j] += min(amounts)
+      high[j] += max(amounts)
+  states = {(0,)*len(keys): (0, ())}
+  steps = 0
+  for options, remain in zip(rows, reversed(ranges)):
+    following = {}
+    for used, (cost, path) in states.items():
+      for i, (price, resource) in enumerate(options):
+        steps += 1
+        if steps > max_steps:
+          raise SearchLimit("transition limit")
+        total = tuple(a+b for a,b in zip(used,resource))
+        if any(v+mx < lo or (hi is not None and v+mn > hi)
+               for v,(lo,hi),(mn,mx) in zip(total,bounds,remain)):
+          continue
+        # Above a lower-only threshold, all larger values are interchangeable.
+        state = tuple(min(v,lo) if hi is None else v for v,(lo,hi) in zip(total,bounds))
+        if state not in following or cost+price < following[state][0]:
+          following[state] = cost+price, path+(i,)
+          if len(following) > max_states:
+            raise SearchLimit("state limit")
+    if not following:
+      raise NoFeasible("no joint choice satisfies all modeled limits: " + str(keys))
+    states = following
+  cost, path = min(states.values())
+  chosen = {name: options[i] for (name, options), i in zip(groups.items(),path)}
+  totals = {k: sum(r[k] for r in chosen.values()) for k in (*keys,"cost")}
+  if totals["cost"] != cost or not all(totals[k] >= lo and (hi is None or totals[k] <= hi)
+                                       for k,(lo,hi) in limits.items()):
+    raise RuntimeError("joint solution failed replay")
+  print(f"JOINT solved groups={len(groups)} bounds={len(keys)} transitions={steps}")
+  return chosen, totals

@@ -2414,6 +2414,7 @@ OFF_BY_DEFAULT = {
     "PLE_WORKBOOK_PROBE",
     "PLE_CSV_INTEGRITY",  # detect dropped or shifted fields in contract tables
     "PLE_PACKAGE_CHECK",  # preserve relative output contracts and check the actual ZIP members
+    "PLE_JOINT_SOLVE",
     "PLE_COMBINED_REVIEW",
     "PLE_RULE_REVIEW",  # check separate obligations sharing a clause within the existing review
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
@@ -3555,7 +3556,7 @@ class Pipeline:
       kit = PLEKIT
       if flag("PLE_RESERVE"):  # the container does not see the harness environment: bake the value in
         kit = kit.replace('os.environ.get("PLE_RESERVE", "0")', f'os.environ.get("PLE_RESERVE", "{RESERVE_FRACTION}")')
-      await self.install_file("plekit.py", kit)
+      self.kit_ready = await self.install_file("plekit.py", kit)
     if REQSCAN and (flag("PLE_REGSCAN") or flag("PLE_KIT") or flag("PLE_REGFLOOD")):
       await self.install_file("reqscan.py", REQSCAN)  # plekit's readers use it too
     if REGFLOOD and flag("PLE_REGFLOOD"):
@@ -3869,6 +3870,18 @@ class Pipeline:
     if flag("PLE_DRAFTBY") and self.on_agent is None:
       self.on_agent = lambda agent: setattr(agent, "inject", self.draft_inject)
     instruction = self.session.instruction
+    if flag("PLE_JOINT_SOLVE") and getattr(self, "kit_ready", False) and wants_optimum(instruction):
+      await self.log("joint: solver offered")
+      note = f"""
+For discrete choices under shared additive bounds, filter catalogue rows for local hard requirements first.
+Use sys.path.insert(0, "{WORK}") then from plekit import choose_joint, NoFeasible, SearchLimit.
+chosen, totals = choose_joint(groups, limits), where groups maps each item ID to its list of rows with
+cost and each resource, e.g. dict(cost=15, power=4, capacity=9). limits maps each resource to inclusive
+(min,max), e.g. dict(power=(0,20), capacity=(12,None)). Use exact nonnegative scaled integers. Minimize
+total cost. Only use for independent options with additive totals. SearchLimit means unknown. Never relax
+a requirement silently. Check every other constraint separately and recompute totals from exported files."""
+      user += note
+      instruction += note
     cards = self.playbook_cards()
     if cards:
       await self.log("playbook: " + ", ".join(cards))
