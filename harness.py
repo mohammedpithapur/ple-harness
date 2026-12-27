@@ -2414,6 +2414,7 @@ OFF_BY_DEFAULT = {
     "PLE_WORKBOOK_PROBE",
     "PLE_CSV_INTEGRITY",  # detect dropped or shifted fields in contract tables
     "PLE_PACKAGE_CHECK",  # preserve relative output contracts and check the actual ZIP members
+    "PLE_COMBINED_REVIEW",
     "PLE_RULE_REVIEW",  # check separate obligations sharing a clause within the existing review
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
     "PLE_CITEFIX",  # one document and one full clause per register row, rewritten by code (Dec 23)
@@ -3913,8 +3914,12 @@ class Pipeline:
         self.summary = resumed or self.summary
     if flag("PLE_LOOKAGAIN"):
       await self.early_gate()
-      await self.register_pass()
-      await self.look_again()
+      if flag("PLE_COMBINED_REVIEW"):
+        await self.look_again()
+        await self.register_pass()
+      else:
+        await self.register_pass()
+        await self.look_again()
     if flag("PLE_AUDIT") and self.is_package():
       await self.audit_rounds()
     if flag("PLE_SPECLIST"):  # before the gate, so the format gate still runs after any design change
@@ -4053,7 +4058,7 @@ class Pipeline:
     # One 20-minute pass plus a small allowance for validation on long runs.
     if (flag("PLE_REVIEW_RESERVE") and flag("PLE_LOOKAGAIN") and self.is_package()
         and self.total >= 10800 and self.left() >= 7200):
-      return LOOK_MIN_SEC + 300
+      return LOOK_MIN_SEC + (900 if flag("PLE_COMBINED_REVIEW") else 300)
     return 0.0
 
   async def deliver_step(self) -> None:
@@ -4091,6 +4096,42 @@ class Pipeline:
           "work-early", 0, thin_gate_message(problems, None, ""), time.monotonic() + min(spare, 0.15 * self.total))
       self.summary = resumed or self.summary
 
+  async def challenge(self) -> str:
+    """One fresh source-to-output review. Repairs stay within the normal look-again pass."""
+    gate = thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0
+    spare = self.left() - FINAL_SEC - gate - LOOK_MIN_SEC - 90
+    if spare < 180 or not self.last or not self.paths or await self.missing():
+      await self.log("challenge: skipped")
+      return ""
+    budget = min(600, self.left() - FINAL_SEC - gate - LOOK_MIN_SEC - 60)
+    if budget < 120:
+      await self.log("challenge: skipped")
+      return ""
+    user = self.task() + section("DELIVERABLES", "\n".join(self.paths)) + """
+Independently reconstruct mandatory obligations from the governing sources before comparing outputs.
+Check applicable items, exceptions, revisions and exact source clauses against the actual package and register.
+Take the highest-consequence calculation and challenge its controlling assumptions, units, load case or
+boundary conditions. Derive its value independently. Compare with a specific submitted field or cell and
+any dependent reports. Ignore builder notes. Prioritize omissions or unsafe assumptions over style.
+Return at most four proven issues. Include source clause, actual versus expected evidence and repair.
+Never invent a limit. If no confirmed issues return []."""
+    builder = self.last
+    try:
+      answer = await self.phase("challenge", CHECK_SYSTEM, user, time.monotonic() + budget, read_only=True)
+      items = [f for f in parse_findings(answer)
+               if all(isinstance(f.get(k), str) and f[k].strip()
+                      for k in ("issue", "where", "source", "evidence", "fix"))][:4]
+      if not items and (answer or "").strip() != "[]":
+        await self.log("challenge: unverified")
+        return ""
+      await self.log(f"challenge: findings={len(items)}")
+      return "\n" + findings_message({"independent": items}) if items else ""
+    except Exception as exc:
+      await self.log(f"challenge: unavailable {type(exc).__name__}")
+      return ""
+    finally:
+      self.last = builder
+
   async def look_again(self) -> None:
     """PLE_LOOKAGAIN: the work step often ends with most of the time unused (Dec 22: 12-46 of 180 min on four of six
     tasks). The builder goes back through the sources in its own conversation, with raw messages."""
@@ -4106,6 +4147,12 @@ Never change the actual submission for these tests. Rerun on the original and fi
     if not tables and flag("PLE_READERS"):
       passes[0] += await self.reader_findings()
       passes.append(LOOK_EXPLICIT)
+    if flag("PLE_COMBINED_REVIEW"):
+      passes[0] += await self.challenge()
+      passes[0] += """
+Before changing anything, verify cited evidence against original inputs. Prioritize missing hard obligations,
+invalid assumptions and contradictions. Recompute affected outputs, synchronize the register and check the
+final packaged files. Keep valid work unchanged. Treat reviewer suggestions only as hypotheses."""
     for n, text in enumerate(passes):
       spare = self.left() - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0)
       if n >= LOOK_ROUNDS or spare < LOOK_MIN_SEC:
