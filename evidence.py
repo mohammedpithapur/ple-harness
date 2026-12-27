@@ -42,6 +42,7 @@ def read_file(path):
 
 def observe(c, unit):
     ext, data = read_file(c["file"])
+    observed_unit = unit
     op, target = c["op"], c["target"]
     if ext in (".txt", ".md") and op in ("contains", "excludes"):
         body = data.decode("utf-8-sig")
@@ -69,8 +70,10 @@ def observe(c, unit):
                 match = row
         if match is None:
             raise ValueError("missing row")
-        if "unit_column" in c and match[headers.index(c["unit_column"])].strip() != unit:
-            raise ValueError("unit mismatch")
+        if "unit_column" in c:
+            observed_unit = match[headers.index(c["unit_column"])].strip()
+            if observed_unit != unit and "convert_amount" not in globals():
+                raise ValueError("unit mismatch")
         value = match[headers.index(c["column"])]
     elif ext == ".json" and c["where"].startswith("/"):
         value = json.loads(data, object_pairs_hook=unique, parse_float=Decimal)
@@ -99,6 +102,13 @@ def observe(c, unit):
             book.close()
     else:
         raise ValueError("unsupported binding")
+    if "ratio" in c or observed_unit != unit:
+        if "convert_amount" not in globals():
+            raise ValueError("unit verification unavailable")
+        a = convert_amount(number(str(value)), observed_unit, unit)
+        b = Fraction(*c["ratio"]) if "ratio" in c else number(target)
+        label = "converted" if observed_unit != unit else ("matched" if "unit_column" in c else "assumed")
+        return OPS[op](a,b), f"{a} {op} {b} {unit} (unit {label})"
     a, b = Decimal(str(value)), Decimal(target)
     if not a.is_finite() or not b.is_finite():
         raise ValueError("nonfinite")

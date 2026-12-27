@@ -42,6 +42,7 @@ import contract
 import serve
 import engineering_memory
 import auto_memory
+import semantic_memory
 import taskbridge
 import playbook
 
@@ -2416,7 +2417,7 @@ OFF_BY_DEFAULT = {
     "PLE_WORKBOOK_PROBE",
     "PLE_CSV_INTEGRITY",  # detect dropped or shifted fields in contract tables
     "PLE_PACKAGE_CHECK",  # preserve relative output contracts and check the actual ZIP members
-    "PLE_JOINT_SOLVE", "PLE_MEMORY", "PLE_AUTO_MEMORY",
+    "PLE_JOINT_SOLVE", "PLE_MEMORY", "PLE_AUTO_MEMORY", "PLE_SEMANTIC",
     "PLE_COMBINED_REVIEW",
     "PLE_RULE_REVIEW",  # check separate obligations sharing a clause within the existing review
     # independent spec reader in parallel with the work step + code-checked closure round (Dec 11); A/B first
@@ -2513,6 +2514,8 @@ class Pipeline:
   def __init__(self, session: taskbridge.Session):
     self.session = session
     graph_type = auto_memory.Inventory if flag("PLE_AUTO_MEMORY") else engineering_memory.Graph
+    if flag("PLE_SEMANTIC") and flag("PLE_AUTO_MEMORY"):
+      graph_type = semantic_memory.SemanticMemory
     self.memory = graph_type(getattr(session, "instruction", "")) if flag("PLE_MEMORY") else None
     left = session.time_left()
     self.start = time.monotonic()
@@ -2661,6 +2664,8 @@ class Pipeline:
       phase.verify_engineering = self.verify_memory
       if isinstance(self.memory, auto_memory.Inventory):
         user += auto_memory.GUIDE + self.memory.summary()
+        if getattr(self.memory, "links", None):
+          user += f" Review {len(self.memory.links)} suggested links via recall_engineering(query='relations')."
       if self.paths:
         user += "\nFor engineering checks the declared output paths are " + json.dumps(self.paths)[:2000]
     bare = name == "work" and flag("PLE_PLAINSTART")  # the plain loop as is: no notes, hooks or watchdog
@@ -3156,13 +3161,32 @@ print("INVENTORY_OK")
     try:
       graph.seed(*data)
     except Exception:
-      graph = self.memory = auto_memory.Inventory(graph.brief)
+      graph = self.memory = type(graph)(graph.brief)
       graph.seed([], [], 0, 0)
       available = False
     graph.bind_literals(self.paths)
     if not available:
       graph.scan_note = "brief only; document scan unavailable"
     await self.log(f"inventory: {graph.scan_note}, candidates={len(graph.candidates)}")
+
+    if isinstance(graph, semantic_memory.SemanticMemory):
+      await self.discover_links(graph)
+
+  async def discover_links(self, graph):
+    packet = graph.packet()
+    if len(packet) < 2 or self.left() < 300:
+      return
+    budget = min(90, int(self.left() * .03))
+    try:
+      phase = PhaseSession(self.session, time.monotonic() + budget)
+      agent = serve.Agent(phase, read_only=True)
+      agent.messages = [{"role":"system", "content": semantic_memory.PROMPT},
+                        {"role":"user", "content":json.dumps(packet, ensure_ascii=False)}]
+      reply = await asyncio.wait_for(agent.complete(tool_choice="none",reserve=3), budget)
+      graph.propose(parse_json_list(serve.visible(reply.text)), packet)
+      await self.log(f"semantic: excerpts={len(packet)} proposed={len(graph.links)}")
+    except Exception:
+      await self.log("semantic: discovery unavailable, continue with source inventory")
 
   async def verify_memory(self) -> list[str]:
     graph = getattr(self, "memory", None)
@@ -3177,7 +3201,8 @@ print("INVENTORY_OK")
       if n["check"]["file"].partition("::")[0] not in self.paths:
         results.append([k, "UNKNOWN", "use an exact declared output path"])
       else:
-        batch.append([k, n["check"], n["unit"]])
+        check = graph.binding(n) if isinstance(graph, semantic_memory.SemanticMemory) else n["check"]
+        batch.append([k, check, n["unit"]])
     deadline = min(self.end - 15, time.monotonic() + 45)
     for i in range(0, len(batch), 12):
       part = batch[i:i+12]
@@ -3186,6 +3211,9 @@ print("INVENTORY_OK")
       try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "evidence.py"), encoding="utf8") as f:
           script = f.read()
+        if isinstance(graph, semantic_memory.SemanticMemory):
+          with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "engineering_units.py"), encoding="utf8") as f:
+            script = f.read() + "\n" + script
         command = ("python3 -I - " + shlex.quote(json.dumps(part)) +
                    " <<'PLE_EVIDENCE'\n" + script + "\nPLE_EVIDENCE")
         result = await self.session.exec(command, min(15, int(deadline - time.monotonic())))

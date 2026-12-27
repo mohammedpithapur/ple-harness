@@ -23,6 +23,8 @@ MODAL = re.compile(r"\b(shall|must|required|requires?|is to be|are to be|not (?:
 NUMUNIT = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)?\s*(%|percent|mm|cm|m\b|in\b|inch(?:es)?|ft|feet|kv|v\b|volts?|a\b|amps?|"
                      r"kw|mw|kva|hp|psf|psi|ksi|kpa|mpa|kn|kips?|lbs?|plf|klf|mph|m/s|°[cf]|deg|hz|db|years?|hours?|"
                      r"min(?:utes)?|ohm|kg|t\b|tons?|gpm|cfm|l/s|w/m|k·m/w|k-m/w)", re.I)
+EXTRA_QUANTITY = re.compile(
+    r"(?<![\w.])[+-]?\d+(?:\.\d+)?\s*(bar|Pa|GPa|N|J|kJ|MJ|W|Wh|kWh|MWh|Ω|mA|L|s|h)(?!\w)")
 COMPARE = re.compile(r"(≤|≥|<=|>=|\bup to\b|\bor less\b|\bor more\b|\bor greater\b|\bbelow\b|\babove\b)", re.I)
 CLAUSE_HEAD = re.compile(r"^\s*((?:\d+(?:\.\d+){1,4}[A-Za-z]?)|(?:[A-Z]\.\s)|(?:\d+-\d+(?:\.\d+)*)|"
                          r"(?:(?:Section|Clause|Article|Table|Part)\s+[\w.\-]+))", re.I)
@@ -264,7 +266,7 @@ def scan(root, max_candidates=600, budget=None, inventory=False, exclude=()):
           why.append(f"{sm.group(1)} {sm.group(2).strip()}")
         sc = score_of(t)
         if sc >= 3 or (sc >= 2 and MODAL.search(t)) or (inventory and
-            (NUMUNIT.search(t) or re.search(r"\b[A-Za-z]\w*\s*=\s*[-+.\d]|[≤≥]|[<>]=", t))):
+            (EXTRA_QUANTITY.search(t) or NUMUNIT.search(t) or re.search(r"\b[A-Za-z]\w*\s*=\s*[-+.\d]|[≤≥]|[<>]=", t))):
           cands.append({"doc": rel, "where": where, "clause": clause, "text": t[:400], "score": sc})
       head = " ".join(head_text)
       if re.search(r"\bsuperseded\b|\bvoid\b|\bwithdrawn\b|\bnot for (?:use|construction)\b", head, re.I) \

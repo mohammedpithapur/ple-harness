@@ -79,7 +79,8 @@ class Inventory(Graph):
         meta = {d["doc"]:d for d in docs}
         brief = []
         for i, sentence in enumerate(re.split(r"\n+|(?<=[.!?])\s+", self.brief)):
-            if MANDATE.search(sentence) or ASSIGN.search(sentence):
+            if (MANDATE.search(sentence) or ASSIGN.search(sentence) or
+                    reqscan.EXTRA_QUANTITY.search(sentence) or reqscan.NUMUNIT.search(sentence)):
                 brief.append(dict(doc="Task brief", where=f"sentence {i+1}", text=sentence[:400]))
         definitions = defaultdict(list)
         seen = set()
@@ -90,7 +91,7 @@ class Inventory(Graph):
             seen.add((doc,text))
             k = f"src.{len(seen):03d}"
             source = " ".join(filter(None, [doc,row.get("where"),row.get("clause")]))[:290]
-            match = reqscan.NUMUNIT.search(text)
+            match = reqscan.EXTRA_QUANTITY.search(text) or reqscan.NUMUNIT.search(text)
             fact = dict(id=k,kind="fact",source=source,text=text[:800],depends=[],
                         unit=match[1] if match else "", revision=1,state="RECORDED")
             if meta.get(doc,{}).get("revision"):

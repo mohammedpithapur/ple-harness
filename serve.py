@@ -1172,6 +1172,10 @@ class Agent:
       self.tools.extend(engineering_memory.definitions(tool, read_only))
       if not read_only:
         self.system_template += engineering_memory.GUIDE
+        if hasattr(self.memory, "compute"):
+          import semantic_memory
+          self.tools.append(semantic_memory.definition(tool))
+          self.system_template += semantic_memory.GUIDE
     self.mcp: dict[str, tuple[MCPServer, dict[str, Any]]] = {}
     self.messages: list[dict[str, Any]] = []
     self.prompt_tokens = 0
@@ -2087,10 +2091,14 @@ class Agent:
     Returns:
       The tool output or error string.
     """
-    if name in ("remember_engineering", "recall_engineering", "verify_engineering"):
+    if name in ("remember_engineering", "recall_engineering", "verify_engineering", "compute_engineering"):
       if getattr(self, "memory", None) is None or (self.read_only and name != "recall_engineering"):
         return "error: unavailable in this phase"
       try:
+        if name == "compute_engineering":
+          if not hasattr(self.memory, "compute"):
+            return "error: unavailable in this phase"
+          return self.memory.compute(args["steps"])
         if name == "recall_engineering":
           return self.memory.recall(**args)
         if name == "remember_engineering":
