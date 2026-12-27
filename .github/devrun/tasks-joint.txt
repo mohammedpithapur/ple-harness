@@ -1,3 +1,1 @@
-lv-cable-sizing@JOINT
-heat-rejection-life-cycle-cost@JOINT
-cooling-water-flush-plan@JOINT
+lv-cable-sizing@MEMORY
