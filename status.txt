@@ -1,0 +1,8 @@
+2026-12-28T16:27:57Z start disk before: / 89G
+2026-12-28T16:31:13Z disk after cleanup: / 127G, docker 127G, cpus 4, mem 15G, docker 28.0.4
+2026-12-28T16:31:15Z harbor ok
+2026-12-28T16:31:16Z kit ok
+2026-12-28T16:31:17Z entry ok readers=1 ctx=200000 extra=[PLE_BUDGET_SEC=16800 PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=FULL29 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-28T16:31:17Z dataset access http=200
+2026-12-28T16:31:17Z distinct configured keys=4
+2026-12-28T17:16:21Z alive min=45 mem-free=14G disk=123G turns=0 containers=4
