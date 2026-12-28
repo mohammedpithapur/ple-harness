@@ -46,6 +46,7 @@ import semantic_memory
 import evidence_repair
 import strategy_router
 import specialists
+import controller
 import retrieval
 import taskbridge
 import playbook
@@ -2649,6 +2650,8 @@ class Pipeline:
       )
       if name in ("work-look", "work-gate"):
         note += await self.retrieve_context("review")
+        if getattr(self,"controller",None):
+          note += self.controller.repair()
       answer = await agent.resume(message + note)
       if keys and (answer or "").strip():
         feedback.delivered.update(keys)
@@ -2694,6 +2697,8 @@ class Pipeline:
     if name in ("work", "build") and not read_only and only_tools is None:
       phase.specialists = getattr(self, "specialists", ())
       user += specialists.guide(phase.specialists)
+      if getattr(self,"controller",None):
+        user += self.controller.brief()
       user += await self.retrieve_context("build")
       if os.environ.get("PLE_ENFORCE")=="1" and getattr(self,"memory",None) is not None:
         user += """
@@ -2724,6 +2729,9 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
     if self.on_agent is not None:
       self.on_agent(agent)
       self.on_agent = None
+    if getattr(self,"controller",None) and name=="work" and not read_only:
+      self.controller.supplement(agent,serve.tool)
+      self.attach_controller(agent)
     if flag("PLE_WATCHDOG") and not read_only and not bare and name.startswith(WRITING_PHASES):
       agent.watch = list(dict.fromkeys([p.rstrip("/") for p in self.paths] + self.member_files()))
     self.last = (agent, phase)
@@ -3249,6 +3257,51 @@ print("INVENTORY_OK")
     if isinstance(graph, semantic_memory.SemanticMemory):
       await self.discover_links(graph)
 
+  async def start_controller(self):
+    if os.getenv("PLE_CONTROLLER") != "1" or not isinstance(self.memory, auto_memory.Inventory):
+      return
+    c = self.controller = controller.Controller(self.memory,self.paths,getattr(self,"specialists",()))
+    # One blind source-only call, no tools and no design transcript. Protect the work budget.
+    budget = min(180, int(self.left()*.025), int(self.left()-FINAL_SEC-600))
+    c.automatic()
+    if not c.ids or budget < 30:
+      return
+    try:
+      phase = PhaseSession(self.session,time.monotonic()+budget)
+      agent = serve.Agent(phase, read_only=True)
+      agent.messages = [{"role":"system","content":controller.PROMPT},
+                        {"role":"user","content":json.dumps(c.packet())}]
+      reply = await asyncio.wait_for(agent.complete(tool_choice="none",reserve=3), budget)
+      c.accept(parse_json_list(serve.visible(reply.text)[:48000]))
+      await self.log(c.metrics())
+    except Exception:
+      await self.log("controller: independent review unavailable")
+
+  def attach_controller(self,agent):
+    previous = agent.inject
+    c = self.controller
+    c.next_poll = time.monotonic()+max(180,self.total*.12)
+    async def poll():
+      nonlocal previous
+      if previous:
+        note = await previous()
+        if note is not None and not isinstance(note,tuple):
+          previous = None
+        if note:
+          return note if isinstance(note,tuple) else (note,)
+      if self.left() < FINAL_SEC+300 or c.events["polls"]>=4:
+        return None if previous else ""
+      if time.monotonic()<c.next_poll:
+        return None
+      c.next_poll = time.monotonic()+max(180,self.total*.14)
+      c.events["polls"] += 1
+      if any(n.get("check") for n in c.g.nodes.values()):
+        await self.verify_memory()
+      message = c.repair() + c.reminder()
+      await self.log(c.metrics())
+      return (message,) if message else None
+    agent.inject = poll
+
   async def discover_links(self, graph):
     packet = graph.packet()
     if len(packet) < 2 or self.left() < 300:
@@ -3301,6 +3354,8 @@ print("INVENTORY_OK")
       except Exception:
         results.extend([k, "UNKNOWN", "verification unavailable"] for k, _, _ in part)
     graph.apply(version, results)
+    if getattr(self,"controller",None):
+      await self.log(self.controller.metrics())
     await self.log(f"memory: nodes={len(graph.nodes)} queries={graph.queries} "
                    f"checked={len(results)} pending={len(graph.pending())}")
     extra = []
@@ -4072,6 +4127,7 @@ print("INVENTORY_OK")
     self.apply_deliverables(self.contract)
     await self.choose_strategy()
     await self.seed_memory()
+    await self.start_controller()
     plain = flag("PLE_PLAINSTART")  # r9: the plain loop's start (no starting files, no notes) beat ours, 0.290 vs 0.254
     if self.paths and not plain:
       await self.write_skeleton()

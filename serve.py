@@ -1166,6 +1166,7 @@ class Agent:
         and (only_tools is None or t["function"]["name"] in only_tools)
     ]
     self.only_tools = only_tools
+    self.extra_checks = {}
     self.domain_tools = {}
     if only_tools is None and not read_only:
       import specialists
@@ -2097,6 +2098,15 @@ class Agent:
     Returns:
       The tool output or error string.
     """
+    if name in getattr(self,"extra_checks",{}):
+      import controller
+      domain = self.extra_checks[name]
+      try:
+        result = json.dumps(controller.check_case(domain,args), allow_nan=False)
+      except (TypeError,ValueError,ArithmeticError,KeyError):
+        return "Invalid inputs. Check units, magnitudes and procedure assumptions."
+      await self.session.log(f"supplement: domain={domain} result=computed")
+      return result
     if name in getattr(self, "domain_tools", {}):
       import specialists
       domain = self.domain_tools[name]
