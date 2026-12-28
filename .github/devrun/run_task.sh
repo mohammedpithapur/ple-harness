@@ -22,7 +22,14 @@ actual=$(openssl x509 -in "$CERT" -noout -fingerprint -sha256 | cut -d= -f2) || 
 [[ -n "$expected" && "$expected" == "$actual" ]] || exit 2
 openssl x509 -in "$CERT" -checkend 86400 -noout || exit 2
 printf 'preflight' | openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER -out /dev/null "$CERT" || exit 2
-trap 'rm -f "$W/local.env"' EXIT
+cleanup_queue() {
+  rm -f "$W/local.env"
+  if [[ -n "${relay_pid:-}" ]]; then
+    kill "$relay_pid" 2>/dev/null || true
+    wait "$relay_pid" 2>/dev/null || true
+  fi
+}
+trap cleanup_queue EXIT
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$S"; }
 publish() {  # each job owns one branch with one commit: no contention with the other jobs, nothing large to clone
   local d=$W/pub i; rm -rf "$d"; mkdir -p "$d"; cp "$S" "$d/"; cp "$W"/up/* "$d/" 2>/dev/null
@@ -44,21 +51,32 @@ curl -LsSf https://astral.sh/uv/install.sh 2>/dev/null | sh >> "$L/setup.log" 2>
 uv tool install harbor==0.20.0 --with websockets >> "$L/setup.log" 2>&1 && say "harbor ok" || { say "harbor FAILED"; exit 1; }
 git clone -q https://github.com/google-research/ple "$W/ple" && git -C "$W/ple" checkout -q $KIT_SHA && (cd "$W/ple" && uv sync -q >> "$L/setup.log" 2>&1) && say "kit ok" || { say "kit FAILED"; exit 1; }
 git clone -q --depth 1 --single-branch -b experiment/full29-enforcement "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
-test "$(git -C "$W/h" rev-parse 'HEAD^{tree}')" = "$HARNESS_TREE" && EXTRA_ENV="$EXTRA" MIN_INTERVAL=24 bash "$W/h/dev/make_dev_entry.sh" "$W/entry" $MODEL pipeline >> "$L/setup.log" 2>&1 && sed -i "s/COMPACT_AT_TOKENS: .*/COMPACT_AT_TOKENS: \"$CTX\"/" "$W/entry/submission.yaml" && for x in $OFF; do sed -i "s/^  $x: .*/  $x: \"0\"/" "$W/entry/submission.yaml"; done && git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam ctx --allow-empty && say "entry ok readers=$(grep -c "PLE_READERS: \"1\"" "$W/entry/submission.yaml") ctx=$CTX extra=[$EXTRA] arm=$ARM model=$MODEL basis=$(grep -c PLE_BASIS "$W/entry/submission.yaml")" || { say "entry FAILED"; exit 1; }
+test "$(git -C "$W/h" rev-parse 'HEAD^{tree}')" = "$HARNESS_TREE" && EXTRA_ENV="$EXTRA" MIN_INTERVAL=0 bash "$W/h/dev/make_dev_entry.sh" "$W/entry" $MODEL pipeline >> "$L/setup.log" 2>&1 && sed -i "s/COMPACT_AT_TOKENS: .*/COMPACT_AT_TOKENS: \"$CTX\"/" "$W/entry/submission.yaml" && for x in $OFF; do sed -i "s/^  $x: .*/  $x: \"0\"/" "$W/entry/submission.yaml"; done && git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam ctx --allow-empty && say "entry ok readers=$(grep -c "PLE_READERS: \"1\"" "$W/entry/submission.yaml") ctx=$CTX extra=[$EXTRA] arm=$ARM model=$MODEL basis=$(grep -c PLE_BASIS "$W/entry/submission.yaml")" || { say "entry FAILED"; exit 1; }
 [ -n "${HF_TOKEN:-}" ] || say "secret HF_TOKEN missing"; [ -n "${NVIDIA_KEYS:-}" ] || say "secret NVIDIA_KEYS missing"
 if [ -z "${HF_TOKEN:-}" ] || [ -z "${NVIDIA_KEYS:-}" ]; then say "END no-secrets"; publish "no secrets"; exit 1; fi
-NVIDIA_KEYS=$(echo "$NVIDIA_KEYS" | tr -s ' \n\r;,' ',' | sed 's/^,//;s/,$//'); K1=$(echo "$NVIDIA_KEYS" | tr ',' '\n' | sed -n "$(( $(printf '%s' "$JOB" | cksum | cut -d' ' -f1) % $(echo "$NVIDIA_KEYS" | tr ',' '\n' | grep -c .) + 1 ))p")
-( umask 077; printf 'MODEL_API_KEY=%s\nJUDGE_API_KEY=%s\nJUDGE_BASE_URL=https://integrate.api.nvidia.com/v1\nJUDGE_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b\nHF_TOKEN=%s\n' "$NVIDIA_KEYS" "$K1" "$HF_TOKEN" > "$W/local.env" )
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $HF_TOKEN" -L https://huggingface.co/datasets/google/physical-engineerings-last-exam/resolve/main/README.md); say "dataset access http=$code"
-key() { curl -s -m 90 -o /dev/null -w '%{http_code}' https://integrate.api.nvidia.com/v1/chat/completions -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d '{"model":"'$MODEL'","messages":[{"role":"user","content":"ok"}],"max_tokens":5}'; }
+bridge=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}') || exit 1
+[[ "$bridge" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || exit 1
+token=$(openssl rand -hex 32) || exit 1
+PLE_LOCAL_TOKEN="$token" python3 .github/devrun/key_queue.py "$bridge" > "$W/relay.stats" 2>"$L/relay.err" &
+relay_pid=$!
+unset NVIDIA_KEYS
+for i in {1..100}; do
+  [[ -s "$W/relay.stats" ]] && break
+  sleep 0.1
+done
+port=$(head -1 "$W/relay.stats")
+[[ "$port" =~ ^[0-9]+$ ]] || { say "queue startup failed"; exit 1; }
+base="http://$bridge:$port/v1"
+printf 'MODEL_API_KEY=%s\nJUDGE_API_KEY=%s\nJUDGE_BASE_URL=%s\nJUDGE_MODEL=%s\nHF_TOKEN=%s\n' "$token" "$token" "$base" "$MODEL" "$HF_TOKEN" > "$W/local.env" || exit 1
+key() { curl -s -m 90 -o /dev/null -w '%{http_code}' "$base/chat/completions" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d '{"model":"'$MODEL'","messages":[{"role":"user","content":"ok"}],"max_tokens":5}'; }
 
-key_count=$(printf '%s' "$NVIDIA_KEYS" | tr ',' '\n' | LC_ALL=C sort -u | grep -c .)
-say "distinct configured keys=$key_count"
+say "exclusive slot=$PLE_SLOT slots=$PLE_SLOTS queue_gap=2s"
 publish started || exit 1
-for i in 1 2 3 4 5; do c=$(key "$K1"); [ "$c" = 200 ] && break; [ $i = 5 ] && { say "END model-refused http=$c"; publish refused; exit 1; }; sleep 420; done
+for i in 1 2 3 4 5; do c=$(key "$token"); [ "$c" = 200 ] && break; [ $i = 5 ] && { say "END model-refused http=$c"; publish refused; exit 1; }; sleep 420; done
 cd "$W/ple"; t0=$(date +%s)
 ( while sleep 2700; do say "alive min=$(( ($(date +%s)-t0)/60 )) mem-free=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)G disk=$(free /)G turns=$(find "$W/out" "$W/ple" -name verify-gated-engineer.txt -newermt @$t0 -exec cat {} + 2>/dev/null | wc -l) containers=$(docker ps -q | wc -l)"; publish alive; done ) & BEAT=$!
-timeout -s INT -k 180 332m uv run python eval/run.py "$W/entry" --env-file "$W/local.env" --trials 1 --attempts 2 --out "$W/out" --tasks "$TASK" > "$L/run.log" 2>&1; rc=$?
+timeout -s INT -k 180 332m uv run python eval/run.py "$W/entry" --model-base-url "$base" --env-file "$W/local.env" --trials 1 --attempts 2 --out "$W/out" --tasks "$TASK" > "$L/run.log" 2>&1; rc=$?
+say "queue $(tail -1 "$W/relay.stats")"
 n429=$(find "$W/out" -name verify-gated-engineer.txt -exec cat {} + 2>/dev/null | grep -acE "rate limited \(429\)|Error code: 429")
 rew=$(python3 -c "import json;print(json.load(open('$W/out/artifacts/manifest.json'))['tasks']['$TASK'].get('reward'))" 2>/dev/null || echo none)
 grep -rahoE "work: done|look [0-9]: (start, [a-z]+, [0-9]+ min|skipped, -?[0-9]+ min to spare)|work-look\+[0-9]: done|draft: reminder at [0-9]+ %, missing [0-9]+|thin gate [0-9]: [0-9]+ defect|citations: [0-9]+ file|registrar: [0-9 +]+row|registrar: pass skipped|audit [0-9]: ([0-9 +]+finding|skipped, [a-z0-9 ]+)|readers: [0-9 +]+finding|early gate: [0-9]+ urgent of [0-9]+" "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | awk '!x[$0]++' | head -22 >> "$S"; say "memory cuts=$(grep -rah 'context: cut' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l) rewrites=$(grep -rah 'context: replaced' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l)"
