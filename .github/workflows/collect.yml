@@ -1,0 +1,17 @@
+name: Preserve PLE run 23
+on:
+  push:
+    branches: [archive/collect-52241192035]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preserve encrypted runner logs and pin task outputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash collect.sh

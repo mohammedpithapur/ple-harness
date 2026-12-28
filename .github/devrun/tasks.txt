@@ -1,7 +1,0 @@
-# tasks that ran out of time: G = F + the forced delivery step
-heat-rejection-life-cycle-cost@G
-wind-diaphragm-shear@G
-mv-conveyance-study@G
-foundation-strategy@G
-lv-cable-sizing@G
-division-26-specifications@G
