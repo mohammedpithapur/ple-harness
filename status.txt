@@ -1,0 +1,47 @@
+2026-12-28T12:04:32Z start disk before: / 85G
+2026-12-28T12:09:00Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-28T12:09:01Z harbor ok
+2026-12-28T12:09:02Z kit ok
+2026-12-28T12:09:02Z entry ok readers=1 ctx=200000 extra=[PLE_BUDGET_SEC=16800 PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=FULL29 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-28T12:09:02Z dataset access http=200
+2026-12-28T12:09:02Z distinct configured keys=4
+2026-12-28T12:54:04Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-28T13:39:05Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-28T14:24:06Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-28T15:09:08Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+2026-12-28T15:54:09Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+registrar: 194 + 196 row
+draft: reminder at 38 %, missing 1
+work: done
+early gate: 1 urgent of 3
+look 1: start, tables, 32 min
+work-look+1: done
+look 2: start, tables, 22 min
+work-look+2: done
+citations: 1 file
+thin gate 1: 2 defect
+thin gate 2: 2 defect
+citations: 2 file
+thin gate 3: 1 defect
+thin gate 4: 1 defect
+citations: 0 file
+2026-12-28T16:07:49Z memory cuts=4 rewrites=1
+inventory: candidates=190 linked=0 bound=0 passing=0 conflicts=56
+inventory: candidates=190 linked=0 bound=0 passing=0 conflicts=56
+memory: nodes=354 queries=12 checked=0 pending=0
+memory: nodes=354 queries=12 checked=0 pending=0
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+2026-12-28T16:07:49Z joint telemetry offered=yes solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "valid": 1.0}
+specialists: mode=optimize offered=hydraulic,bim
+retrieval: auto=22 records=20 manual=12
+retrieval: auto=27 records=24 manual=12
+retrieval: auto=27 records=24 manual=12
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+2026-12-28T16:07:49Z run rc=0 min=238 reward=0.166667 429s=44 disk-left=120G
+2026-12-28T16:07:49Z END done, encrypted 1M
