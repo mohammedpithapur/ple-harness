@@ -5,15 +5,15 @@ set -u
 set -o pipefail
 umask 077
 [[ "${GITHUB_ACTIONS:-}/${PLE_RUNNER_KIND:-}" == true/github-hosted ]] || exit 2
-HARNESS_TREE=c8a34e061a2a298e2798b1cba72b0c8c2aef06fe
+HARNESS_TREE=b604051fa0625ae1719bb9089caabdc77933d252
 MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 JOB=$TASK
-[[ "$JOB" =~ ^[a-z0-9-]+@SPECIAL$ ]] || exit 2
+[[ "$JOB" =~ ^[a-z0-9-]+@FULL29$ ]] || exit 2
 ARM=${TASK##*@}
 TASK=${TASK%@*}
 CTX=200000
 OFF=""
-EXTRA="PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0"
+EXTRA="PLE_BUDGET_SEC=16800 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0"
 KIT_SHA=5cf736f
 W=$HOME/work; L=$W/logs; mkdir -p "$L" "$W/up"; S=$W/status.txt; : > "$S"
 CERT=$PWD/.github/devrun/cert-v2.pem
@@ -43,8 +43,8 @@ say "disk after cleanup: / $(free /)G, docker $(sudo df -BG --output=avail /var/
 curl -LsSf https://astral.sh/uv/install.sh 2>/dev/null | sh >> "$L/setup.log" 2>&1; export PATH=$HOME/.local/bin:$PATH
 uv tool install harbor==0.20.0 --with websockets >> "$L/setup.log" 2>&1 && say "harbor ok" || { say "harbor FAILED"; exit 1; }
 git clone -q https://github.com/google-research/ple "$W/ple" && git -C "$W/ple" checkout -q $KIT_SHA && (cd "$W/ple" && uv sync -q >> "$L/setup.log" 2>&1) && say "kit ok" || { say "kit FAILED"; exit 1; }
-git clone -q --depth 1 --single-branch -b experiment/discipline-specialists "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
-test "$(git -C "$W/h" rev-parse 'HEAD^{tree}')" = "$HARNESS_TREE" && EXTRA_ENV="$EXTRA" MIN_INTERVAL=12 bash "$W/h/dev/make_dev_entry.sh" "$W/entry" $MODEL pipeline >> "$L/setup.log" 2>&1 && sed -i "s/COMPACT_AT_TOKENS: .*/COMPACT_AT_TOKENS: \"$CTX\"/" "$W/entry/submission.yaml" && for x in $OFF; do sed -i "s/^  $x: .*/  $x: \"0\"/" "$W/entry/submission.yaml"; done && git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam ctx --allow-empty && say "entry ok readers=$(grep -c "PLE_READERS: \"1\"" "$W/entry/submission.yaml") ctx=$CTX extra=[$EXTRA] arm=$ARM model=$MODEL basis=$(grep -c PLE_BASIS "$W/entry/submission.yaml")" || { say "entry FAILED"; exit 1; }
+git clone -q --depth 1 --single-branch -b experiment/full29-retrieval "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
+test "$(git -C "$W/h" rev-parse 'HEAD^{tree}')" = "$HARNESS_TREE" && EXTRA_ENV="$EXTRA" MIN_INTERVAL=24 bash "$W/h/dev/make_dev_entry.sh" "$W/entry" $MODEL pipeline >> "$L/setup.log" 2>&1 && sed -i "s/COMPACT_AT_TOKENS: .*/COMPACT_AT_TOKENS: \"$CTX\"/" "$W/entry/submission.yaml" && for x in $OFF; do sed -i "s/^  $x: .*/  $x: \"0\"/" "$W/entry/submission.yaml"; done && git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam ctx --allow-empty && say "entry ok readers=$(grep -c "PLE_READERS: \"1\"" "$W/entry/submission.yaml") ctx=$CTX extra=[$EXTRA] arm=$ARM model=$MODEL basis=$(grep -c PLE_BASIS "$W/entry/submission.yaml")" || { say "entry FAILED"; exit 1; }
 [ -n "${HF_TOKEN:-}" ] || say "secret HF_TOKEN missing"; [ -n "${NVIDIA_KEYS:-}" ] || say "secret NVIDIA_KEYS missing"
 if [ -z "${HF_TOKEN:-}" ] || [ -z "${NVIDIA_KEYS:-}" ]; then say "END no-secrets"; publish "no secrets"; exit 1; fi
 NVIDIA_KEYS=$(echo "$NVIDIA_KEYS" | tr -s ' \n\r;,' ',' | sed 's/^,//;s/,$//'); K1=$(echo "$NVIDIA_KEYS" | tr ',' '\n' | sed -n "$(( $(printf '%s' "$JOB" | cksum | cut -d' ' -f1) % $(echo "$NVIDIA_KEYS" | tr ',' '\n' | grep -c .) + 1 ))p")
@@ -74,6 +74,7 @@ say "joint telemetry offered=$offered solved_marker=$solved"
 python3 "$GITHUB_WORKSPACE/.github/devrun/metrics.py" "$W/out" "$rew" >> "$S" || say "metrics unavailable"
 grep -rahoE --include=verify-gated-engineer.txt 'specialists: mode=(numeric|geometry|compliance|optimize|general) offered=(none|electrical|structural|geotechnical|hydraulic|thermal|fire|bim)(,(electrical|structural|geotechnical|hydraulic|thermal|fire|bim))?' "$W/out" 2>/dev/null | sort -u | head -2 >> "$S" || true
 grep -rahoE --include=verify-gated-engineer.txt 'specialist: domain=(electrical|structural|geotechnical|hydraulic|thermal|fire|bim) result=(computed|invalid)' "$W/out" 2>/dev/null | sort | uniq -c >> "$S" || true
+grep -rahoE --include=verify-gated-engineer.txt 'retrieval: (auto=[0-9]+ records=[0-9]+ manual=[0-9]+|unavailable)' "$W/out" 2>/dev/null | tail -3 >> "$S" || true
 say "run rc=$rc min=$(( ($(date +%s)-t0)/60 )) reward=$rew 429s=$n429 disk-left=$(free /)G"
 kill "$BEAT" 2>/dev/null; wait "$BEAT" 2>/dev/null || true; rm -f "$W/local.env"; cd "$W"
 if ! tar cz --exclude='*.sock' --exclude='out/tasks/*/environment' out logs 2>/dev/null |

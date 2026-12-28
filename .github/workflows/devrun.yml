@@ -18,8 +18,8 @@ jobs:
       - name: Check experiment setup
         run: |
           bash -n .github/devrun/run_task.sh
-          test "$(grep -Ec '^[a-z0-9-]+@SPECIAL$' .github/devrun/tasks-panel.txt)" = 9
-          test "$(sort -u .github/devrun/tasks-panel.txt | wc -l)" = 9
+          test "$(grep -Ec '^[a-z0-9-]+@FULL29$' .github/devrun/tasks-panel.txt)" = 29
+          test "$(sort -u .github/devrun/tasks-panel.txt | wc -l)" = 29
       - id: t
         run: echo "tasks=$(grep -v '^#' .github/devrun/tasks-panel.txt | grep . | python3 -c 'import sys,json;print(json.dumps(sys.stdin.read().split()))')" >> "$GITHUB_OUTPUT"
   run:
@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 358
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 6
       matrix:
         task: ${{ fromJson(needs.plan.outputs.tasks) }}
     steps:
