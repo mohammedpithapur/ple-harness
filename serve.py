@@ -1166,6 +1166,12 @@ class Agent:
         and (only_tools is None or t["function"]["name"] in only_tools)
     ]
     self.only_tools = only_tools
+    self.domain_tools = {}
+    if only_tools is None and not read_only:
+      import specialists
+      for domain in getattr(session, "specialists", ()):
+        self.domain_tools["check_" + domain] = domain
+        self.tools.append(specialists.definition(tool, domain))
     self.memory = getattr(session, "engineering_memory", None) if only_tools is None else None
     if self.memory is not None:
       import engineering_memory
@@ -2091,6 +2097,17 @@ class Agent:
     Returns:
       The tool output or error string.
     """
+    if name in getattr(self, "domain_tools", {}):
+      import specialists
+      domain = self.domain_tools[name]
+      try:
+        result = specialists.run(domain, args)
+        status = "computed"
+      except (ValueError, TypeError, ArithmeticError) as exc:
+        status = "invalid"
+        result = "Invalid inputs: " + str(exc)[:120]
+      await self.session.log(f"specialist: domain={domain} result={status}")
+      return result
     if name in ("remember_engineering", "recall_engineering", "verify_engineering", "compute_engineering"):
       if getattr(self, "memory", None) is None or (self.read_only and name != "recall_engineering"):
         return "error: unavailable in this phase"

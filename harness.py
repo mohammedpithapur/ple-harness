@@ -45,6 +45,7 @@ import auto_memory
 import semantic_memory
 import evidence_repair
 import strategy_router
+import specialists
 import taskbridge
 import playbook
 
@@ -2687,6 +2688,9 @@ class Pipeline:
           user += f" Review {len(self.memory.links)} suggested links via recall_engineering(query='relations')."
       if self.paths:
         user += "\nFor engineering checks the declared output paths are " + json.dumps(self.paths)[:2000]
+    if name in ("work", "build") and not read_only and only_tools is None:
+      phase.specialists = getattr(self, "specialists", ())
+      user += specialists.guide(phase.specialists)
     bare = name == "work" and flag("PLE_PLAINSTART")  # the plain loop as is: no notes, hooks or watchdog
     solve = "" if bare else SOLVE_NOTE if flag("PLE_SOLVE") and PLEKIT and flag("PLE_KIT") and name.split(":")[0].rstrip("0123456789+") in (
         "package", "build", "fix", "gate-fix", "optimise") else ""
@@ -3119,12 +3123,16 @@ class Pipeline:
 
   async def choose_strategy(self):
     self.route = strategy_router.Route()
+    self.specialists = ()
     if not flag("PLE_ROUTER"):
       return
     members = [n for names in getattr(self, "includes", {}).values() for n in names]
     self.route = strategy_router.select(self.session.instruction, self.paths, members)
     if getattr(self, "review_feedback", None) is not None:
       self.review_feedback.relevance = self.route.relevant
+    self.specialists = specialists.select(self.route, self.session.instruction)
+    if os.environ.get("PLE_SPECIALISTS") == "1":
+      await self.log("specialists: mode=" + self.route.mode + " offered=" + (",".join(self.specialists) or "none"))
     enabled = sorted(k for k in self.route.features if self.feature(k))
     await self.log(self.route.report() + " enabled=" + (",".join(enabled) or "none"))
 

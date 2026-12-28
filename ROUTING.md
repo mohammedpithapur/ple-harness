@@ -33,3 +33,19 @@ timeouts, API limits and regressions per task. Keep missing rewards distinct in 
 Also report the competition-style mean with no-result tasks scored as zero. Avoid choosing
 a route by looking up a development task's best recorded reward. These are heuristic policies,
 not learned estimates of performance.
+
+## Specialist experiment
+
+With PLE_ROUTER=1 and PLE_SPECIALISTS=1, the thin builder receives up to two
+domain procedures and their matching check tools. Disable any profile with
+PLE_SPECIALIST_<UPPERCASE_DOMAIN>=0. The profiles share a builder, memory,
+budget and export gates. The code in specialists.py defines input units,
+assumptions and failure recovery. No separate model is launched per domain.
+Unsupported tasks keep the shared workflow. A model may skip an inapplicable
+tool. A computed result checks the supplied numbers only. It cannot establish
+source accuracy, code compliance or whether the delivered file is correct.
+
+Compare the nine rewards against the corresponding REPAIR runs. Record tool
+availability separately from validated calls. Router, preview, checks and
+request pacing changed together, so the comparison measures the combined
+configuration. A missing reward is not a zero.
