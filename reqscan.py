@@ -19,7 +19,7 @@ import sys
 
 MODAL = re.compile(r"\b(shall|must|required|requires?|is to be|are to be|not (?:to )?exceed|maximum|minimum|"
                    r"at least|no (?:more|less) than|not (?:more|less) than|limit(?:ed)?|in no case|prohibited|"
-                   r"permitted|allowable|design(?:ed)? for)\b", re.I)
+                   r"permitted|allowable|before|after|prior to|precedes?|depends on|no later than|only once|design(?:ed)? for)\b", re.I)
 NUMUNIT = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)?\s*(%|percent|mm|cm|m\b|in\b|inch(?:es)?|ft|feet|kv|v\b|volts?|a\b|amps?|"
                      r"kw|mw|kva|hp|psf|psi|ksi|kpa|mpa|kn|kips?|lbs?|plf|klf|mph|m/s|°[cf]|deg|hz|db|years?|hours?|"
                      r"min(?:utes)?|ohm|kg|t\b|tons?|gpm|cfm|l/s|w/m|k·m/w|k-m/w)", re.I)

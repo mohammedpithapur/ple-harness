@@ -2695,6 +2695,16 @@ class Pipeline:
       phase.specialists = getattr(self, "specialists", ())
       user += specialists.guide(phase.specialists)
       user += await self.retrieve_context("build")
+      if os.environ.get("PLE_ENFORCE")=="1" and getattr(self,"memory",None) is not None:
+        user += """
+Before finalizing, map governing requirements to exact submitted files. Bind applicable checks with
+remember_engineering, citing source IDs in depends. For schedules check prerequisite finish <= successor
+start per system (before), shared capacity across overlapping intervals (capacity), complete item sets
+(covers), and per-row limits (all>= or all<=). Inspect actual headers and units first. For example
+a before check has column=activity, item=wash, target=inspect, start=start_min, end=end_min, key=zone.
+For other formats independently replay equivalent checks in scratch code on the reopened output.
+Run verify_engineering. Check exclusions and missing cases manually. Never add unrequested outputs."""
+
     bare = name == "work" and flag("PLE_PLAINSTART")  # the plain loop as is: no notes, hooks or watchdog
     solve = "" if bare else SOLVE_NOTE if flag("PLE_SOLVE") and PLEKIT and flag("PLE_KIT") and name.split(":")[0].rstrip("0123456789+") in (
         "package", "build", "fix", "gate-fix", "optimise") else ""
@@ -3230,6 +3240,8 @@ print("INVENTORY_OK")
     graph.bind_literals(self.paths)
     if getattr(self, "review_feedback", None) is not None:
       evidence_repair.bind_explicit(graph, self.paths)
+      if os.environ.get("PLE_ENFORCE")=="1":
+        evidence_repair.bind_table_rules(graph, self.paths)
     if not available:
       graph.scan_note = "brief only; document scan unavailable"
     await self.log(f"inventory: {graph.scan_note}, candidates={len(graph.candidates)}")
@@ -3301,6 +3313,20 @@ print("INVENTORY_OK")
       if feedback is not None:
         feedback.observe(graph)
         await self.log(feedback.metrics())
+        if os.environ.get("PLE_ENFORCE")=="1":
+          checks = [node for node in graph.nodes.values() if node.get("check") and
+                    node["check"]["op"] in ("all>=","all<=","before","capacity","covers")]
+          await self.log(f"tablechecks: total={len(checks)} passed={sum(x['state']=='PASS' for x in checks)} "
+                         f"failed={sum(x['state']=='FAIL' for x in checks)}")
+          ids = evidence_repair.uncovered(graph,bound)
+          if ids and not getattr(self,"coverage_warned",False):
+            hints = {k:h for k in ids if (h:=evidence_repair.binding_hint(graph.nodes[k]["text"]))}
+            if hints:
+              extra.append("[CHECK] Tentative field mappings from untrusted excerpts. Verify file, "
+                           "scope and headers before binding. " + json.dumps(hints)[:1100])
+            extra.append("[CHECK] Review unbound candidates via recall_engineering by ID: " +
+                         ", ".join(ids) + ". Check original scope and units. Bind applicable rules to "
+                         "the exported files or test independently. Do not assume every hit applies.")
       elif (gaps or graph.conflicts) and not getattr(self, "_inventory_reviewed", False):
         extra = [f"[CHECK] Review {len(gaps)} unbound candidates and {len(graph.conflicts)} "
                  "uncertain sources with recall_engineering queries gaps and conflicts. "
@@ -4150,9 +4176,25 @@ a requirement silently. Check every other constraint separately and recompute to
     rounds = THIN_GATE_MAX if flag("PLE_GATEMORE") or flag("PLE_SHAPE") else THIN_GATE_ROUNDS
     if not flag("PLE_THINGATE"):  # r11: the end gate added nothing on top of the plain loop; test checkers alone
       rounds = 0
+    checkpoint = None
+    enforce = os.environ.get("PLE_ENFORCE")=="1" and getattr(self,"memory",None) is not None
     for n in range(rounds):
       vague = await self.fix_citations()
       problems = await self.gate() + vague
+      if enforce:
+        states = evidence_repair.verdicts(self.memory)
+        serious = set(x for x in problems if x.startswith(("[FORMAT]","[MISSING]","[HARD]")))
+        if checkpoint and self.left()>FINAL_SEC+360:
+          old, prior, summary, size = checkpoint
+          if (prior <= serious and evidence_repair.worse(old,states)
+              and 0 < await self.deliverable_bytes() <= size):
+            await self.restore("verified")
+            self.summary = summary
+            await self.sync_archives()
+            await self.verify_memory()
+            await self.log("checkpoint: replayed after regression")
+            break
+        checkpoint = None
       await self.log(f"thin gate {n + 1}: {len(problems)} defect(s): {problems[:6]}")
       if not problems or self.left() < MIN_ROUND_SEC / 2:
         break
@@ -4161,6 +4203,17 @@ a requirement silently. Check every other constraint separately and recompute to
       if not gate_progress(n, before, problems):
         await self.log("thin gate: no change since the last round, stopping")
         break
+      if enforce:
+        self.coverage_warned = True
+        if ("PASS" in states.values() and self.paths and n+1<rounds and self.left()>FINAL_SEC+900
+            and not any(x.startswith(("[MISSING]","[FORMAT]")) for x in serious)):
+          size = await self.deliverable_bytes()
+          if 0<size<=128*1024*1024:
+            try:
+              if await self.snapshot("verified"):
+                checkpoint = states, serious, self.summary, size
+            except Exception:
+              await self.log("checkpoint: unavailable")
       before = problems
       resumed = await self.resume_in_context(
           "work-gate", n, thin_gate_message(problems, last, claim), self.end - FINAL_SEC)

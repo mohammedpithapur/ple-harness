@@ -24,7 +24,7 @@ def definitions(tool, readonly):
     if readonly:
         return defs
     check = {"type": "object", "properties": {k: string for k in
-             ("file", "op", "target", "key", "item", "column", "where", "unit_column")},
+             ("file", "op", "target", "key", "item", "column", "where", "unit_column", "start", "end")},
              "required": ["file", "op", "target"]}
     record = {"type": "object", "properties": {
         "id": string, "kind": {"type": "string", "enum": list(KINDS)}, "text": string,
@@ -36,6 +36,11 @@ def definitions(tool, readonly):
         "file=declared output path (append ::member for ZIP), target=literal string. For numeric "
         "< <= == >= > give unit on record and CSV/TSV key,item,column and optional unit_column, "
         "JSON where=/pointer, or XLSX where=Sheet!B2. For .txt/.md use contains or excludes. "
+        "CSV/TSV whole-table checks: column is required. all>= or all<= checks every value against target "
+        "in the specified unit. covers expects target as JSON array string of required IDs. before checks "
+        "column activity item finishes by target activity start. capacity sums column demand during "
+        "[start,end) against target. For before/capacity specify start,end numeric column names in a "
+        "common clock, optional key groups independent schedules. Check units and scope before binding. "
         "Omit check if unverifiable. Never invent evidence. Replace a stale record after recalculation.",
         ["records"], records={"type":"array","items":record}))
     defs.append(tool("verify_engineering", "Replay current requirement checks on submitted files. "
@@ -79,13 +84,24 @@ class Graph:
             if "check" in r:
                 c = r["check"]
                 if node["kind"]!="requirement" or not isinstance(c,dict) or set(c)-{
-                    "file","op","target","key","item","column","where","unit_column"}:
+                    "file","op","target","key","item","column","where","unit_column","start","end"}:
                     raise ValueError("invalid requirement check")
                 c = {a:clean(b,300) for a,b in c.items()}
                 if not all(a in c for a in ("file","op","target")) or c["op"] not in (
-                    "<","<=","==",">=",">","contains","excludes"):
+                    "<","<=","==",">=",">","contains","excludes","before","covers","all>=","all<=","capacity"):
                     raise ValueError("expected file, op and target")
-                if c["op"] not in ("contains","excludes") and not node["unit"]:
+                if c["op"] in ("before","covers","all>=","all<=","capacity"):
+                    fields = {"file","op","target","column"}
+                    if c["op"] in ("before","capacity"):
+                        fields.update(("start","end"))
+                    if c["op"]=="before":
+                        fields.add("item")
+                    optional = {"key"} if c["op"] in ("before","capacity") else set()
+                    if c["op"] in ("all>=","all<=","capacity"):
+                        optional.add("unit_column")
+                    if not fields<=set(c)<=fields|optional:
+                        raise ValueError("check table fields and scope")
+                if c["op"] not in ("contains","excludes","covers") and not node["unit"]:
                     raise ValueError("numeric check needs a unit (use 1 for dimensionless)")
                 node["check"] = c
             old = nodes.get(k,{})

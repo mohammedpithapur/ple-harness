@@ -27,6 +27,7 @@ class Retrieval:
         queries = [TERMS[d] for d in domains if d in TERMS]
         if stage != "build":
             queries.insert(0, "open")
+        queries.insert(0,"before after prior precedes sequencing depends concurrent simultaneous")
         queries.append("required shall limit maximum minimum acceptance")
         if hasattr(graph, "candidates"):
             queries.append("gaps")

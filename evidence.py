@@ -1,6 +1,6 @@
 """Read bounded observations inside the task container. No model-supplied code."""
 import csv
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from io import BytesIO, StringIO
 import json
 import operator
@@ -40,10 +40,104 @@ def read_file(path):
     return Path(member or root).suffix.lower(), data
 
 
+def table_check(c, unit, ext, data):
+    """Replay scoped checks on a delivered table. Numeric schedules use one common clock."""
+    if ext not in (".csv", ".tsv"):
+        raise ValueError("unsupported binding")
+    reader = csv.reader(StringIO(data.decode("utf-8-sig")),
+                        delimiter="," if ext==".csv" else "\t", strict=True)
+    headers = next(reader)
+    if not all(headers) or len(set(headers))!=len(headers):
+        raise ValueError("ambiguous header")
+    op, target = c["op"], c["target"]
+    col = headers.index(c["column"])
+    group = headers.index(c["key"]) if "key" in c else None
+    def scalar(value):
+        value = value.strip()
+        if len(value)>48 or not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)",value):
+            raise ValueError("expected a bounded decimal")
+        return Decimal(value)
+    if op in ("before","capacity"):
+        start,end = headers.index(c["start"]),headers.index(c["end"])
+        if start==end:
+            raise ValueError("ambiguous clock")
+    seen, windows, events = set(), {}, {}
+    count = failed = 0
+    for row in reader:
+        if not row:
+            continue
+        count += 1
+        if len(row)!=len(headers) or count>50000:
+            raise ValueError("irregular row")
+        key = row[group].strip() if group is not None else "*"
+        if not key:
+            raise ValueError("missing group")
+        val = row[col].strip()
+        if op=="covers":
+            if not val:
+                raise ValueError("missing identifier")
+            seen.add(val)
+        elif op in ("all>=","all<="):
+            actual = scalar(val)
+            if "unit_column" in c:
+                src = row[headers.index(c["unit_column"])].strip()
+                if src!=unit:
+                    actual = convert_amount(number(val),src,unit)
+            failed += not OPS[op[3:]](actual,scalar(target))
+        else:
+            lo,hi = scalar(row[start]),scalar(row[end])
+            if hi<lo:
+                raise ValueError("reversed interval")
+            if op=="before":
+                if not val or c["item"]==target:
+                    raise ValueError("ambiguous activity")
+                pair = windows.setdefault(key,[None,None])
+                if val==c["item"]:
+                    pair[0] = hi if pair[0] is None else max(pair[0],hi)
+                if val==target:
+                    pair[1] = lo if pair[1] is None else min(pair[1],lo)
+            elif op=="capacity":
+                demand = scalar(val)
+                if demand<0 or hi==lo:
+                    raise ValueError("invalid resource interval")
+                if "unit_column" in c and row[headers.index(c["unit_column"])].strip()!=unit:
+                    raise ValueError("unit mismatch")
+                changes = events.setdefault(key,{})
+                for t,delta in ((lo,demand),(hi,-demand)):
+                    changes[t] = changes.get(t,0)+delta
+    if not count:
+        raise ValueError("empty table")
+    if op=="before":
+        for finish,begin in windows.values():
+            if finish is None or begin is None:
+                raise ValueError("missing activity")
+            failed += finish>begin
+        return not failed, f"{failed} of {len(windows)} groups violate finish-to-start"
+    if op=="capacity":
+        peak = Decimal(0)
+        for changes in events.values():
+            usage = Decimal(0)
+            for t in sorted(changes):
+                usage += changes[t]
+                peak = max(peak,usage)
+        return peak<=scalar(target), f"peak use {peak} vs {target} {unit}"
+    if op=="covers":
+        expected = json.loads(target)
+        if not isinstance(expected,list) or not expected or not all(isinstance(x,str) and x.strip()==x and x for x in expected):
+            raise ValueError("expected a list of exact IDs")
+        missing = set(expected)-seen
+        return not missing, f"{len(missing)} expected IDs missing"
+    return not failed, f"{failed} of {count} rows violate limit"
+
+
 def observe(c, unit):
     ext, data = read_file(c["file"])
     observed_unit = unit
     op, target = c["op"], c["target"]
+    if op in ("before","capacity","covers","all>=","all<="):
+        with localcontext() as ctx:
+            ctx.prec = 110
+            return table_check(c, unit, ext, data)
     if ext in (".txt", ".md") and op in ("contains", "excludes"):
         body = data.decode("utf-8-sig")
         if not body.strip():

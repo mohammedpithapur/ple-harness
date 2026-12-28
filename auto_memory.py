@@ -17,7 +17,7 @@ of full coverage. Check omissions and exceptions. Do not copy candidates into th
 REVISION = re.compile(r"(?i)(?:^|[ _.\-])rev(?:ision)?[ _.\-]*([a-z0-9]+)(?=$|[ _.\-])")
 ASSIGN = re.compile(r"(?<![\w.])([A-Za-z][A-Za-z_0-9]{0,30})\s*=\s*(-?\d+(?:\.\d+)?)(?![\w.,]\d)")
 WORDS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-MANDATE = re.compile(r"\b(?:shall|must|required|prohibited|not to exceed|at least|maximum|minimum)\b|[≤≥]|[<>]=", re.I)
+MANDATE = re.compile(r"\b(?:before|after|prior to|precedes?|depends on|no later than|only once|shall|must|required|prohibited|not to exceed|at least|maximum|minimum)\b|[≤≥]|[<>]=", re.I)
 
 
 def revisions(docs):

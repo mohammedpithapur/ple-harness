@@ -169,3 +169,87 @@ class Review:
                    "verify_engineering. Preserve correct work and skip uncertain matches. No broad rescan.\n"
                    + json.dumps(rows,ensure_ascii=False))
         return message,keys
+
+
+ALL_LIMIT = re.compile(
+    r"In ([\w./-]+\.(?:csv|tsv)),? (?:each|every) row(?:'s|,)? ([\w.-]+) "
+    r"(?:shall|must) (be at least|not exceed|be at most) (-?\d+(?:\.\d+)?) ([\w%Ω²³*/^]+)\.?",re.I)
+ORDER = re.compile(
+    r"In ([\w./-]+\.(?:csv|tsv)),? (?:for each ([\w.-]+),? )?"
+    r"complete ([\w.-]+) before ([\w.-]+)\.?",re.I)
+
+
+def bind_table_rules(graph, paths):
+    """Only full, file-scoped clauses. Missing conventional headers yield UNKNOWN."""
+    proposed = {}
+    for key in sorted(graph.candidates-graph.conflicts):
+        node = graph.nodes[key]
+        text = node["text"]
+        m = ALL_LIMIT.fullmatch(text) or ORDER.fullmatch(text.rstrip("."))
+        if not m or CONDITIONAL.search(text):
+            continue
+        matches = [p for p in paths if p==m[1] or PurePosixPath(p).name==m[1]]
+        if len(matches)!=1 or len(matches[0])>300:
+            continue
+        if m.re is ALL_LIMIT:
+            unit=m[5]
+            try:
+                number(m[4])
+                unit_spec(unit)
+            except ValueError:
+                continue
+            check=dict(file=matches[0],op="all"+OPS[m[3].lower()],column=m[2],
+                       unit_column="unit",target=m[4])
+            signature=(matches[0],m[2])
+        else:
+            if m[3]==m[4]:
+                continue
+            unit="1"
+            check=dict(file=matches[0],op="before",column="activity",start="start",
+                       end="end",item=m[3],target=m[4])
+            if m[2]:
+                check["key"]=m[2]
+            signature=(matches[0],m[2],tuple(sorted((m[3],m[4]))))
+        proposed.setdefault(signature,[]).append(dict(id="table."+key,kind="requirement",
+            text=text,source=node["source"],unit=unit,depends=[key],check=check))
+    for rows in list(proposed.values())[:24]:
+        if len(rows)==1:
+            try:
+                Graph.put(graph,rows)
+            except ValueError:
+                continue
+
+
+def uncovered(graph, bound):
+    """Return IDs only. Scope is decided by the builder against the original source."""
+    ids = graph.candidates - bound - graph.conflicts
+    def priority(k):
+        t=graph.nodes[k]["text"]
+        return (0 if re.search(r"\b(before|after|prior to|depends on|simultaneous)\b",t,re.I)
+                else 1 if re.search(r"\d",t) else 2,k)
+    return sorted(ids,key=priority)[:6]
+
+
+def verdicts(graph):
+    return {signature(n):n["state"] for n in graph.nodes.values() if n.get("check")}
+
+
+def worse(previous, current):
+    # Only reverse a strict loss under the same rules, with no gains.
+    return (previous.keys()==current.keys()
+            and all(previous[k]==state or (previous[k]=="PASS" and state=="FAIL")
+                    for k,state in current.items())
+            and previous!=current)
+
+
+def binding_hint(text):
+    """Propose fields, never assume an output path or mark unscoped evidence checked."""
+    m = re.fullmatch(r"Each (\w+) (?:must|shall) (?:achieve|have|maintain) (?:an? )?"
+                     r"([\w ]+?) of (at least|at most) (-?\d+(?:\.\d+)?) ([\w%Ω²³*/^]+)\.?",text,re.I)
+    if m:
+        return dict(scope=m[1],column=m[2].replace(" ","_"),
+                    op="all>=" if m[3].lower()=="at least" else "all<=",target=m[4],unit=m[5])
+    m = re.fullmatch(r"Complete ([\w -]+?) before ([\w -]+?) for each (\w+)\.?",text,re.I)
+    if m:
+        return dict(op="before",item=m[1],target=m[2],key=m[3])
+    return None
