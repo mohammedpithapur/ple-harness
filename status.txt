@@ -1,0 +1,36 @@
+2026-12-28T02:33:33Z start disk before: / 85G
+2026-12-28T02:38:16Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-28T02:38:18Z harbor ok
+2026-12-28T02:38:19Z kit ok
+2026-12-28T02:38:20Z entry ok readers=1 ctx=200000 extra=[PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=SPECIAL model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-28T02:38:20Z dataset access http=200
+2026-12-28T02:38:20Z distinct configured keys=4
+2026-12-28T03:23:22Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-28T04:08:24Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-28T04:53:25Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-28T05:38:27Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+registrar: 140 row
+draft: reminder at 35 %, missing 1
+work: done
+early gate: 0 urgent of 2
+look 1: start, tables, 43 min
+work-look+1: done
+look 2: start, tables, 68 min
+work-look+2: done
+citations: 0 file
+thin gate 1: 2 defect
+thin gate 2: 1 defect
+thin gate 3: 1 defect
+thin gate 4: 1 defect
+2026-12-28T06:20:36Z memory cuts=4 rewrites=2
+inventory: candidates=163 linked=0 bound=0 passing=0 conflicts=24
+inventory: candidates=163 linked=0 bound=0 passing=0 conflicts=24
+memory: nodes=327 queries=0 checked=0 pending=0
+memory: nodes=327 queries=0 checked=0 pending=0
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+2026-12-28T06:20:36Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "recall_hard": 1.0, "register_precision": 1.0, "register_recall_hard": 1.0, "valid": 1.0}
+specialists: mode=geometry offered=electrical,bim
+2026-12-28T06:20:37Z run rc=0 min=222 reward=0.301299 429s=0 disk-left=120G
+2026-12-28T06:20:37Z END done, encrypted 2M
