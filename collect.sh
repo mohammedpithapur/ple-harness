@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-run=52241192035
-src=b6bae0676df6a7e8ae54246e576ed536a74a30dd
+run=52246187408
+src=ac558499e7c371be17c262c75e5b27f0c2e3e49a
 [[ "$GITHUB_REPOSITORY" == mohammedpithapur/ple-harness ]]
 api="repos/$GITHUB_REPOSITORY"
 [[ "$(gh api "$api/actions/runs/$run" --jq '[.head_sha,.status,.run_attempt]|map(tostring)|join(" ")')" == "$src completed 1" ]]
@@ -39,6 +39,6 @@ while IFS=@ read -r task arm; do
   printf '%s,%s,%s,%s\n' "$task" "$sha" "$count" "$ok" >> archive/index.csv
 done < tasks.txt
 git add archive
-commit=$(git -c user.name=archive -c user.email=archive@local commit-tree "$(git write-tree)" "${parents[@]}" -m "Keep run 23 encrypted exports and Actions logs")
-git push --quiet origin "$commit:refs/heads/archive/saved-52241192035"
+commit=$(git -c user.name=archive -c user.email=archive@local commit-tree "$(git write-tree)" "${parents[@]}" -m "Keep run 24 encrypted exports and Actions logs")
+git push --quiet origin "$commit:refs/heads/archive/saved-52246187408"
 echo "Archived Actions logs. Missing or incomplete task exports: $missing."
