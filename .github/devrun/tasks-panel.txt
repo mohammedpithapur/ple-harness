@@ -1,8 +1,9 @@
-frame-extension-method@REPAIR
-cooling-water-flush-plan@REPAIR
-emergency-spillway-check@REPAIR
-heat-rejection-life-cycle-cost@REPAIR
-footing-settlement-verification@REPAIR
-fire-test-validation-memo@REPAIR
-data-hall-device-takeoff@REPAIR
-solar-witness-test-package@REPAIR
+lv-cable-sizing@SPECIAL
+frame-extension-method@SPECIAL
+cooling-water-flush-plan@SPECIAL
+emergency-spillway-check@SPECIAL
+heat-rejection-life-cycle-cost@SPECIAL
+footing-settlement-verification@SPECIAL
+fire-test-validation-memo@SPECIAL
+data-hall-device-takeoff@SPECIAL
+solar-witness-test-package@SPECIAL
