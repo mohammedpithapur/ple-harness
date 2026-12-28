@@ -112,3 +112,40 @@ def test_disputed_revision():
     bind_explicit(g,["results.csv"])
     assert not g.coverage()[1]
     assert not Review().shortlist(g,[])
+
+
+def test_preview_separate_from_tool_queries_and_repair(monkeypatch):
+    p = pipeline(monkeypatch,[RULE])
+    review = p.review_feedback
+    assert RULE in review.preview(p.memory, ["results.csv"])
+    assert not review.preview(p.memory, ["results.csv"])
+    assert p.memory.queries == review.sent == 0
+    assert "preview=1" in review.metrics()
+    assert review.note(p.memory, ["results.csv"])[1]
+
+
+def test_unknown_then_resolve(monkeypatch,tmp_path):
+    p = pipeline(monkeypatch,[RULE])
+    file = tmp_path/"results.csv"
+    p.paths = [str(file)]
+    bind_explicit(p.memory,p.paths)
+    file.write_text("id,pressure,unit\nP2,1300,kPa")
+    asyncio.run(p.verify_memory())
+    review = p.review_feedback
+    row = review.shortlist(p.memory,p.paths)[0]
+    assert row["status"] == "UNKNOWN" and row["reason"] == "row"
+    assert review.reasons == {"row":1}
+    assert "P2" not in review.metrics()
+    file.write_text("id,pressure,unit\nP1,11,bar")
+    asyncio.run(p.verify_memory())
+    assert review.compared == 1 and review.fixed == 0 and not review.reasons
+
+
+def test_unknown_detail_private(monkeypatch):
+    p = pipeline(monkeypatch,[RULE])
+    bind_explicit(p.memory,["results.csv"])
+    p.memory.nodes["bound.src.001"]["evidence"] = "private arbitrary detail"
+    review = p.review_feedback
+    review.observe(p.memory)
+    assert review.reasons == {"other":1}
+    assert "private" not in review.metrics()

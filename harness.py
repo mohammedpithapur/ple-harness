@@ -2680,6 +2680,9 @@ class Pipeline:
       phase.verify_engineering = self.verify_memory
       if isinstance(self.memory, auto_memory.Inventory):
         user += auto_memory.GUIDE + self.memory.summary()
+        feedback = getattr(self, "review_feedback", None)
+        if feedback is not None and name in ("work", "build"):
+          user += feedback.preview(self.memory, self.paths)
         if getattr(self.memory, "links", None):
           user += f" Review {len(self.memory.links)} suggested links via recall_engineering(query='relations')."
       if self.paths:
