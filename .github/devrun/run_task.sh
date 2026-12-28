@@ -5,15 +5,15 @@ set -u
 set -o pipefail
 umask 077
 [[ "${GITHUB_ACTIONS:-}/${PLE_RUNNER_KIND:-}" == true/github-hosted ]] || exit 2
-HARNESS_TREE=cef16ad5597fe43727cd9b6359356602963190a5
+HARNESS_TREE=f19d2751026709697f455bb44692fe7052d8e730
 MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 JOB=$TASK
-[[ "$JOB" =~ ^[a-z0-9-]+@FULL29$ ]] || exit 2
+[[ "$JOB" =~ ^[a-z0-9-]+@CONTROL$ ]] || exit 2
 ARM=${TASK##*@}
 TASK=${TASK%@*}
 CTX=200000
 OFF=""
-EXTRA="PLE_BUDGET_SEC=16800 PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0"
+EXTRA="PLE_CONTROLLER=1 PLE_BUDGET_SEC=16800 PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0"
 KIT_SHA=5cf736f
 W=$HOME/work; L=$W/logs; mkdir -p "$L" "$W/up"; S=$W/status.txt; : > "$S"
 CERT=$PWD/.github/devrun/cert-v2.pem
@@ -43,11 +43,11 @@ say "disk after cleanup: / $(free /)G, docker $(sudo df -BG --output=avail /var/
 curl -LsSf https://astral.sh/uv/install.sh 2>/dev/null | sh >> "$L/setup.log" 2>&1; export PATH=$HOME/.local/bin:$PATH
 uv tool install harbor==0.20.0 --with websockets >> "$L/setup.log" 2>&1 && say "harbor ok" || { say "harbor FAILED"; exit 1; }
 git clone -q https://github.com/google-research/ple "$W/ple" && git -C "$W/ple" checkout -q $KIT_SHA && (cd "$W/ple" && uv sync -q >> "$L/setup.log" 2>&1) && say "kit ok" || { say "kit FAILED"; exit 1; }
-git clone -q --depth 1 --single-branch -b experiment/full29-enforcement "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
+git clone -q --depth 1 --single-branch -b experiment/controller29 "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
 test "$(git -C "$W/h" rev-parse 'HEAD^{tree}')" = "$HARNESS_TREE" && EXTRA_ENV="$EXTRA" MIN_INTERVAL=24 bash "$W/h/dev/make_dev_entry.sh" "$W/entry" $MODEL pipeline >> "$L/setup.log" 2>&1 && sed -i "s/COMPACT_AT_TOKENS: .*/COMPACT_AT_TOKENS: \"$CTX\"/" "$W/entry/submission.yaml" && for x in $OFF; do sed -i "s/^  $x: .*/  $x: \"0\"/" "$W/entry/submission.yaml"; done && git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam ctx --allow-empty && say "entry ok readers=$(grep -c "PLE_READERS: \"1\"" "$W/entry/submission.yaml") ctx=$CTX extra=[$EXTRA] arm=$ARM model=$MODEL basis=$(grep -c PLE_BASIS "$W/entry/submission.yaml")" || { say "entry FAILED"; exit 1; }
 [ -n "${HF_TOKEN:-}" ] || say "secret HF_TOKEN missing"; [ -n "${NVIDIA_KEYS:-}" ] || say "secret NVIDIA_KEYS missing"
 if [ -z "${HF_TOKEN:-}" ] || [ -z "${NVIDIA_KEYS:-}" ]; then say "END no-secrets"; publish "no secrets"; exit 1; fi
-NVIDIA_KEYS=$(echo "$NVIDIA_KEYS" | tr -s ' \n\r;,' ',' | sed 's/^,//;s/,$//'); K1=$(echo "$NVIDIA_KEYS" | tr ',' '\n' | sed -n "$(( $(printf '%s' "$JOB" | cksum | cut -d' ' -f1) % $(echo "$NVIDIA_KEYS" | tr ',' '\n' | grep -c .) + 1 ))p")
+NVIDIA_KEYS=$(echo "$NVIDIA_KEYS" | tr -s ' \n\r;,' ',' | sed 's/^,//;s/,$//'); K1=$(echo "$NVIDIA_KEYS" | tr ',' '\n' | sed -n "$(( JOB_INDEX % $(echo "$NVIDIA_KEYS" | tr ',' '\n' | grep -c .) + 1 ))p")
 ( umask 077; printf 'MODEL_API_KEY=%s\nJUDGE_API_KEY=%s\nJUDGE_BASE_URL=https://integrate.api.nvidia.com/v1\nJUDGE_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b\nHF_TOKEN=%s\n' "$NVIDIA_KEYS" "$K1" "$HF_TOKEN" > "$W/local.env" )
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $HF_TOKEN" -L https://huggingface.co/datasets/google/physical-engineerings-last-exam/resolve/main/README.md); say "dataset access http=$code"
 key() { curl -s -m 90 -o /dev/null -w '%{http_code}' https://integrate.api.nvidia.com/v1/chat/completions -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d '{"model":"'$MODEL'","messages":[{"role":"user","content":"ok"}],"max_tokens":5}'; }
@@ -57,7 +57,7 @@ say "distinct configured keys=$key_count"
 publish started || exit 1
 for i in 1 2 3 4 5; do c=$(key "$K1"); [ "$c" = 200 ] && break; [ $i = 5 ] && { say "END model-refused http=$c"; publish refused; exit 1; }; sleep 420; done
 cd "$W/ple"; t0=$(date +%s)
-( while sleep 2700; do say "alive min=$(( ($(date +%s)-t0)/60 )) mem-free=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)G disk=$(free /)G turns=$(find "$W/out" "$W/ple" -name verify-gated-engineer.txt -newermt @$t0 -exec cat {} + 2>/dev/null | wc -l) containers=$(docker ps -q | wc -l)"; publish alive; done ) & BEAT=$!
+( while sleep 2700; do say "alive min=$(( ($(date +%s)-t0)/60 )) mem-free=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)G disk=$(free /)G log_lines=$(find "$W/out" "$W/ple" -name verify-gated-engineer.txt -newermt @$t0 -exec cat {} + 2>/dev/null | wc -l) containers=$(docker ps -q | wc -l)"; publish alive; done ) & BEAT=$!
 timeout -s INT -k 180 332m uv run python eval/run.py "$W/entry" --env-file "$W/local.env" --trials 1 --attempts 2 --out "$W/out" --tasks "$TASK" > "$L/run.log" 2>&1; rc=$?
 n429=$(find "$W/out" -name verify-gated-engineer.txt -exec cat {} + 2>/dev/null | grep -acE "rate limited \(429\)|Error code: 429")
 rew=$(python3 -c "import json;print(json.load(open('$W/out/artifacts/manifest.json'))['tasks']['$TASK'].get('reward'))" 2>/dev/null || echo none)
@@ -71,7 +71,10 @@ solved=no-record
 if grep -raFq --include=verify-gated-engineer.txt 'joint: solver offered' "$W/out"; then offered=yes; fi
 if grep -raEq --include='*.json' --include='*.jsonl' --include='*.txt' --include='*.log' 'JOINT solved groups=[0-9]+ bounds=[0-9]+ transitions=[0-9]+' "$W/out" "$L"; then solved=yes; fi
 say "joint telemetry offered=$offered solved_marker=$solved"
-python3 "$GITHUB_WORKSPACE/.github/devrun/metrics.py" "$W/out" "$rew" >> "$S" || say "metrics unavailable"
+if [[ "$rew" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+  python3 "$GITHUB_WORKSPACE/.github/devrun/metrics.py" "$W/out" "$rew" >> "$S" || say "metrics unavailable"
+fi
+grep -rahoE --include=verify-gated-engineer.txt 'controller: candidates=[0-9]+ mapped=[0-9]+ computed=[0-9]+ bound=[0-9]+ passing=[0-9]+ reviews=[0-9]+|supplement: domain=(balance|fault|life_cycle) result=computed' "$W/out" 2>/dev/null | tail -8 >> "$S" || true
 grep -rahoE --include=verify-gated-engineer.txt 'specialists: mode=(numeric|geometry|compliance|optimize|general) offered=(none|electrical|structural|geotechnical|hydraulic|thermal|fire|bim)(,(electrical|structural|geotechnical|hydraulic|thermal|fire|bim))?' "$W/out" 2>/dev/null | sort -u | head -2 >> "$S" || true
 grep -rahoE --include=verify-gated-engineer.txt 'specialist: domain=(electrical|structural|geotechnical|hydraulic|thermal|fire|bim) result=(computed|invalid)' "$W/out" 2>/dev/null | sort | uniq -c >> "$S" || true
 grep -rahoE --include=verify-gated-engineer.txt 'retrieval: (auto=[0-9]+ records=[0-9]+ manual=[0-9]+|unavailable)' "$W/out" 2>/dev/null | tail -3 >> "$S" || true
