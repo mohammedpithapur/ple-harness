@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check experiment setup
         run: |
+          python3 .github/devrun/test_key_queue.py
           bash -n .github/devrun/run_task.sh
           test "$(grep -Ec '^[a-z0-9-]+@FULL29$' .github/devrun/tasks-panel.txt)" = 29
           test "$(sort -u .github/devrun/tasks-panel.txt | wc -l)" = 29
@@ -28,6 +29,7 @@ jobs:
           tasks=$(python3 .github/devrun/key_queue.py plan .github/devrun/tasks-panel.txt)
           echo "tasks=$tasks" >> "$GITHUB_OUTPUT"
   run:
+    name: run (${{ matrix.task }})
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 358
