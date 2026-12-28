@@ -7,13 +7,14 @@ install: >-
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/harness.py
 env:
+  PLE_RETRIEVE: "1"
   PLE_SPECIALISTS: "1"
   PLE_ROUTER: "1"
   PLE_MEMORY: "1"
   PLE_AUTO_MEMORY: "1"
   PLE_SEMANTIC: "1"
   PLE_REPAIR: "1"
-  # The configuration used for artifacts/ on the dev tasks. The working budget is 4 h 40 min of the 6 h limit.
+  # Follow the evaluator deadline. Hosted development jobs override the budget for grading and export.
   PLE_THIN: "1"
   PLE_PLAINSTART: "1"
   PLE_REGFLOOD: "0"
@@ -24,5 +25,4 @@ env:
   PLE_REGISTRAR: "1"
   PLE_DELIVER: "1"
   PLE_READERS: "1"
-  PLE_BUDGET_SEC: "16800"
   COMPACT_AT_TOKENS: "200000"

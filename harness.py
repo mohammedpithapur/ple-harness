@@ -46,6 +46,7 @@ import semantic_memory
 import evidence_repair
 import strategy_router
 import specialists
+import retrieval
 import taskbridge
 import playbook
 
@@ -2646,6 +2647,8 @@ class Pipeline:
           " Do not survey again: you already know the files. Finish the missing"
           " parts, then end with the output this step requires."
       )
+      if name in ("work-look", "work-gate"):
+        note += await self.retrieve_context("review")
       answer = await agent.resume(message + note)
       if keys and (answer or "").strip():
         feedback.delivered.update(keys)
@@ -2691,6 +2694,7 @@ class Pipeline:
     if name in ("work", "build") and not read_only and only_tools is None:
       phase.specialists = getattr(self, "specialists", ())
       user += specialists.guide(phase.specialists)
+      user += await self.retrieve_context("build")
     bare = name == "work" and flag("PLE_PLAINSTART")  # the plain loop as is: no notes, hooks or watchdog
     solve = "" if bare else SOLVE_NOTE if flag("PLE_SOLVE") and PLEKIT and flag("PLE_KIT") and name.split(":")[0].rstrip("0123456789+") in (
         "package", "build", "fix", "gate-fix", "optimise") else ""
@@ -3120,6 +3124,21 @@ class Pipeline:
     if key in os.environ:
       return flag(key)
     return key in getattr(self, "route", strategy_router.Route()).features or flag(key)
+
+  async def retrieve_context(self, stage):
+    graph = getattr(self, "memory", None)
+    if graph is None or os.environ.get("PLE_RETRIEVE") != "1":
+      return ""
+    if not hasattr(self, "retriever"):
+      self.retriever = retrieval.Retrieval()
+    r = self.retriever
+    try:
+      note = r.context(graph, getattr(self, "specialists", ()), stage)
+    except (KeyError, ValueError, TypeError, AttributeError):
+      await self.log("retrieval: unavailable")
+      return ""
+    await self.log(f"retrieval: auto={r.queries} records={r.rows} manual={graph.queries}")
+    return note
 
   async def choose_strategy(self):
     self.route = strategy_router.Route()
@@ -4360,12 +4379,25 @@ Never change the actual submission for these tests. Rerun on the original and fi
 Before changing anything, verify cited evidence against original inputs. Prioritize missing hard obligations,
 invalid assumptions and contradictions. Recompute affected outputs, synchronize the register and check the
 final packaged files. Keep valid work unchanged. Treat reviewer suggestions only as hypotheses."""
+    limit = LOOK_ROUNDS
+    if os.environ.get("PLE_RETRIEVE") == "1":
+      passes = passes[:LOOK_ROUNDS]
+      passes.append("Use up to {left} minutes. Independently reconstruct the highest-risk unresolved "
+                    "calculation or decision from the governing source. Compare the reopened output "
+                    "against that result, including units, revision and scope. Work on scratch copies. "
+                    "Change only a confirmed error, rerun dependent checks and keep the existing version "
+                    "if evidence is inconclusive. Stop if no useful open issue remains.")
+      limit = len(passes)
     for n, text in enumerate(passes):
+      if n == limit-1 and os.environ.get("PLE_RETRIEVE") == "1":
+        graph = getattr(self, "memory", None)
+        if graph is None or not any(item.get("check") for item in graph.pending()):
+          return
       spare = self.left() - FINAL_SEC - (thin_gate_reserve(self.total) if flag("PLE_THINGATE") else 0)
-      if n >= LOOK_ROUNDS or spare < LOOK_MIN_SEC:
+      if n >= limit or spare < LOOK_MIN_SEC:
         await self.log(f"look {n + 1}: skipped, {int(spare / 60)} min to spare")
         return
-      share = spare if n + 1 == len(passes) else LOOK_SHARE * spare
+      share = spare if n + 1 == min(LOOK_ROUNDS, len(passes)) or n >= LOOK_ROUNDS else LOOK_SHARE * spare
       share = max(LOOK_MIN_SEC, share)
       await self.log(f"look {n + 1}: start, {'tables' if tables else 'prose'}, {int(share / 60)} min")
       resumed = await self.resume_in_context(
