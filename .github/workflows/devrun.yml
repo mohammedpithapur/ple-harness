@@ -1,7 +1,7 @@
-name: hard-panel-26
+name: HARD8 two waves
 on:
   push:
-    branches: ["experiment/launch-hard26"]
+    branches: [experiment/hard8-two-waves-26]
 concurrency:
   group: ple-devrun-panel
   queue: max
@@ -9,31 +9,37 @@ permissions:
   contents: write
 jobs:
   plan:
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       actions: read
-    runs-on: ubuntu-24.04
     outputs:
-      tasks: ${{ steps.t.outputs.tasks }}
+      slots: ${{ steps.pool.outputs.slots }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check experiment setup
-        run: |
-          python3 .github/devrun/test_key_queue.py
-          python3 .github/devrun/test_hard_panel.py
-          bash -n .github/devrun/run_task.sh
-          test "$(grep -Ec '^[a-z0-9-]+@FULL29$' .github/devrun/tasks-panel.txt)" = 29
-          test "$(sort -u .github/devrun/tasks-panel.txt | wc -l)" = 29
-      - id: t
+      - name: Confirm baseline stopped
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api repos/mohammedpithapur/ple-harness/actions/runs/52358243543 | jq -e '.run_attempt==1 and .head_sha=="f8d59a67e50195b9e84b50942476067b6adf360f" and .status=="completed" and .conclusion=="cancelled"' >/dev/null
+          bash -n .github/devrun/run_task.sh
+          python3 .github/devrun/test_key_queue.py
+      - id: pool
+        env:
           NVIDIA_KEYS: ${{ secrets.NVIDIA_KEYS }}
         run: |
-          set -e
-          tasks=$(python3 .github/devrun/hard_panel.py)
-          echo "tasks=$tasks" >> "$GITHUB_OUTPUT"
-  run:
-    name: run (${{ matrix.task }})
+          cd .github/devrun
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from key_queue import keys
+          slots = min(6, len(keys(os.environ["NVIDIA_KEYS"])))
+          if slots < 4:
+              raise SystemExit("Need four distinct keys")
+          print(f"slots={slots}")
+          PY
+  wave1:
+    name: Wave 1 (${{ matrix.task }})
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 358
@@ -42,8 +48,17 @@ jobs:
       queue: max
     strategy:
       fail-fast: false
-      max-parallel: 6
-      matrix: ${{ fromJson(needs.plan.outputs.tasks) }}
+      max-parallel: 4
+      matrix:
+        include:
+          - task: data-hall-mep-routing@HARD8
+            slot: 0
+          - task: engineers-estimate-check@HARD8
+            slot: 1
+          - task: eor-review-corrections@HARD8
+            slot: 2
+          - task: lv-cable-sizing@HARD8
+            slot: 3
     steps:
       - uses: actions/checkout@v4
       - name: run
@@ -52,7 +67,41 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           GH_PUSH: ${{ github.token }}
           PLE_SLOT: ${{ matrix.slot }}
-          PLE_SLOTS: ${{ matrix.slots }}
+          PLE_SLOTS: ${{ needs.plan.outputs.slots }}
+          TASK: ${{ matrix.task }}
+          PLE_RUNNER_KIND: ${{ runner.environment }}
+        run: bash .github/devrun/run_task.sh
+  wave2:
+    name: Wave 2 (${{ matrix.task }})
+    needs: [plan, wave1]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.wave1.result == 'success' || needs.wave1.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    concurrency:
+      group: ple-nvidia-slot-${{ matrix.slot }}
+      queue: max
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - task: les-mesh-resolution@HARD8
+            slot: 0
+          - task: data-hall-mep-routing-offset@HARD8
+            slot: 1
+          - task: cooling-water-flush-plan@HARD8
+            slot: 2
+          - task: foundation-strategy@HARD8
+            slot: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: run
+        env:
+          NVIDIA_KEYS: ${{ secrets.NVIDIA_KEYS }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GH_PUSH: ${{ github.token }}
+          PLE_SLOT: ${{ matrix.slot }}
+          PLE_SLOTS: ${{ needs.plan.outputs.slots }}
           TASK: ${{ matrix.task }}
           PLE_RUNNER_KIND: ${{ runner.environment }}
         run: bash .github/devrun/run_task.sh
