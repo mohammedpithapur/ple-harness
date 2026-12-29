@@ -1,0 +1,42 @@
+2026-12-29T05:25:12Z start disk before: / 85G
+2026-12-29T05:27:53Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-29T05:27:56Z harbor ok
+2026-12-29T05:27:57Z kit ok
+2026-12-29T05:27:58Z entry ok readers=1 ctx=200000 extra=[PLE_BUDGET_SEC=16800 PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=FULL29 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-29T05:27:58Z exclusive slot=1 slots=4 queue_gap=2s
+2026-12-29T06:13:00Z alive min=45 mem-free=11G disk=96G turns=0 containers=4
+2026-12-29T06:48:10Z queue calls=133 upstream_429=13
+work: done
+early gate: 0 urgent of 2
+readers: 11 + 11 finding
+look 1: start, prose, 121 min
+work-look+1: done
+look 2: start, prose, 189 min
+work-look+2: done
+look 3: start, prose, 181 min
+work-look+3: done
+citations: 0 file
+thin gate 1: 2 defect
+thin gate 2: 1 defect
+thin gate 3: 1 defect
+thin gate 4: 1 defect
+2026-12-29T06:48:10Z memory cuts=0 rewrites=0
+inventory: candidates=33 linked=1 bound=1 passing=0 conflicts=248
+inventory: candidates=33 linked=1 bound=1 passing=0 conflicts=248
+memory: nodes=321 queries=5 checked=1 pending=1
+memory: nodes=321 queries=5 checked=1 pending=1
+repair: attempts=1 sent=3 compared=0 unknown=1 fixed=0 regressed=0 preview=3
+repair: attempts=1 sent=3 compared=0 unknown=1 fixed=0 regressed=0 preview=3
+2026-12-29T06:48:10Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+specialists: mode=compliance offered=none
+retrieval: auto=23 records=18 manual=4
+retrieval: auto=27 records=20 manual=5
+retrieval: auto=27 records=20 manual=5
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+2026-12-29T06:48:10Z run rc=0 min=80 reward=0.109756 429s=26 disk-left=96G
+2026-12-29T06:48:10Z END done, encrypted 4M
