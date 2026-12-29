@@ -1,0 +1,60 @@
+2026-12-29T15:22:37Z start disk before: / 85G
+2026-12-29T15:25:43Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-29T15:25:45Z harbor ok
+2026-12-29T15:25:46Z kit ok
+2026-12-29T15:25:46Z entry ok readers=1 ctx=200000 extra=[PLE_BUDGET_SEC=16800 PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=HARD8 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-29T15:25:46Z exclusive slot=2 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-29T16:10:50Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T16:55:53Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T17:40:54Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T18:25:55Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T19:10:57Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T19:40:34Z queue calls=370 upstream_429=39 ok=327 io_errors=4 wait_s=6650.1 pace_s=2172.8 cooldown_s=61.1
+registrar: 101 + 296 row
+draft: reminder at 35 %, missing 1
+draft: reminder at 61 %, missing 1
+draft: reminder at 65 %, missing 1
+work: done
+early gate: 1 urgent of 3
+look 1: skipped, 9 min to spare
+citations: 1 file
+thin gate 1: 4 defect
+citations: 0 file
+thin gate 2: 2 defect
+thin gate 3: 2 defect
+thin gate 4: 1 defect
+2026-12-29T19:40:34Z memory cuts=5 rewrites=0
+inventory: candidates=196 linked=0 bound=0 passing=0 conflicts=48
+inventory: candidates=196 linked=0 bound=0 passing=0 conflicts=48
+memory: nodes=336 queries=2 checked=0 pending=0
+memory: nodes=336 queries=2 checked=0 pending=0
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+2026-12-29T19:40:34Z joint telemetry offered=yes solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "valid": 1.0}
+specialists: mode=optimize offered=hydraulic,bim
+retrieval: auto=14 records=12 manual=2
+retrieval: auto=19 records=16 manual=2
+retrieval: auto=19 records=16 manual=2
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: challenge
+crosscheck: domain=hydraulic outcome=incompatible_basis
+crosscheck: domain=bim outcome=unanswered
+crosscheck: domain=hydraulic outcome=incompatible_basis
+crosscheck: domain=bim outcome=unanswered
+crosscheck: domain=hydraulic outcome=incompatible_basis
+crosscheck: domain=bim outcome=unanswered
+crosscheck: domain=hydraulic outcome=incompatible_basis
+crosscheck: domain=bim outcome=unanswered
+comparison: unchanged
+comparison: unchanged
+crosscheck: domain=hydraulic outcome=incompatible_basis
+crosscheck: domain=bim outcome=unanswered
+comparison: unchanged
+comparison: unchanged
+2026-12-29T19:40:34Z run rc=0 min=254 reward=0.158333 429s=39 disk-left=120G
+2026-12-29T19:40:34Z END done, encrypted 1M
