@@ -1,0 +1,68 @@
+2026-12-29T10:29:25Z start disk before: / 85G
+2026-12-29T10:31:48Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-29T10:31:50Z harbor ok
+2026-12-29T10:31:51Z kit ok
+2026-12-29T10:31:52Z entry ok readers=1 ctx=200000 extra=[PLE_BUDGET_SEC=16800 PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=HARD8 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-29T10:31:52Z exclusive slot=0 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-29T11:16:54Z alive min=45 mem-free=14G disk=121G turns=0 containers=4
+2026-12-29T12:01:56Z alive min=90 mem-free=14G disk=121G turns=0 containers=4
+2026-12-29T12:46:57Z alive min=135 mem-free=14G disk=121G turns=0 containers=4
+2026-12-29T13:31:59Z alive min=180 mem-free=14G disk=121G turns=0 containers=4
+2026-12-29T14:17:00Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T15:02:02Z alive min=270 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T15:10:40Z queue calls=423 upstream_429=78 ok=342 io_errors=3 wait_s=1.5 pace_s=3498.7 cooldown_s=0.0
+draft: reminder at 35 %, missing 2
+work: done
+early gate: 4 urgent of 15
+look 1: start, tables, 26 min
+work-look+1: done
+look 2: skipped, 19 min to spare
+citations: 0 file
+thin gate 1: 13 defect
+thin gate 2: 9 defect
+thin gate 3: 9 defect
+thin gate 4: 9 defect
+2026-12-29T15:10:40Z memory cuts=4 rewrites=1
+inventory: candidates=13 linked=0 bound=0 passing=0 conflicts=0
+inventory: candidates=13 linked=0 bound=0 passing=0 conflicts=0
+memory: nodes=32 queries=0 checked=13 pending=13
+memory: nodes=32 queries=0 checked=13 pending=13
+repair: attempts=1 sent=3 compared=0 unknown=13 fixed=0 regressed=0 preview=3
+repair: attempts=1 sent=3 compared=0 unknown=13 fixed=0 regressed=0 preview=3
+2026-12-29T15:10:40Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"valid": 1.0}
+specialists: mode=geometry offered=bim,electrical
+      3 specialist: domain=bim result=computed
+retrieval: auto=22 records=15 manual=0
+retrieval: auto=28 records=16 manual=0
+retrieval: auto=28 records=16 manual=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+unresolved: category=format count=13
+unresolved: category=format count=13
+crosscheck: challenge
+crosscheck: domain=bim outcome=computed
+crosscheck: domain=electrical outcome=outside_scope
+unresolved: category=format count=13
+unresolved: category=format count=13
+unresolved: category=format count=13
+unresolved: category=format count=13
+unresolved: category=format count=13
+unresolved: category=format count=13
+crosscheck: domain=bim outcome=computed
+crosscheck: domain=electrical outcome=outside_scope
+unresolved: category=format count=13
+unresolved: category=format count=13
+crosscheck: domain=bim outcome=computed
+crosscheck: domain=electrical outcome=outside_scope
+unresolved: category=format count=13
+unresolved: category=format count=13
+unresolved: category=format count=13
+unresolved: category=format count=13
+unresolved: category=format count=13
+unresolved: category=format count=13
+2026-12-29T15:10:40Z run rc=0 min=278 reward=0.0 429s=77 disk-left=120G
+2026-12-29T15:10:40Z END done, encrypted 2M
