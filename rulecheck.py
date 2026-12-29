@@ -1,4 +1,5 @@
 """Evaluate declarative numeric constraints on delivered tables. No eval or extraction."""
+import hashlib
 import csv
 from decimal import Decimal
 import io
@@ -107,7 +108,7 @@ def audit(filename, paths):
     rules = json.loads(bounded(f, 512 * 1024), parse_float=Decimal)
   if not isinstance(rules, list) or not 1 <= len(rules) <= 24:
     raise ValueError("expected 1 to 24 rules")
-  report = dict(rules=len(rules), checked=0, expected=0, invalid=0, defects=0, issues=[])
+  report = dict(rules=len(rules), checked=0, expected=0, invalid=0, defects=0, issues=[], verified=[])
   for n, rule in enumerate(rules, 1):
     try:
       checked, expected, issues = evaluate(rule, paths)
@@ -117,6 +118,10 @@ def audit(filename, paths):
     else:
       report["checked"] += checked
       report["expected"] += expected
+      if checked == expected and not issues and rule.get("unit_column"):
+        # Bind the result to the complete rule including units and item list.
+        signature = json.dumps(rule, sort_keys=True, default=str).encode()
+        report["verified"].append(hashlib.sha256(signature).hexdigest())
     report["defects"] += len(issues)
     report["issues"].extend(issues[:3])
   report["issues"] = [" ".join(i.split())[:450] for i in report["issues"][:12]]

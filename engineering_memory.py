@@ -37,7 +37,7 @@ def definitions(tool, readonly):
         "< <= == >= > give unit on record and CSV/TSV key,item,column and optional unit_column, "
         "JSON where=/pointer, or XLSX where=Sheet!B2. For .txt/.md use contains or excludes. "
         "CSV/TSV whole-table checks: column is required. all>= or all<= checks every value against target "
-        "in the specified unit. covers expects target as JSON array string of required IDs. before checks "
+        "in the specified unit. Optional key requires a nonblank group ID per row. covers expects target as JSON array string of required IDs. before checks "
         "column activity item finishes by target activity start. capacity sums column demand during "
         "[start,end) against target. For before/capacity specify start,end numeric column names in a "
         "common clock, optional key groups independent schedules. Check units and scope before binding. "
@@ -96,7 +96,7 @@ class Graph:
                         fields.update(("start","end"))
                     if c["op"]=="before":
                         fields.add("item")
-                    optional = {"key"} if c["op"] in ("before","capacity") else set()
+                    optional = {"key"} if c["op"] in ("before","capacity","all>=","all<=") else set()
                     if c["op"] in ("all>=","all<=","capacity"):
                         optional.add("unit_column")
                     if not fields<=set(c)<=fields|optional:

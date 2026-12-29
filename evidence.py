@@ -40,6 +40,52 @@ def read_file(path):
     return Path(member or root).suffix.lower(), data
 
 
+def _label(name):
+    return re.sub(r"[ _]+", " ", name.strip()).casefold()
+
+
+def _field(headers, name):
+    indices = [i for i,h in enumerate(headers) if _label(h)==_label(name)]
+    if len(indices)!=1:
+        raise ValueError("ambiguous header" if indices else "missing header")
+    return indices[0]
+
+
+def _quantity(headers, check):
+    """Resolve ordinary label variations without case-folding SI units."""
+    column = check["column"]
+    label = _label(column)
+    matches = []
+    for i, header in enumerate(headers):
+        # Unit syntax must be explicit. Never infer amperes from bare "current".
+        m = re.fullmatch(r"(.+?)\s*(?:\(([^()]+)\)|\[([^\[\]]+)\])",header.strip())
+        if m and (_label(m[1])==label or header.strip()==column):
+            matches.append((i, (m[2] or m[3]).strip()))
+        elif not m and _label(header)==label:
+            matches.append((i,None))
+    if len(matches)!=1:
+        raise ValueError("ambiguous header" if matches else "missing header")
+    index, embedded = matches[0]
+    unit_index = None
+    if "unit_column" in check:
+        requested = check["unit_column"]
+        if not (embedded and _label(requested)=="unit" and
+                all(_label(h)!="unit" for h in headers)):
+            unit_index = _field(headers, requested)
+            if index==unit_index:
+                raise ValueError("ambiguous header")
+    return index, unit_index, embedded
+
+
+def _row_unit(row, unit_index, embedded, expected):
+    if unit_index is None:
+        return embedded or expected
+    found = row[unit_index].strip()
+    if not found or (embedded and embedded != found):
+        raise ValueError("unit mismatch")
+    return found
+
+
 def table_check(c, unit, ext, data):
     """Replay scoped checks on a delivered table. Numeric schedules use one common clock."""
     if ext not in (".csv", ".tsv"):
@@ -50,15 +96,20 @@ def table_check(c, unit, ext, data):
     if not all(headers) or len(set(headers))!=len(headers):
         raise ValueError("ambiguous header")
     op, target = c["op"], c["target"]
-    col = headers.index(c["column"])
-    group = headers.index(c["key"]) if "key" in c else None
+    if op in ("all<=", "all>=", "capacity"):
+        col, unit_index, embedded = _quantity(headers, c)
+    else:
+        col = _field(headers,c["column"])
+    group = _field(headers,c["key"]) if "key" in c else None
+    if group == col:
+        raise ValueError("ambiguous header")
     def scalar(value):
         value = value.strip()
         if len(value)>48 or not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)",value):
             raise ValueError("expected a bounded decimal")
         return Decimal(value)
     if op in ("before","capacity"):
-        start,end = headers.index(c["start"]),headers.index(c["end"])
+        start,end = _field(headers,c["start"]),_field(headers,c["end"])
         if start==end:
             raise ValueError("ambiguous clock")
     seen, windows, events = set(), {}, {}
@@ -79,10 +130,11 @@ def table_check(c, unit, ext, data):
             seen.add(val)
         elif op in ("all>=","all<="):
             actual = scalar(val)
-            if "unit_column" in c:
-                src = row[headers.index(c["unit_column"])].strip()
-                if src!=unit:
-                    actual = convert_amount(number(val),src,unit)
+            src = _row_unit(row, unit_index, embedded, unit)
+            if src != unit:
+                if "convert_amount" not in globals():
+                    raise ValueError("unit mismatch")
+                actual = convert_amount(number(val),src,unit)
             failed += not OPS[op[3:]](actual,scalar(target))
         else:
             lo,hi = scalar(row[start]),scalar(row[end])
@@ -100,7 +152,7 @@ def table_check(c, unit, ext, data):
                 demand = scalar(val)
                 if demand<0 or hi==lo:
                     raise ValueError("invalid resource interval")
-                if "unit_column" in c and row[headers.index(c["unit_column"])].strip()!=unit:
+                if _row_unit(row, unit_index, embedded, unit)!=unit:
                     raise ValueError("unit mismatch")
                 changes = events.setdefault(key,{})
                 for t,delta in ((lo,demand),(hi,-demand)):
@@ -151,7 +203,10 @@ def observe(c, unit):
         headers = next(rows)
         if len(headers) != len(set(headers)):
             raise ValueError("ambiguous header")
-        key = headers.index(c["key"])
+        key = _field(headers,c["key"])
+        col, unit_index, embedded = _quantity(headers,c)
+        if key == col:
+            raise ValueError("ambiguous header")
         match = None
         for row in rows:
             if not row:
@@ -164,11 +219,10 @@ def observe(c, unit):
                 match = row
         if match is None:
             raise ValueError("missing row")
-        if "unit_column" in c:
-            observed_unit = match[headers.index(c["unit_column"])].strip()
-            if observed_unit != unit and "convert_amount" not in globals():
-                raise ValueError("unit mismatch")
-        value = match[headers.index(c["column"])]
+        observed_unit = _row_unit(match,unit_index,embedded,unit)
+        if observed_unit != unit and "convert_amount" not in globals():
+            raise ValueError("unit mismatch")
+        value = match[col]
     elif ext == ".json" and c["where"].startswith("/"):
         value = json.loads(data, object_pairs_hook=unique, parse_float=Decimal)
         for k in c["where"][1:].split("/"):

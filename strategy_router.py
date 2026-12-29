@@ -48,18 +48,23 @@ class Route:
     mode: str = "general"
     domains: tuple = ()
     features: frozenset = frozenset()
+    # The primary mode chooses the opening checks only. Preserve other applicable workflows.
+    secondary: tuple = ()
+
+    def workflows(self):
+        return (self.mode, *self.secondary)
 
     def checks(self):
-        first = FIRST[self.mode]
+        first = tuple(dict.fromkeys(k for mode in self.workflows() for k in FIRST[mode]))
         return first + tuple(k for k in CHECKS if k not in first)
 
     def note(self, review=False):
         if self.mode == "general":
             return ""
         if review:
-            return "\nReview priority: " + REVIEW[self.mode]
+            return "\nReview priority: " + " ".join(REVIEW[m] for m in self.workflows())
         return ("\nSuggested workflow, subject to the brief and governing sources. "
-                + BUILD[self.mode] + " " + " ".join(DOMAINS[d][1] for d in self.domains))
+                + " ".join(BUILD[m] for m in self.workflows()) + " " + " ".join(DOMAINS[d][1] for d in self.domains))
 
     def relevant(self, excerpt):
         # Tiebreaker only, after severity and whether the output is named.
@@ -105,6 +110,9 @@ def select(brief, outputs=(), members=()):
         r"(?:generate|export|create|produce|build|route|draw|deliver|write) (?:an? |the )?(?:new |updated )?(?:ifc|dxf|3d model|cad drawing|bim model|ducts|pipework)")
     numeric = has(r"(?:re)?calculat(?:e|ions?)|recompute|quantify|size|sizing|estimate|dimension|simulate|compute|takeoff|determine (?:the |peak |maximum |minimum )*(?:flow|load|capacity|volume|pressure|cost|runoff|discharge|demand)")
     review = has(review_action+r"|submittal|compliance|memorandum|memo|letter|reply|correspondence|corrective action|approve|reject|certify")
+    corrections = has(r"corrections?|redlines?|addenda|addendum|review comments?|change orders?|change requests?|revision log|comment resolution")
+    review = review or corrections
+    numeric = numeric or has(r"ampacity|voltage drop|derating|unit rates?|bill of quantities|line items?")
     prose = bool(ext & {".md",".docx",".txt",".pdf"})
     positive = requested(objective) and not has(r"(?:do|shall|must) not (?:redesign|optimi[sz]e)")
     if geometry:
@@ -119,19 +127,30 @@ def select(brief, outputs=(), members=()):
         mode = "numeric"
     else:
         return Route()
+    # A cable schedule in a geometric package still needs electrical verification.
+    # A cost objective does not displace an engineering revision audit.
+    active = {mode}
+    if numeric:
+        active.add("numeric")
+    if positive:
+        active.add("optimize")
+    if corrections or (review and (prose or has(r"audit|compliance|submittal|certify|review"))):
+        active.add("compliance")
+    secondary = tuple(m for m in ("compliance","numeric","optimize") if m in active and m != mode)
     features = set()
     if ".xlsx" in ext:
         features.add("PLE_WORKBOOK_PROBE")
     if table:
         features.add("PLE_CSV_INTEGRITY")
-        if mode in ("numeric","optimize"):
-            features.add("PLE_EXEC_RULES")
-    if (mode=="optimize" and has(r"catalog(?:ue)?|discrete|options?|alternatives?|select|choose|sizes?")
+    if (table or ".zip" in ext) and active.intersection(("numeric","optimize","compliance")):
+        features.add("PLE_EXEC_RULES")
+    if ("optimize" in active and has(r"catalog(?:ue)?|discrete|options?|alternatives?|select|choose|sizes?")
             and requested(r"cheapest|(?:minimi[sz]e|lowest|least) (?:the |total |installed |life cycle |annual |material |capital )*(?:cost|price|expenditure)")
             and not has(r"maximi[sz]e|nonlinear|non additive|mutually exclusive")):
         features.add("PLE_JOINT_SOLVE")
-    if mode=="compliance":
+    if "compliance" in active:
         features.add("PLE_RULE_REVIEW")
-    if mode in ("optimize","geometry"):
+    if active.intersection(("optimize","geometry")) or ((table or ".zip" in ext or workbook)
+                                                       and ("numeric" in active or corrections)):
         features.add("PLE_REVIEW_RESERVE")
-    return Route(mode, domains, frozenset(features))
+    return Route(mode, domains, frozenset(features), secondary)

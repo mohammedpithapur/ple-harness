@@ -1167,12 +1167,16 @@ class Agent:
     ]
     self.only_tools = only_tools
     self.domain_tools = {}
+    self.batch_tools = {}
     self.crosscheck = None
     if only_tools is None and not read_only:
       import specialists
       for domain in getattr(session, "specialists", ()):
         self.domain_tools["check_" + domain] = domain
         self.tools.append(specialists.definition(tool, domain))
+        if domain in specialists.BATCH:
+          self.batch_tools[specialists.BATCH[domain]] = domain
+          self.tools.append(specialists.batch_tool(tool, domain))
       if self.domain_tools:
         self.crosscheck = specialists.Review(self.domain_tools.values())
         self.tools.append(tool("skip_crosscheck", "Record why this formula cannot be applied. "
@@ -1318,7 +1322,8 @@ class Agent:
           if self.crosscheck:
             note = self.crosscheck.challenge(self.session.time_left())
             if note:
-              await self.session.log("crosscheck: challenge")
+              await self.session.log("crosscheck: followup" if self.crosscheck.followed_up
+                                     else "crosscheck: challenge")
               self.messages.append({"role":"user","content":note})
               nudges, head = 0, ""
               continue
@@ -2122,11 +2127,13 @@ class Agent:
         return "Already recorded. Use the calculator for a revised check."
       self.crosscheck.results[domain] = reason
       return "Recorded as unverified. Use an appropriate independent method where possible."
-    if name in getattr(self, "domain_tools", {}):
+    batch_domain = getattr(self, "batch_tools", {}).get(name)
+    if batch_domain or name in getattr(self, "domain_tools", {}):
       import specialists
-      domain = self.domain_tools[name]
+      domain = batch_domain or self.domain_tools[name]
       try:
-        result = specialists.run(domain, args)
+        result = (specialists.batch(domain, args) if batch_domain
+                  else specialists.run(domain, args))
         if self.crosscheck:
           self.crosscheck.record(domain, result)
         status = "computed"
@@ -2134,6 +2141,11 @@ class Agent:
         status = "invalid"
         result = "Invalid inputs: " + str(exc)[:120]
       await self.session.log(f"specialist: domain={domain} result={status}")
+      if batch_domain and status == "computed":
+        counts = json.loads(result)
+        await self.session.log(f"batchcheck: domain={domain} expected={counts['required_count']} "
+                               f"discrepancies={counts['discrepancies']} failed_rows={counts['failed_rows']} "
+                               f"total_mismatch={int(counts.get('total_mismatch', False))}")
       return result
     if name in ("remember_engineering", "recall_engineering", "verify_engineering", "compute_engineering"):
       if getattr(self, "memory", None) is None or (self.read_only and name != "recall_engineering"):

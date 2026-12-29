@@ -10,13 +10,15 @@ class Assessment:
     blockers: frozenset
     readable: bool
 
+    advisories: frozenset = frozenset()
+
     @classmethod
-    def collect(cls, graph, issues, readable):
+    def collect(cls, graph, issues, readable, verified=()):
         states = verdicts(graph)
-        return cls(frozenset(k for k,v in states.items() if v == "PASS"),
+        return cls(frozenset(k for k,v in states.items() if v == "PASS") | frozenset(verified),
                    frozenset(k for k,v in states.items() if v == "FAIL"),
                    frozenset(p for p in issues if p.startswith(("[HARD]", "[MISSING]", "[FORMAT]"))),
-                   readable)
+                   readable, frozenset(p for p in issues if p.startswith("[CHECK]")))
 
     def compare(self, new):
         if not self.readable or not new.readable:
@@ -28,4 +30,9 @@ class Assessment:
             return "tradeoff"
         if loss:
             return "regressed" if new.blockers - self.blockers or self.passes & new.failures else "lost_evidence"
-        return "improved" if gain else "unchanged"
+        if gain:
+            return "improved"
+        # Diagnostic only. A changed warning is insufficient evidence to restore.
+        if new.advisories != self.advisories:
+            return "review"
+        return "unchanged"

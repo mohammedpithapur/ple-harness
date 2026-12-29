@@ -1,4 +1,6 @@
 """Scoped independent checks for the thin builder. All inputs are supplied by the agent."""
+from collections import Counter
+from decimal import Decimal
 import inspect
 import json
 import math
@@ -80,7 +82,10 @@ def bim(a_min_m, a_max_m, b_min_m, b_max_m, required_gap_m):
 
 # Each profile specifies how to construct, check and recover a solution.
 PROFILES = {
-    "electrical": (electrical, "Build a circuit schedule from governing cases and catalogue data. "
+    "electrical": (electrical, "From source schedules derive all circuit IDs independently. Reopen exported schedule. "
+        "Run check_cable_schedule for matching steady-state cases in batches or use an independent script "
+        "on the export. Recompute duct-bank grouping, conductor temperatures and upstream loading after "
+        "each selection. Use check_electrical for a spot check. "
         "Filter conductor and protective-device pairs. Recheck fault protection and voltage at the far end. "
         "On a violation resize and retest all shared upstream limits."),
     "structural": (structural, "Draw the load path and enumerate load combinations. Envelope reactions, "
@@ -110,10 +115,17 @@ def select(route, brief):
     if os.getenv("PLE_SPECIALISTS") != "1":
         return ()
     choices = list(route.domains)
-    if re.search(r"\b(?:unit rates?|bill of quantities|line items?|cost estimate|engineer.s estimate)\b",brief,re.I):
+    normalized = re.sub(r"[-_]+"," ",brief.lower())
+    if re.search(r"\b(?:ampacity|derating|voltage drop|cable siz(?:e|ing)|wire schedule)\b", normalized):
+        choices = ["electrical"] + [d for d in choices if d != "electrical"]
+    # A structural drawing change is often a multi-document revision audit, not a beam.
+    corrections = re.search(r"\b(?:corrections?|redlines?|addenda|addendum|review comments?|change orders?|change requests?|revision log|comment resolution)\b",normalized)
+    if re.search(r"\b(?:unit rates?|bill of quantities|line items?|cost estimate|engineer.s estimate)\b",normalized,re.I):
         choices.insert(0,"estimate")
     if route.mode == "geometry" and "bim" not in choices:
-        choices.insert(0,"bim")
+        choices.insert(1 if choices and choices[0] in ("electrical","estimate") else 0,"bim")
+    if corrections:
+        choices.insert(0,"revisions")
     for domain,pattern in (("bim",r"quantity takeoff|device takeoff|equipment schedule"),
                            ("electrical",r"photovoltaic|solar pv|pv array"),
                            ("hydraulic",r"pipe flow|open channel|weir|culvert")):
@@ -137,7 +149,9 @@ def definition(tool, domain):
     fn = PROFILES[domain][0]
     fields = {}
     for key in inspect.signature(fn).parameters:
-        if key in VECTOR:
+        if key in ("required_ids", "verified_ids"):
+            schema = dict(type="array",maxItems=500,items=dict(type="string",maxLength=120))
+        elif key in VECTOR:
             schema = dict(type="array",minItems=3,maxItems=3,items=dict(type="number"))
         elif key == "direction":
             schema = dict(type="string",enum=["minimum","maximum"])
@@ -152,6 +166,8 @@ def run(domain, args):
     fn = PROFILES[domain][0]
     if not isinstance(args,dict) or set(args)!=set(inspect.signature(fn).parameters):
         raise ValueError("supply exactly the named inputs")
+    if domain == "revisions":
+        return json.dumps(revisions(**args))
     for key,value in args.items():
         if key=="direction":
             continue
@@ -167,35 +183,134 @@ def run(domain, args):
 
 def estimate(quantity, unit_rate, stated_total, tolerance):
     """A single nonnegative line item, same currency and quantity basis, no extra tax or markup."""
-    value = quantity * unit_rate
-    return dict(recomputed=value, difference=stated_total-value,
-                reconciliation_margin=tolerance-abs(stated_total-value))
+    # Do currency comparisons before conversion back to JSON numbers.
+    value = Decimal(str(quantity)) * Decimal(str(unit_rate))
+    delta = Decimal(str(stated_total)) - value
+    return dict(recomputed=float(value), difference=float(delta),
+                reconciliation_margin=float(Decimal(str(tolerance))-abs(delta)))
 
 
 PROFILES["estimate"] = (estimate,
-    "Reconcile measured quantities and unit rates to each extended amount. Account for "
+    "Rebuild quantities from source measures. Compare every unit and extension, including missing "
+    "or duplicated scope. Use check_estimate_total with source IDs, reopened line amounts and "
+    "independently computed adjustments, or equivalent file checks. Account for "
     "rounding, inclusions and exclusions. Reconcile subtotal, markup, tax and grand total.")
 
 
+def _ids(values, required=False):
+    if (not isinstance(values,list) or len(values)>500 or (required and not values)
+            or any(not isinstance(x,str) or not x.strip() or len(x)>120 for x in values)):
+        raise ValueError("expected at most 500 nonblank IDs; required list cannot be empty")
+    return [x.strip() for x in values]
+
+
+def revisions(required_ids, verified_ids):
+    """Match source obligations to checked export evidence using exact composite IDs. Empty verified list allowed."""
+    required = _ids(required_ids, True)
+    if len(set(required)) != len(required):
+        raise ValueError("disambiguate source IDs by package / revision / clause / item")
+    observed = Counter(_ids(verified_ids))
+    missing = sorted(set(required)-observed.keys())
+    extra = sorted(observed.keys()-set(required))
+    duplicates = sorted(k for k,v in observed.items() if v>1)
+    return dict(required_count=len(required), matched_once=sum(observed[x]==1 for x in required),
+                missing=missing[:12], unexpected=extra[:12], duplicate=duplicates[:12],
+                discrepancies=len(missing)+len(extra)+len(duplicates))
+
+
+PROFILES["revisions"] = (revisions,
+    "Build one ID per applicable source obligation, including package, revision, clause and item. "
+    "Trace changes through dependent quantities, affected sheets and both sides of interfaces. "
+    "Reopen each issued file. Count an ID as verified only after comparing the actual revised field "
+    "with the source and checking unchanged scope. Use check_revisions to identify gaps and duplicates. "
+    "Never count a register entry alone as proof. Log unresolved conflicts separately.")
+
+
+BATCH = {"electrical":"check_cable_schedule","estimate":"check_estimate_total"}
+
+
+def batch_tool(tool,domain):
+    fields = {k:dict(type="number") for k in inspect.signature(PROFILES[domain][0]).parameters}
+    fields["id"] = dict(type="string",maxLength=120)
+    args = dict(
+        required_ids=dict(type="array",minItems=1,maxItems=100,items=dict(type="string",maxLength=120)),
+        rows=dict(type="array",maxItems=100,items=dict(type="object",properties=fields,
+                                                      required=list(fields),additionalProperties=False)))
+    if domain == "estimate":
+        args.update({k:dict(type="number") for k in ("signed_adjustments","grand_total","total_tolerance")})
+    prompt = ("Independent source IDs vs reopened rows, one batch up to 100 items. "
+              "Use source units and compare only like bases. Advisory. " + PROFILES[domain][0].__doc__)
+    if domain == "estimate":
+        prompt += (" Sum stated line totals plus independently computed signed adjustments once. "
+                   "Use batch subtotal for partial schedules, grand total only for the full list.")
+    return tool(BATCH[domain],prompt,list(args),**args)
+
+
+def batch(domain,args):
+    """Check the complete supplied batch. No claim that model inputs cover the source."""
+    fields = {"required_ids","rows"}
+    if domain == "estimate":
+        fields.update(("signed_adjustments","grand_total","total_tolerance"))
+    if domain not in BATCH or not isinstance(args,dict) or set(args)!=fields:
+        raise ValueError("supply exactly the named inputs")
+    rows = args["rows"]
+    expected = _ids(args["required_ids"],True)
+    if (not isinstance(rows,list) or len(rows)>100 or len(expected)>100
+            or any(not isinstance(row,dict) for row in rows)):
+        raise ValueError("supply a batch of up to 100 rows and corresponding source IDs")
+    result = revisions(expected,[r.get("id") for r in rows])
+    failed = []
+    total = Decimal(0)
+    for row in rows:
+        values = json.loads(run(domain,{k:v for k,v in row.items() if k!="id"}))
+        violations = [k for k,v in values.items() if "margin" in k and v<0]
+        if violations:
+            failed.append((row["id"],violations))
+        if domain=="estimate":
+            total += Decimal(str(row["stated_total"]))
+    result.update(violations=failed[:12], failed_rows=len(failed))
+    if domain=="estimate":
+        for key in ("signed_adjustments","grand_total","total_tolerance"):
+            v = args[key]
+            if type(v) not in (int,float) or not math.isfinite(v) or (key=="total_tolerance" and v<0):
+                raise ValueError("invalid "+key)
+        diff = Decimal(str(args["grand_total"])) - total - Decimal(str(args["signed_adjustments"]))
+        result.update(stated_subtotal=str(total), total_difference=str(diff),
+                      total_mismatch=abs(diff)>Decimal(str(args["total_tolerance"])))
+    return json.dumps(result,allow_nan=False)
+
+
 class Review:
-    """One bounded challenge per builder. A valid calculation is still only advisory."""
+    """One challenge and at most one follow-up per builder, including all resumes."""
     def __init__(self, domains):
         self.domains = tuple(domains)
         self.results = {}
         self.prompted = False
+        self.followed_up = False
 
     def record(self, domain, result):
         values = json.loads(result)
-        risk = (any("margin" in k and isinstance(v, (int, float)) and v < 0
+        risk = (values.get("discrepancies") or values.get("failed_rows") or values.get("total_mismatch")
+                or any("margin" in k and isinstance(v, (int, float)) and v < 0
                     for k, v in values.items()) or values.get("inspect_geometry", False)
                 or values.get("interval", "within") != "within")
-        self.results[domain] = "review" if risk else "computed"
+        # A good spot check on another item must not suppress the first challenge.
+        if risk or self.prompted or self.results.get(domain) != "review":
+            self.results[domain] = "review" if risk else "computed"
 
     def challenge(self, time_left):
-        if not self.domains or self.prompted or time_left is None or time_left < 180:
+        if not self.domains or self.followed_up or time_left is None or time_left < 180:
             return ""
         pending = [d for d in self.domains if d not in self.results]
         risk = [d for d,v in self.results.items() if v=="review"]
+        if self.prompted:
+            if not pending or time_left < 420:
+                return ""
+            self.followed_up = True
+            return ("Last independent check. Still unverified: "+", ".join(pending)+". "
+                    "Use a relevant check on reopened results or record skip_crosscheck for each "
+                    "unavailable formula and verify with an independent source-to-output comparison "
+                    "where possible. Do not guess inputs or delay delivery. Then finish.")
         if not pending and not risk:
             return ""
         self.prompted = True
@@ -205,7 +320,7 @@ class Review:
                         " against the latest export. Recompute after any change.")
         if pending:
             note.append("For each applicable governing case call "+
-                        ", ".join("check_"+d for d in pending)+
+                        ", ".join("check_"+d+(" or "+BATCH[d] if d in BATCH else "") for d in pending)+
                         " using verified source values and units. If a formula is unsuitable or inputs "
                         "are unavailable, call skip_crosscheck with the reason. Never guess inputs.")
         return ("Independent review before finishing. "+" ".join(note)+
