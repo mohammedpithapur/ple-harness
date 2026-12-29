@@ -1,0 +1,62 @@
+2026-12-29T10:29:29Z start disk before: / 89G
+2026-12-29T10:32:24Z disk after cleanup: / 127G, docker 127G, cpus 4, mem 15G, docker 28.0.4
+2026-12-29T10:32:25Z harbor ok
+2026-12-29T10:32:26Z kit ok
+2026-12-29T10:32:26Z entry ok readers=1 ctx=200000 extra=[PLE_BUDGET_SEC=16800 PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=HARD8 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-29T10:32:26Z exclusive slot=2 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-29T11:17:29Z alive min=45 mem-free=14G disk=123G turns=0 containers=4
+2026-12-29T12:02:30Z alive min=90 mem-free=14G disk=123G turns=0 containers=4
+2026-12-29T12:47:31Z alive min=135 mem-free=14G disk=123G turns=0 containers=4
+2026-12-29T13:32:32Z alive min=180 mem-free=14G disk=123G turns=0 containers=4
+2026-12-29T14:02:44Z queue calls=466 upstream_429=0 ok=459 io_errors=6 wait_s=8216.6 pace_s=822.0 cooldown_s=0.0
+registrar: 75 row
+draft: reminder at 35 %, missing 1
+work: done
+early gate: 0 urgent of 3
+look 1: start, tables, 53 min
+work-look+1: done
+look 2: start, tables, 66 min
+work-look+2: done
+citations: 0 file
+thin gate 1: 4 defect
+thin gate 2: 2 defect
+thin gate 3: 2 defect
+thin gate 4: 2 defect
+thin gate 5: 2 defect
+2026-12-29T14:02:44Z memory cuts=6 rewrites=1
+inventory: candidates=156 linked=0 bound=0 passing=0 conflicts=90
+inventory: candidates=156 linked=0 bound=0 passing=0 conflicts=90
+memory: nodes=332 queries=6 checked=0 pending=0
+memory: nodes=332 queries=6 checked=0 pending=0
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+2026-12-29T14:02:44Z joint telemetry offered=yes solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "recall_hard": 0.8823529411764706, "register_precision": 1.0, "register_recall_hard": 0.8823529411764706, "valid": 1.0}
+specialists: mode=optimize offered=structural
+retrieval: auto=29 records=22 manual=6
+retrieval: auto=34 records=24 manual=6
+retrieval: auto=34 records=24 manual=6
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: challenge
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=structural outcome=outside_scope
+comparison: regressed
+comparison: regressed
+crosscheck: domain=structural outcome=outside_scope
+comparison: unchanged
+comparison: unchanged
+crosscheck: domain=structural outcome=outside_scope
+comparison: unchanged
+comparison: unchanged
+crosscheck: domain=structural outcome=outside_scope
+comparison: unchanged
+comparison: unchanged
+2026-12-29T14:02:44Z run rc=0 min=210 reward=0.0 429s=0 disk-left=123G
+2026-12-29T14:02:44Z END done, encrypted 2M
