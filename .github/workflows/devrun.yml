@@ -1,7 +1,7 @@
-name: HARD8 two waves
+name: ASSURED two waves
 on:
   push:
-    branches: [experiment/hard8-two-waves-26]
+    branches: [experiment/launch-assured28]
 concurrency:
   group: ple-devrun-panel
   queue: max
@@ -17,12 +17,14 @@ jobs:
       slots: ${{ steps.pool.outputs.slots }}
     steps:
       - uses: actions/checkout@v4
-      - name: Confirm baseline stopped
+      - name: Verify completed HARD8 panel
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
-          gh api repos/mohammedpithapur/ple-harness/actions/runs/52358243543 | jq -e '.run_attempt==1 and .head_sha=="f8d59a67e50195b9e84b50942476067b6adf360f" and .status=="completed" and .conclusion=="cancelled"' >/dev/null
+          set -euo pipefail
+          endpoint=repos/mohammedpithapur/ple-harness/actions/runs/52478551870
+          gh api "$endpoint" | jq -e '.id==52478551870 and .run_attempt==1 and .head_sha=="99c55ad07e0f6dcbfe7a8d53853d4a42b6581d63" and .head_branch=="experiment/hard8-two-waves-26" and .status=="completed" and (.conclusion=="success" or .conclusion=="failure")' >/dev/null
+          gh api "$endpoint/jobs?per_page=100" | jq -e '(.jobs|map(.name)|sort)==["Wave 1 (data-hall-mep-routing@HARD8)","Wave 1 (engineers-estimate-check@HARD8)","Wave 1 (eor-review-corrections@HARD8)","Wave 1 (lv-cable-sizing@HARD8)","Wave 2 (cooling-water-flush-plan@HARD8)","Wave 2 (data-hall-mep-routing-offset@HARD8)","Wave 2 (foundation-strategy@HARD8)","Wave 2 (les-mesh-resolution@HARD8)","plan"] and all(.jobs[]; .status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' >/dev/null
           bash -n .github/devrun/run_task.sh
           python3 .github/devrun/test_key_queue.py
       - id: pool
@@ -42,7 +44,7 @@ jobs:
     name: Wave 1 (${{ matrix.task }})
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 358
+    timeout-minutes: 360
     concurrency:
       group: ple-nvidia-slot-${{ matrix.slot }}
       queue: max
@@ -51,16 +53,17 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - task: data-hall-mep-routing@HARD8
+          - task: data-hall-mep-routing@ASSURED
             slot: 0
-          - task: engineers-estimate-check@HARD8
+          - task: engineers-estimate-check@ASSURED
             slot: 1
-          - task: eor-review-corrections@HARD8
+          - task: eor-review-corrections@ASSURED
             slot: 2
-          - task: lv-cable-sizing@HARD8
+          - task: lv-cable-sizing@ASSURED
             slot: 3
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 3
       - name: run
         env:
           NVIDIA_KEYS: ${{ secrets.NVIDIA_KEYS }}
@@ -76,7 +79,7 @@ jobs:
     needs: [plan, wave1]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.wave1.result == 'success' || needs.wave1.result == 'failure') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 358
+    timeout-minutes: 360
     concurrency:
       group: ple-nvidia-slot-${{ matrix.slot }}
       queue: max
@@ -85,16 +88,17 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - task: les-mesh-resolution@HARD8
+          - task: les-mesh-resolution@ASSURED
             slot: 0
-          - task: data-hall-mep-routing-offset@HARD8
+          - task: data-hall-mep-routing-offset@ASSURED
             slot: 1
-          - task: cooling-water-flush-plan@HARD8
+          - task: cooling-water-flush-plan@ASSURED
             slot: 2
-          - task: foundation-strategy@HARD8
+          - task: foundation-strategy@ASSURED
             slot: 3
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 3
       - name: run
         env:
           NVIDIA_KEYS: ${{ secrets.NVIDIA_KEYS }}
@@ -105,3 +109,4 @@ jobs:
           TASK: ${{ matrix.task }}
           PLE_RUNNER_KIND: ${{ runner.environment }}
         run: bash .github/devrun/run_task.sh
+
