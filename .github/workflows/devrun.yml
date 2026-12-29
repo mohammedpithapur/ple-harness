@@ -1,15 +1,17 @@
-name: devrun-panel
+name: hard-panel-26
 on:
   push:
-    branches: [devrun-panel]
-    paths: [".github/devrun/tasks-panel.txt"]
+    branches: ["experiment/launch-hard26"]
 concurrency:
   group: ple-devrun-panel
-  cancel-in-progress: false
+  queue: max
 permissions:
   contents: write
 jobs:
   plan:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     outputs:
       tasks: ${{ steps.t.outputs.tasks }}
@@ -18,15 +20,17 @@ jobs:
       - name: Check experiment setup
         run: |
           python3 .github/devrun/test_key_queue.py
+          python3 .github/devrun/test_hard_panel.py
           bash -n .github/devrun/run_task.sh
           test "$(grep -Ec '^[a-z0-9-]+@FULL29$' .github/devrun/tasks-panel.txt)" = 29
           test "$(sort -u .github/devrun/tasks-panel.txt | wc -l)" = 29
       - id: t
         env:
+          GH_TOKEN: ${{ github.token }}
           NVIDIA_KEYS: ${{ secrets.NVIDIA_KEYS }}
         run: |
           set -e
-          tasks=$(python3 .github/devrun/key_queue.py plan .github/devrun/tasks-panel.txt)
+          tasks=$(python3 .github/devrun/hard_panel.py)
           echo "tasks=$tasks" >> "$GITHUB_OUTPUT"
   run:
     name: run (${{ matrix.task }})
