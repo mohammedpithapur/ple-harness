@@ -1,0 +1,42 @@
+2026-12-29T02:15:37Z start disk before: / 85G
+2026-12-29T02:19:19Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-29T02:19:21Z harbor ok
+2026-12-29T02:19:22Z kit ok
+2026-12-29T02:19:23Z entry ok readers=1 ctx=200000 extra=[PLE_BUDGET_SEC=16800 PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=FULL29 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-29T02:19:23Z exclusive slot=2 slots=4 queue_gap=2s
+2026-12-29T03:11:27Z alive min=45 mem-free=8G disk=62G turns=0 containers=4
+2026-12-29T03:56:29Z alive min=90 mem-free=8G disk=62G turns=0 containers=4
+2026-12-29T04:21:57Z queue calls=213 upstream_429=83
+readers: 10 + 8 finding
+work: done
+early gate: 0 urgent of 6
+look 1: start, prose, 106 min
+work-look+1: done
+look 2: start, prose, 171 min
+work-look+2: done
+look 3: start, prose, 169 min
+work-look+3: done
+thin gate 1: 7 defect
+thin gate 2: 6 defect
+thin gate 3: 6 defect
+thin gate 4: 6 defect
+2026-12-29T04:21:57Z memory cuts=0 rewrites=0
+inventory: candidates=87 linked=3 bound=3 passing=0 conflicts=120
+inventory: candidates=87 linked=3 bound=3 passing=0 conflicts=120
+memory: nodes=334 queries=3 checked=10 pending=10
+memory: nodes=334 queries=3 checked=10 pending=10
+repair: attempts=1 sent=3 compared=0 unknown=10 fixed=0 regressed=0 preview=3
+repair: attempts=1 sent=3 compared=0 unknown=10 fixed=0 regressed=0 preview=3
+2026-12-29T04:21:57Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+specialists: mode=compliance offered=electrical
+retrieval: auto=25 records=24 manual=3
+retrieval: auto=30 records=28 manual=3
+retrieval: auto=30 records=28 manual=3
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+2026-12-29T04:21:57Z run rc=0 min=115 reward=0.935065 429s=164 disk-left=64G
+2026-12-29T04:21:58Z END done, encrypted 11M
