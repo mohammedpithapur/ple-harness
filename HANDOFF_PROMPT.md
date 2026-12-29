@@ -41,10 +41,9 @@ You are the planner for an agent-harness project for a Kaggle competition. Read 
 ## 2. The competition, in short
 
 - **What the harness does:** it wraps an LLM that must finish a long engineering task (mechanical, electrical, civil, structural, fire) inside a container. Each task has documents (PDF, XLSX, DXF, IFC, specs, standards, some superseded revisions) and must produce exact deliverables (xlsx with named sheets and columns, csv, md, docx, dxf, ifc, pdf, python) in `output/` or `output/submission.zip`.
-- **Score:** `0.4·p² + 0.6·G·O`.
-  - `p` is the share of requirement families satisfied *and* registered in a constraint register (doc, clause, requirement, value).
-  - `G = 1` only if every HARD requirement family passes. One failed or unregistered HARD family makes `G = 0`.
-  - Formulas are recomputed with pycel. Placeholders count as missing. The register's precision floor is 0.6.
+- For tasks with constraints and a design objective, the [PLE rules](https://github.com/google-research/ple/blob/5cf736f/docs/rules.md) give the per-item score as `0.4·p + 0.6·G·O′`.
+  - `p` measures the fraction of constraints met. `G` is one only when all hard constraints pass. `O′` measures normalized objective quality.
+  - Judge-based tasks use their own scoring methods. Only create a register when requested. Never inspect grader files or use previous results inside the harness.
 - **Stage 2:**
   - 56 hidden tasks × 3 runs, 6 h each, 2 CPU / 4 GB, read-only `/opt/harness`, 1 GB `/tmp`.
   - We declare one of 11 `google-cloud/*` models in `submission.yaml`; Google pays for Stage 2 inference.

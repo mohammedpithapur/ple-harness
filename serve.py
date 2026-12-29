@@ -2380,6 +2380,10 @@ class Agent:
     result = await self.session.exec(
         command, taskbridge.positive_int(timeout_sec, 120, cap)
     )
+    if os.getenv("PLE_COUNCIL")=="1":
+      for record in re.findall(r"^search: module=(?:route_search|design_search) status=(?:CANDIDATE|OPTIMAL|UNKNOWN|INFEASIBLE|FEASIBLE) candidates=[0-9]{1,4}$",
+                               result.get("output") or "", re.M)[:5]:
+        await self.session.log(record)
     note = " (timed out)" if result.get("timed_out") else ""
     return (
         "exit code"

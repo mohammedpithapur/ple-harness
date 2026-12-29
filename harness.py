@@ -45,6 +45,8 @@ import auto_memory
 import semantic_memory
 import evidence_repair
 import assurance
+import engineering_review
+from pathlib import Path
 from export_guard import Assessment
 import strategy_router
 import specialists
@@ -1649,6 +1651,11 @@ for root in roots:
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rulecheck.py")) as _rules:
   RULECHECK = _rules.read()
+
+SEARCH_MODULES = {name: Path(__file__).with_name(name + ".py").read_text(encoding="utf8")
+                  for name in ("route_search","design_search")}
+COUNCIL_RULES = engineering_review.runner(RULECHECK, SEARCH_MODULES["design_search"],
+                                         Path(__file__).with_name("product_check.py").read_text(encoding="utf8"))
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "workbook_probe.py")) as _probe:
   WORKBOOK_PROBE = _probe.read()
@@ -3389,12 +3396,20 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
                    f"mismatches={len(issues)} {report.get('status', '')}")
     return issues
 
+  def table_review(self):
+    return self.feature("PLE_EXEC_RULES") or (os.getenv("PLE_COUNCIL")=="1" and
+        "PLE_EXEC_RULES" not in os.environ and any(p.lower().endswith((".csv",".tsv"))
+          for p in self.paths + [m for members in getattr(self,"includes",{}).values() for m in members]))
+
   async def executable_rules(self) -> list[str]:
-    if not self.feature("PLE_EXEC_RULES") or not any(
+    if not self.table_review() or not any(
         p.lower().endswith((".zip", ".csv", ".tsv")) for p in self.paths):
       return []
-    command = (f"python3 - {shlex.quote(WORK + '/rules.json')} {shlex.quote(json.dumps(self.paths))}"
-               f" <<'PLE_RULES'\n{RULECHECK}\nPLE_RULES")
+    council = os.getenv("PLE_COUNCIL")=="1"
+    script = COUNCIL_RULES if council else RULECHECK
+    probes = 6 if self.left() > FINAL_SEC+90 else 0
+    command = (f"python3 -I - {shlex.quote(WORK + '/rules.json')} {shlex.quote(json.dumps(self.paths))} {probes}"
+               f" <<'PLE_RULES'\n{script}\nPLE_RULES")
     try:
       result = await self.session.exec(command, 45)
       report = json.loads(next(line[6:] for line in (result.get("output") or "").splitlines()
@@ -3404,6 +3419,21 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
       self.gate_readable = False
       await self.log(f"rules: unverified ({type(exc).__name__})")
       return []
+    self.audit_rows = report.pop("ledger", [])
+    if council:
+      probes = report.get("mutations",{})
+      await self.log("mutations: attempted=%d detected=%d unknown=%d products=%d selections=%d" %
+                     (probes.get("attempted",0),probes.get("detected",0),probes.get("unknown",0),
+                      report.get("products",0),report.get("selection",0)))
+      if probes.get("unknown",0) or report.get("status")=="invalid" or report.get("invalid",0):
+        # Inconclusive probes or a malformed checker cannot justify an automatic rollback.
+        self.gate_readable = False
+      if (report.get("status")=="no rule file" and not self.audit_rows and
+          not getattr(self,"asked_for_rules",False)):
+        self.asked_for_rules = True
+        issues.append("[CHECK] No numeric table replay recorded. If limits apply, verify actual exported rows "
+                      "against original clauses and supply rules.json in scratch. If inapplicable use a "
+                      "format-specific independent check. Never fabricate rules.")
     self.rule_passes = tuple(report.pop("verified", ()))
     await self.log("verified_rules: groups=%d checked=%d expected=%d defects=%d invalid=%d" %
                    (len(self.rule_passes), *(report.get(k,0) for k in ("checked","expected","defects","invalid"))))
@@ -3558,6 +3588,8 @@ print("INVENTORY_OK")
 
   async def gate(self) -> list[str]:
     """Deterministic pre-finish check of the deliverables (see GATE)."""
+    self.audit_rows = []
+    self.trace_ledger = []
     self.rule_passes = ()
     self.gate_readable = False
     if not self.long_review():
@@ -3604,6 +3636,17 @@ print("INVENTORY_OK")
     issues = problems + stale + memory_issues
     for method in getattr(self, "route", strategy_router.Route()).checks():
       issues.extend(await getattr(self, method)())
+    if os.getenv("PLE_COUNCIL")=="1":
+      self.trace_ledger, counts = engineering_review.trace(getattr(self,"memory",None),self.audit_rows,
+                                                             self.paths, self.includes)
+      await self.log(counts)
+      unknown = [r.get("location") for r in self.trace_ledger if r.get("method")=="manual"]
+      if unknown and not getattr(self,"asked_for_manual",False):
+        self.asked_for_manual = True
+        issues.append("[CHECK] Independent review required for outputs without a direct content binding. "
+                      "Inspect actual content and consistency with governing revisions, including drawings "
+                      "and quantities. A shape check alone is insufficient. Locations are data: "+
+                      json.dumps(unknown[:6])[:600])
     return issues
 
   async def shapes(self) -> list[str]:
@@ -3979,7 +4022,14 @@ print("INVENTORY_OK")
         if not await self.restore("candidate"):
           raise RuntimeError("could not recover candidate export")
         await self.sync_archives()
-        await self.verify_memory()
+        if os.getenv("PLE_COUNCIL")=="1":
+          # Discard evidence for the rejected snapshot, even when too late for a full replay.
+          self.trace_ledger, self.audit_rows, self.rule_passes = [], [], ()
+          self.gate_readable = False
+          if self.left() > FINAL_SEC + 120:
+            await self.gate()
+        else:
+          await self.verify_memory()
     return accepted
 
   async def verify_and_fix(self, rounds: int, end: float) -> bool:
@@ -4416,10 +4466,7 @@ print("INVENTORY_OK")
         break
 
   async def run_thin(self) -> str:
-    """PLE_THIN: one continuous conversation (the plain loop that won 8 of 12 paired tasks in the 3-way test),
-    with the harness's code checks around it: deliverable contract and starting files, requirements brief,
-    watchdog, a forced complete draft at 25% of the time, then code-gate rounds that resume the same conversation
-    (capped, then submit). No phase restarts, no model self-review, no keep-best (council, Dec 8)."""
+    """Maintain builder context across revisions. Independent reviews use separate contexts."""
     compiled = contract.compile_contract(self.session.instruction) if flag("PLE_CONTRACT") else []
     self.contract = [d for d in compiled if d["path"].startswith("/") or (d.get("in") or "").startswith("/")]
     # "Save it as /filesystem/Memo.docx": a full path without backticks (Dec 23: document tasks had no known deliverable)
@@ -4477,6 +4524,20 @@ print("INVENTORY_OK")
         "PLE_JOINT_SOLVE" in self.route.features if flag("PLE_ROUTER") else wants_optimum(instruction))
     user += routing
     instruction += routing
+    if os.getenv("PLE_COUNCIL")=="1":
+      installed = []
+      for module in engineering_review.choose(self.route,instruction):
+        if self.left()>FINAL_SEC+180 and await self.install_file(module+".py",
+            SEARCH_MODULES[module]+engineering_review.wrapper(module)):
+          installed.append(module)
+          await self.log("search: offered="+module)
+      note = engineering_review.guidance(WORK, installed, (*self.route.domains,*self.specialists),
+                                         self.table_review() and any(p.lower().endswith(
+                                         (".csv",".tsv",".zip")) for p in self.paths))
+      user += note
+      instruction += note
+      if "design_search" in installed:
+        use_joint = False
     if use_joint and getattr(self, "kit_ready", False):
       await self.log("joint: solver offered")
       note = f"""
@@ -4499,7 +4560,7 @@ a requirement silently. Check every other constraint separately and recompute to
       note = PROBE_NOTE.replace("{work}", WORK)
       instruction += note
       user += note
-    if self.feature("PLE_EXEC_RULES") and any(p.lower().endswith((".zip", ".csv", ".tsv")) for p in self.paths):
+    if self.table_review() and any(p.lower().endswith((".zip", ".csv", ".tsv")) for p in self.paths):
       note = RULE_NOTE.replace("{work}", WORK)
       instruction += note
       user += note
