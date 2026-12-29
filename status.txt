@@ -1,0 +1,68 @@
+2026-12-29T15:22:38Z start disk before: / 85G
+2026-12-29T15:27:43Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-29T15:27:45Z harbor ok
+2026-12-29T15:27:46Z kit ok
+2026-12-29T15:27:47Z entry ok readers=1 ctx=200000 extra=[PLE_BUDGET_SEC=16800 PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=HARD8 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-29T15:27:47Z exclusive slot=3 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-29T16:12:49Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T16:57:51Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T17:42:52Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T18:27:53Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T19:12:55Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T19:57:56Z alive min=270 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T20:08:19Z queue calls=554 upstream_429=64 ok=479 io_errors=9 wait_s=7930.4 pace_s=6884.5 cooldown_s=248.7
+registrar: 49 + 67 row
+draft: reminder at 35 %, missing 1
+draft: reminder at 50 %, missing 1
+work: done
+early gate: 0 urgent of 3
+look 1: start, tables, 35 min
+work-look+1: done
+look 2: start, tables, 40 min
+work-look+2: done
+citations: 0 file
+thin gate 1: 4 defect
+thin gate 2: 2 defect
+thin gate 3: 2 defect
+thin gate 4: 1 defect
+thin gate 5: 1 defect
+2026-12-29T20:08:19Z memory cuts=6 rewrites=1
+inventory: candidates=138 linked=0 bound=0 passing=0 conflicts=17
+inventory: candidates=138 linked=0 bound=0 passing=0 conflicts=17
+memory: nodes=340 queries=0 checked=0 pending=0
+memory: nodes=340 queries=0 checked=0 pending=0
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+2026-12-29T20:08:19Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "physical_hard_pass_rate": 0.0, "recall_hard": 0.8181818181818182, "register_precision": 1.0, "register_recall_hard": 0.8181818181818182, "valid": 1.0}
+specialists: mode=optimize offered=geotechnical,structural
+      2 specialist: domain=geotechnical result=computed
+retrieval: auto=30 records=24 manual=0
+retrieval: auto=36 records=28 manual=0
+retrieval: auto=36 records=28 manual=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: challenge
+crosscheck: domain=geotechnical outcome=computed
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=geotechnical outcome=computed
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=geotechnical outcome=computed
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=geotechnical outcome=computed
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=geotechnical outcome=computed
+crosscheck: domain=structural outcome=outside_scope
+comparison: tradeoff
+comparison: tradeoff
+crosscheck: domain=geotechnical outcome=computed
+crosscheck: domain=structural outcome=outside_scope
+comparison: tradeoff
+comparison: tradeoff
+comparison: unchanged
+comparison: unchanged
+2026-12-29T20:08:19Z run rc=0 min=280 reward=0.25625 429s=63 disk-left=120G
+2026-12-29T20:08:19Z END done, encrypted 2M
