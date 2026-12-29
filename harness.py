@@ -44,6 +44,7 @@ import engineering_memory
 import auto_memory
 import semantic_memory
 import evidence_repair
+from export_guard import Assessment
 import strategy_router
 import specialists
 import retrieval
@@ -2102,16 +2103,68 @@ def check(path, budget):
         if a in els and c in els:
             key = f"{els[a].is_a()} x {els[c].is_a()}"
             by.setdefault(key, []).append(f"{label(els[a])} x {label(els[c])} at {where.get(pair, '?')} mm")
-    return len(found), by, scale, capped, networks(model, b)
-JOINT_MM = 250.0  # segments closer than this count as joined
+    # A malformed relationship must not erase independently computed clash evidence.
+    try:
+        nets = networks(model, b)
+    except Exception as exc:
+        nets = [f"CLASHNOTE topology unavailable ({type(exc).__name__})"]
+    return len(found), by, scale, capped, nets
+# Geometry is only a fallback screen. AABB proximity is not a physical connection.
+def route_links(model, segments):
+    from collections import defaultdict
+    groups, owners, links = defaultdict(set), {}, defaultdict(set)
+    allowed = {e.GlobalId for e in segments + list(model.by_type("IfcFlowFitting"))}
+    for rel in model.by_type("IfcRelAssignsToGroup"):
+        group = rel.RelatingGroup
+        if group and group.is_a("IfcSystem"):
+            for obj in rel.RelatedObjects or ():
+                if getattr(obj, "GlobalId", None) in allowed:
+                    groups[obj.GlobalId].add(group.GlobalId)
+    for rel in model.by_type("IfcRelConnectsPortToElement"):
+        if rel.RelatingPort and rel.RelatedElement:
+            owners[rel.RelatingPort.id()] = rel.RelatedElement.GlobalId
+    for rel in model.by_type("IfcRelNests"):
+        if getattr(rel.RelatingObject, "GlobalId", None) in allowed:
+            for port in rel.RelatedObjects or ():
+                if port.is_a("IfcPort"):
+                    owners[port.id()] = rel.RelatingObject.GlobalId
+    def link(a, c):
+        if a != c and a in allowed and c in allowed:
+            links[a].add(c)
+            links[c].add(a)
+    for rel in model.by_type("IfcRelConnectsPorts"):
+        if rel.RelatingPort and rel.RelatedPort:
+            link(owners.get(rel.RelatingPort.id()), owners.get(rel.RelatedPort.id()))
+    for rel in model.by_type("IfcRelConnectsElements"):
+        if rel.RelatingElement and rel.RelatedElement:
+            link(rel.RelatingElement.GlobalId, rel.RelatedElement.GlobalId)
+    return groups, set(owners.values()), links
+
+def route_gap(a, c):
+    import math
+    return math.hypot(*(max(0, a[0][k] - c[1][k], c[0][k] - a[1][k]) for k in range(3)))
+
+def end_contact(a, c, tol):
+    # Only infer a candidate joint for aligned long runs with coincident end centres.
+    # Crossings, close parallel runs and diagonal boxes need explicit topology.
+    import math
+    def ends(box):
+        d = [box[1][k] - box[0][k] for k in range(3)]
+        axis = d.index(max(d))
+        if d[axis] <= max(d[k] for k in range(3) if k != axis) * 1.5:
+            return []
+        return [[face[k] if k == axis else (box[0][k] + box[1][k])/2 for k in range(3)]
+                for face in box]
+    return any(math.dist(x, y) <= tol for x in ends(a) for y in ends(c))
+
 def networks(model, b):
-    # Each distribution system (IfcFlowSegment grouped by class, PredefinedType, ObjectType) must form one connected
-    # network inside the room it serves, measured on the written IFC's world geometry (r7a data-hall: 0 clashes
-    # because the chilled-water pipes sat below the slab and outside the hall, in 6 separate pieces).
     import numpy as np
     raw = {g: (v[3], v[4]) for g, v in b.items()}
-    def gap(a, c):
-        return max(max(a[0][k], c[0][k]) - min(a[1][k], c[1][k]) for k in range(3))
+    segments = list(model.by_type("IfcFlowSegment"))
+    if not segments:
+        return []
+    groups, ported, links = route_links(model, segments)
+    tol = TOL_M * 1000
     def fmt(lo, hi):
         return f"x {lo[0]:.0f}..{hi[0]:.0f}, y {lo[1]:.0f}..{hi[1]:.0f}, z {lo[2]:.0f}..{hi[2]:.0f} mm"
     rb = []
@@ -2123,7 +2176,8 @@ def networks(model, b):
             it = ifcopenshell.geom.iterator(s, model, 1, include=spaces)
             if it.initialize():
                 while True:
-                    v = np.array(it.get().geometry.verts, dtype=float).reshape(-1, 3) * 1000.0
+                    shape = it.get()  # keep the native owner alive while copying vertices
+                    v = np.array(shape.geometry.verts, dtype=float).reshape(-1, 3) * 1000.0
                     if len(v):
                         rb.append((v.min(0), v.max(0)))
                     if not it.next():
@@ -2137,33 +2191,65 @@ def networks(model, b):
     # overhead run was reported as "outside the room (z 0..10 mm)")
     axes = [k for k in range(3) if k < 2 or env[1][2] - env[0][2] > 1500] if env is not None else []
     systems = {}
-    for e in model.by_type("IfcFlowSegment"):
-        key = (e.is_a(), str(getattr(e, "PredefinedType", "") or ""), e.ObjectType or "")
-        systems.setdefault(key, []).append(e)
+    for e in segments:
+        # Prefer declared systems, even if segment types change along a route.
+        labels = groups.get(e.GlobalId) or {""}
+        for group in sorted(labels):
+            tag = "system/" + group if group else e.is_a() + "/" + (e.ObjectType or getattr(e, "PredefinedType", "") or "segments")
+            systems.setdefault(tag, []).append(e)
     lines = []
-    for (cls, pt, ot), segs in sorted(systems.items()):
-        ids = [e.GlobalId for e in segs if e.GlobalId in raw]
+    missing = sum(e.GlobalId not in raw for e in segments)
+    if missing:
+        lines.append(f"CLASHNOTE {missing} segments without mesh bounds; topology screen incomplete")
+    for tag, segs in sorted(systems.items()):
+        group_id = tag.removeprefix("system/") if tag.startswith("system/") else None
+        ids = sorted((e.GlobalId for e in segs if e.GlobalId in raw), key=lambda i: raw[i][0][0])
         if not ids:
             continue
-        names = {e.GlobalId: (e.Name or cls)[:40] for e in segs}
+        names = {e.GlobalId: label(e) for e in segs}
         parent = {i: i for i in ids}
         def root(i):
             while parent[i] != i:
                 parent[i] = parent[parent[i]]; i = parent[i]
             return i
+        # Traverse fittings as intermediate vertices. Do not merge networks via
+        # a shared pump or equipment housing, whose ports may be unrelated.
+        seen = set()
+        for i in ids:
+            if i in seen:
+                continue
+            stack = [i]
+            while stack:
+                u = stack.pop()
+                if u in seen or (groups.get(u) and group_id not in groups[u]):
+                    continue
+                seen.add(u)
+                if u in parent:
+                    parent[root(u)] = root(i)
+                stack.extend(links.get(u, ()))
         for i, a in enumerate(ids):
-            for c in ids[i + 1:]:
-                if gap(raw[a], raw[c]) < JOINT_MM:
+            if a in ported or a in links:
+                continue
+            for j in range(i+1, len(ids)):
+                c = ids[j]
+                if raw[c][0][0] > raw[a][1][0] + tol:
+                    break
+                if c in ported or c in links:
+                    continue
+                if route_gap(raw[a], raw[c]) <= tol and end_contact(raw[a], raw[c], tol):
                     parent[root(a)] = root(c)
         parts = {}
         for i in ids:
             parts.setdefault(root(i), []).append(i)
         parts = sorted(parts.values(), key=len, reverse=True)
-        tag = f"{cls}/{ot or pt or 'segments'}"
         if len(parts) > 1:
             g = parts[1][0]
-            lines.append(f"IFCNET {tag}: {len(ids)} segments form {len(parts)} separate networks (segments more than"
-                         f" {JOINT_MM:.0f} mm apart are not joined); e.g. {names[g]} at {fmt(*raw[g])}")
+            # This is a witness for a split, not a recommendation to connect unrelated systems.
+            near = min(parts[0], key=lambda i: route_gap(raw[i], raw[g]))
+            dist = route_gap(raw[g], raw[near])
+            lines.append(f"IFCNET {tag}: {len(ids)} segments form {len(parts)} separate networks in the screen"
+                         f" (declared links or aligned ends within {tol:g} mm); inspect {names[g]} at {fmt(*raw[g])}"
+                         f" vs {names[near]}, box gap {dist:.2f} mm")
         if env is not None:
             out = [i for i in ids if any(raw[i][0][k] < env[0][k] - 100 or raw[i][1][k] > env[1][k] + 100 for k in axes)]
             if out:
@@ -2191,6 +2277,19 @@ if __name__ == "__main__":
                     kinds = "; ".join(f"{k}: {len(v)} (e.g. {v[0]})" for k, v in sorted(by.items(), key=lambda kv: -len(kv[1]))[:6])
                     print(f"IFCCLASH {os.path.relpath(p, sys.argv[1])}: {'at least ' if capped else ''}{n} hard clashes (solids overlapping by more than 2 mm). {kinds}")
 """
+
+def route_defects(out: str) -> list[str]:
+  """A proximity screen cannot prove the contract requires one network or an indoor-only run."""
+  checks = [f"[CHECK] IFC geometry check incomplete: {note[:240]}. Verify the exported model directly."
+            for note in re.findall(r"^CLASHNOTE (.+)", out, re.M)[:2]]
+  if flag("PLE_IFCNET"):
+    checks.extend(f"[CHECK] Possible split: {bad[:500]}. Verify required endpoints, ports and fittings."
+                  " Preserve independent circuits; do not join runs based on boxes alone."
+                  for bad in re.findall(r"^IFCNET (.+)", out, re.M)[:4])
+    checks.extend(f"[CHECK] Approximate envelope: {bad[:500]}. Verify units, storey transform and allowed external runs."
+                  for bad in re.findall(r"^IFCPLACE (.+)", out, re.M)[:4])
+  return checks
+
 
 UNTOUCHED = r"""
 import hashlib, json, os, sys
@@ -3269,6 +3368,12 @@ print("INVENTORY_OK")
     graph = getattr(self, "memory", None)
     if graph is None or not graph.nodes:
       return []
+    if (isinstance(graph, auto_memory.Inventory) and getattr(self, "review_feedback", None)
+        and os.environ.get("PLE_ENFORCE") == "1"):
+      try:
+        await evidence_repair.bind_exports(graph, self.paths, self.session, self.end)
+      except Exception as exc:
+        await self.log("binding: unavailable " + type(exc).__name__)
     graph.reset_evidence()
     version = graph.version
     batch, results = [], []
@@ -3318,6 +3423,11 @@ print("INVENTORY_OK")
                     node["check"]["op"] in ("all>=","all<=","before","capacity","covers")]
           await self.log(f"tablechecks: total={len(checks)} passed={sum(x['state']=='PASS' for x in checks)} "
                          f"failed={sum(x['state']=='FAIL' for x in checks)}")
+          from collections import Counter
+          counts = Counter(evidence_repair.reason(node) for node in graph.nodes.values()
+                           if node.get("check") and node["state"] == "UNKNOWN")
+          for reason, count in sorted(counts.items()):
+            await self.log(f"unresolved: category={reason} count={count}")
           ids = evidence_repair.uncovered(graph,bound)
           if ids and not getattr(self,"coverage_warned",False):
             hints = {k:h for k in ids if (h:=evidence_repair.binding_hint(graph.nodes[k]["text"]))}
@@ -3338,6 +3448,7 @@ print("INVENTORY_OK")
 
   async def gate(self) -> list[str]:
     """Deterministic pre-finish check of the deliverables (see GATE)."""
+    self.gate_readable = False
     memory_issues = await self.verify_memory()
     if getattr(self, "review_feedback", None) is None:
       self._inventory_reviewed = True  # legacy control only
@@ -3361,6 +3472,7 @@ print("INVENTORY_OK")
       return memory_issues
     try:
       problems = json.loads(next(line[4:] for line in reversed(out.splitlines()) if line.startswith("GATE[")))
+      self.gate_readable = True
     except json.JSONDecodeError:
       problems = []
     stale = [
@@ -3519,16 +3631,16 @@ print("INVENTORY_OK")
     command = (f"D=$(mktemp -d) && mkdir -p \"$D/o\" && for f in {' '.join(shlex.quote(p) for p in ifcs)};"
                f" do test -s \"$f\" && cp \"$f\" \"$D/o/\"; done;"
                f" cat > \"$D/clash.py\" <<'PLE_CLASH'\n{CLASH}\nPLE_CLASH\n"
-               f" timeout {CLASH_SEC + 30} python3 \"$D/clash.py\" \"$D/o\" {CLASH_SEC} 2>&1 | grep -E '^(IFCCLASH|IFCSCALE|IFCNET|IFCPLACE|CLASHNOTE)';"
+               f" {{ timeout {CLASH_SEC + 30} python3 \"$D/clash.py\" \"$D/o\" {CLASH_SEC} 2>&1 || echo CLASHNOTE geometry-scan-failed; }} | grep -E '^(IFCCLASH|IFCSCALE|IFCNET|IFCPLACE|CLASHNOTE)';"
                " rm -rf \"$D\"")
     try:
       out = (await self.session.exec(command, CLASH_SEC + 60)).get("output") or ""
     except Exception:  # pylint: disable=broad-except
-      return []
+      return ["[CHECK] IFC geometry scan unavailable; reopen the export and verify clearance and topology."]
     return ([f"[HARD] wrong scale in {bad[:500]}" for bad in re.findall(r"IFCSCALE (.+)", out)]
             + [f"{self.clash_tag()} {bad[:900]}. Move the new elements (route around, change elevation) rather than"
                " resizing existing ones" for bad in re.findall(r"IFCCLASH (.+)", out)]
-            + net_defects(out))
+            + route_defects(out))
 
   async def dry_runs(self) -> list[str]:
     """Runs each executed deliverable as the grader would: a copy, in a fresh directory."""
@@ -3558,7 +3670,7 @@ print("INVENTORY_OK")
                         " from another folder; take inputs from its command-line arguments or paths relative to itself")
       cmd, place = dry_run_layout(cmd, path)
       clash = (f" cat > \"$D.clash.py\" <<'PLE_CLASH'\n{CLASH}\nPLE_CLASH\n"
-               f" timeout {CLASH_SEC + 30} python3 \"$D.clash.py\" \"$D\" {CLASH_SEC} 2>&1"
+               f" {{ timeout {CLASH_SEC + 30} python3 \"$D.clash.py\" \"$D\" {CLASH_SEC} 2>&1 || echo CLASHNOTE geometry-scan-failed; }}"
                " | grep -E '^(IFCCLASH|IFCSCALE|IFCNET|IFCPLACE|CLASHNOTE)'; rm -f \"$D.clash.py\";") if flag("PLE_CLASH") else ""
       script = (
           f"test -s {shlex.quote(path)} || exit 0; D=$(mktemp -d) &&"
@@ -3586,7 +3698,7 @@ print("INVENTORY_OK")
         # data-hall-mep-routing (3pipe/3strong): valid IFC, 54,910 to 1.65 million clashes, scored 0 (ERR_CLASH)
         problems.append(f"{self.clash_tag()} {path}, run as `{cmd}`, produces an IFC whose elements clash: {bad[:900]}."
                         " Move the new elements (route around, change elevation) rather than resizing existing ones")
-      problems.extend(f"{p} (from {path}, run as `{cmd}`)" for p in net_defects(out))
+      problems.extend(f"{p} (from {path}, run as `{cmd}`)" for p in route_defects(out))
       m = re.search(r"EXIT=(\d+)", out)
       if m and m.group(1) != "0":
         lines = [x for x in out.split(m.group(0), 1)[1].strip().splitlines()
@@ -3690,10 +3802,46 @@ print("INVENTORY_OK")
     )
     return "rc=0" in (result.get("output") or "")
 
-  async def restore(self, tag: str) -> None:
-    await self.session.exec(
-        f"tar -xPf {WORK}/snap_{tag}.tar 2>&1", 300
-    )
+  async def restore(self, tag: str) -> bool:
+    result = await self.session.exec(f"tar -xPf {WORK}/snap_{tag}.tar 2>&1 && echo RESTORED", 300)
+    return "RESTORED" in (result.get("output") or "").splitlines()
+
+  def assess(self, issues):
+    return Assessment.collect(self.memory, issues, getattr(self, "gate_readable", False))
+
+  async def protect_repair(self, checkpoint, issues):
+    old, summary = checkpoint
+    current = self.assess(issues)
+    result = old.compare(current)
+    await self.log("comparison: " + result)
+    if result not in ("regressed", "lost_evidence") or self.left() <= FINAL_SEC + 420:
+      return False
+    try:
+      if not await self.snapshot("candidate"):
+        return False
+    except Exception:
+      await self.log("checkpoint: unavailable")
+      return False
+    accepted = False
+    try:
+      if await self.restore("verified"):
+        await self.sync_archives()
+        replay = self.assess(await self.gate())
+        # Checks or revisions may change between snapshots. Demand a real win on replay.
+        if (replay.compare(current) in ("regressed", "lost_evidence")
+            and old.passes <= replay.passes and replay.blockers <= old.blockers):
+          accepted = True
+          self.summary = summary
+          await self.log("checkpoint: replayed after regression")
+    except Exception:
+      await self.log("checkpoint: unavailable")
+    finally:
+      if not accepted:
+        if not await self.restore("candidate"):
+          raise RuntimeError("could not recover candidate export")
+        await self.sync_archives()
+        await self.verify_memory()
+    return accepted
 
   async def verify_and_fix(self, rounds: int, end: float) -> bool:
     """Alternates verification and fixes until PASS; returns whether it passed."""
@@ -4178,23 +4326,18 @@ a requirement silently. Check every other constraint separately and recompute to
       rounds = 0
     checkpoint = None
     enforce = os.environ.get("PLE_ENFORCE")=="1" and getattr(self,"memory",None) is not None
-    for n in range(rounds):
-      vague = await self.fix_citations()
+    for n in range(rounds + int(enforce)):
+      if n == rounds and checkpoint is None:
+        break
+      vague = await self.fix_citations() if n < rounds else []
       problems = await self.gate() + vague
       if enforce:
-        states = evidence_repair.verdicts(self.memory)
-        serious = set(x for x in problems if x.startswith(("[FORMAT]","[MISSING]","[HARD]")))
-        if checkpoint and self.left()>FINAL_SEC+360:
-          old, prior, summary, size = checkpoint
-          if (prior <= serious and evidence_repair.worse(old,states)
-              and 0 < await self.deliverable_bytes() <= size):
-            await self.restore("verified")
-            self.summary = summary
-            await self.sync_archives()
-            await self.verify_memory()
-            await self.log("checkpoint: replayed after regression")
-            break
+        if checkpoint and await self.protect_repair(checkpoint, problems):
+          break
+        if n == rounds:
+          break
         checkpoint = None
+        assessment = self.assess(problems)
       await self.log(f"thin gate {n + 1}: {len(problems)} defect(s): {problems[:6]}")
       if not problems or self.left() < MIN_ROUND_SEC / 2:
         break
@@ -4205,19 +4348,21 @@ a requirement silently. Check every other constraint separately and recompute to
         break
       if enforce:
         self.coverage_warned = True
-        if ("PASS" in states.values() and self.paths and n+1<rounds and self.left()>FINAL_SEC+900
-            and not any(x.startswith(("[MISSING]","[FORMAT]")) for x in serious)):
+        if (assessment.readable and self.paths and self.left()>FINAL_SEC+900
+            and not any(x.startswith(("[MISSING]","[FORMAT]")) for x in assessment.blockers)):
           size = await self.deliverable_bytes()
           if 0<size<=128*1024*1024:
             try:
               if await self.snapshot("verified"):
-                checkpoint = states, serious, self.summary, size
+                checkpoint = assessment, self.summary
             except Exception:
               await self.log("checkpoint: unavailable")
       before = problems
       resumed = await self.resume_in_context(
           "work-gate", n, thin_gate_message(problems, last, claim), self.end - FINAL_SEC)
       if resumed is None:
+        if checkpoint and self.left() > FINAL_SEC + 420:
+          await self.protect_repair(checkpoint, await self.gate())
         break
       last = resumed
       self.summary = resumed or self.summary
@@ -4332,6 +4477,10 @@ a requirement silently. Check every other constraint separately and recompute to
 
   def review_reserve(self) -> float:
     # One 20-minute pass plus a small allowance for validation on long runs.
+    if (os.getenv("PLE_ENFORCE") == "1" and flag("PLE_LOOKAGAIN")
+        and self.total >= 10800 and self.left() >= 7200
+        and any(p.lower().endswith((".py", ".ifc")) for p in self.paths)):
+      return LOOK_MIN_SEC + 480
     if (self.feature("PLE_REVIEW_RESERVE") and flag("PLE_LOOKAGAIN") and self.is_package()
         and self.total >= 10800 and self.left() >= 7200):
       return LOOK_MIN_SEC + (900 if flag("PLE_COMBINED_REVIEW") else 300)

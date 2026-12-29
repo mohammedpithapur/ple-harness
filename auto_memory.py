@@ -183,7 +183,7 @@ class Inventory(Graph):
         for record in records:
             if not isinstance(record,dict) or not isinstance(record.get("depends",[]),list):
                 raise ValueError("invalid record")
-            if str(record.get("id","")).strip().casefold().startswith(("src.", "literal.src.")):
+            if str(record.get("id","")).strip().casefold().startswith(("src.", "literal.src.", "export.src.")):
                 raise ValueError("immutable source; use a new ID and link the excerpt")
             deps = list(record.get("depends",[]))
             for k in self.infer(record):
@@ -192,6 +192,26 @@ class Inventory(Graph):
             batch.append(dict(record,depends=deps))
         return super().put(batch)
 
+    def refresh_exports(self, records):
+        """Invalidate old selectors and their consumers when the ZIP layout changes."""
+        active = set()
+        for record in records:
+            try:
+                Graph.put(self, [record])
+            except ValueError:
+                continue
+            active.add(record["id"])
+        todo = [k for k in self.nodes if k.startswith("export.src.") and k not in active]
+        if todo:
+            self.version += 1
+        seen = set()
+        while todo:
+            key = todo.pop()
+            if key not in seen:
+                seen.add(key)
+                self.nodes[key].update(state="STALE", evidence="recheck archive scope")
+                todo.extend(self.children.get(key, ()))
+
     def coverage(self):
         linked, bound, passed = set(), set(), set()
         for n in self.nodes.values():
@@ -199,7 +219,7 @@ class Inventory(Graph):
                 continue
             ids = self.candidates.intersection(n["depends"])
             linked.update(ids)
-            if n.get("check"):
+            if n.get("check") and n.get("state") != "STALE":
                 bound.update(ids)
                 if n["state"]=="PASS":
                     passed.update(ids)

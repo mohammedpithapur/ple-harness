@@ -2,6 +2,8 @@
 from collections import Counter
 import json
 import re
+import shlex
+import time
 from pathlib import PurePosixPath
 
 from engineering_memory import Graph
@@ -9,42 +11,107 @@ from engineering_units import number, unit_spec
 
 
 # Only bind fully scoped, explicit table rules. Other excerpts are advisory.
-RULE = re.compile(
-    r'(?:[-*] )?(?:In )?(?P<file>[\w./-]+\.(?:csv|tsv))[:,]?\s+'
-    r'(?:where |for )?(?P<key>[\w.-]+)\s*=\s*(?P<item>[\w.-]+),?\s+'
-    r'(?P<column>[\w.-]+)\s+(?:shall|must)\s+'
-    r'(?P<op>not exceed|be at least|be at most|be >=|be <=|be >|be <)\s+'
-    r'(?P<target>-?\d+(?:\.\d+)?)\s+(?P<unit>[\w%Ω²³*/^]+)\.?', re.I)
+DEST = r"(?:[\w./-]+\.zip::)?[\w./-]+\.(?:csv|tsv)"
+SCOPE = re.compile(rf"(?:[-*] )?(?:In )?(?P<file>{DEST})[:,]? (?P<body>.+)", re.I)
 OPS = {"not exceed":"<=", "be at least":">=", "be at most":"<=",
-       "be >=":">=", "be <=":"<=", "be >":">", "be <":"<"}
+       "be no less than":">=", "be no more than":"<=", "be ≥":">=", "be ≤":"<=",
+       "be >=":">=", "be <=":"<=", "be >":">", "be <":"<", "equal":"=="}
+LIMIT = (r"(?P<column>[\w.-]+) (?:shall|must) (?P<op>" + "|".join(map(re.escape, OPS)) +
+         r") (?P<target>-?\d+(?:\.\d+)?) (?P<unit>[\w%Ω²³*/^]+)\.?")
+RULE = re.compile(r"(?:where |for )?(?P<key>[\w.-]+) ?= ?(?P<item>[\w.-]+),? " + LIMIT, re.I)
+ALL_LIMIT = re.compile(r"(?:for )?(?:each|every) row(?:'s|,)? " + LIMIT, re.I)
+ORDER = re.compile(r"(?:for each ([\w.-]+),? )?complete ([\w.-]+) before ([\w.-]+)", re.I)
+LAST_GROUP = re.compile(r"complete ([\w.-]+) before ([\w.-]+) for each ([\w.-]+)", re.I)
 CONDITIONAL = re.compile(r"\b(if|unless|except|when|provided|subject to|superseded|withdrawn|draft)\b", re.I)
 
 
-def bind_explicit(graph, paths):
+def _scope(text):
+    # Strip only balanced inline code on individual identifiers. Never remove qualifiers.
+    text = re.sub(r"`([\w./:-]+)`", r"\1", text)
+    text = " ".join(text.split())
+    rows = re.fullmatch(rf"(?:[-*] )?(?:Each|Every) row in ({DEST}) (?:must|shall) "
+                        r"have ([\w.-]+) (?:of )?(at most|at least|no more than|no less than|≤|≥|<=|>=) (.+)",
+                        text, re.I)
+    if rows:
+        text = f"In {rows[1]}, each row {rows[2]} must be {rows[3]} {rows[4]}"
+    return SCOPE.fullmatch(text)
+
+
+def _selector(body):
+    match = RULE.fullmatch(body) or ALL_LIMIT.fullmatch(body)
+    if match:
+        op = OPS[match["op"].lower()]
+        try:
+            number(match["target"])
+            unit_spec(match["unit"])
+        except ValueError:
+            return
+        check = dict(column=match["column"], unit_column="unit", target=match["target"])
+        if match.re is RULE:
+            check.update(key=match["key"], item=match["item"], op=op)
+            return "bound.", match["unit"], check
+        if op in ("<=", ">="):
+            check.update(op="all"+op)
+            return "table.", match["unit"], check
+        return
+    order = ORDER.fullmatch(body.removesuffix("."))
+    last = LAST_GROUP.fullmatch(body.removesuffix("."))
+    if not (order or last):
+        return
+    key, first, second = order.groups() if order else (last[3], last[1], last[2])
+    if first == second:
+        return
+    check = dict(op="before", column="activity", start="start", end="end", item=first, target=second)
+    if key:
+        check["key"] = key
+    return "table.", "1", check
+
+
+def _matches(name, path):
+    return name == path or ("/" not in name and name == PurePosixPath(path).name)
+
+
+def _records(graph, resolve, prefix=None):
     groups = {}
     for src in sorted(graph.candidates - graph.conflicts):
         node = graph.nodes[src]
-        m = RULE.fullmatch(node["text"])
-        if not m:
+        m = _scope(node["text"])
+        if not m or CONDITIONAL.search(node["text"]) or graph.conflicts.intersection(node["depends"]):
             continue
-        name = m["file"]
-        files = [p for p in paths if p == name or ("/" not in name and PurePosixPath(p).name == name)]
-        if len(files) != 1 or len(files[0]) > 300:
+        parsed = _selector(m["body"])
+        if not parsed or (prefix and parsed[0] != prefix):
             continue
+        dest = resolve(m["file"])
+        if not dest or len(dest) > 300:
+            continue
+        kind, unit, check = parsed
+        check["file"] = dest
+        scope = (dest, check.get("key"), check["column"], check.get("item"))
+        if check["op"] == "before":
+            scope = (*scope[:3], tuple(sorted((check["item"], check["target"]))))
+        groups.setdefault(scope, []).append(dict(id=(kind if prefix else "export.")+src,
+            kind="requirement", text=node["text"], source=node["source"], unit=unit,
+            depends=[src], check=check))
+    return [rows[0] for rows in groups.values() if len(rows) == 1][:24]
+
+
+def _direct(graph, paths, prefix):
+    def resolve(name):
+        matches = [p for p in paths if _matches(name, p)]
+        return matches[0] if len(matches) == 1 else None
+    for record in _records(graph, resolve, prefix):
         try:
-            number(m["target"])
-            unit_spec(m["unit"])
+            Graph.put(graph, [record])
         except ValueError:
             continue
-        check = dict(file=files[0], key=m["key"], item=m["item"], column=m["column"],
-                     unit_column="unit", op=OPS[m["op"].lower()], target=m["target"])
-        signature = (files[0],m["key"],m["item"],m["column"])
-        groups.setdefault(signature,[]).append(dict(id="bound."+src,kind="requirement",
-            source=node["source"],text=node["text"],unit=m["unit"],depends=[src],check=check))
-    # Multiple statements for one cell may be different scopes. Do not choose one.
-    records = [items[0] for items in groups.values() if len(items)==1][:24]
-    if records:
-        Graph.put(graph,records)
+
+
+def bind_explicit(graph, paths):
+    _direct(graph, paths, "bound.")
+
+
+def bind_table_rules(graph, paths):
+    _direct(graph, paths, "table.")
 
 
 def signature(n):
@@ -171,55 +238,6 @@ class Review:
         return message,keys
 
 
-ALL_LIMIT = re.compile(
-    r"In ([\w./-]+\.(?:csv|tsv)),? (?:each|every) row(?:'s|,)? ([\w.-]+) "
-    r"(?:shall|must) (be at least|not exceed|be at most) (-?\d+(?:\.\d+)?) ([\w%Ω²³*/^]+)\.?",re.I)
-ORDER = re.compile(
-    r"In ([\w./-]+\.(?:csv|tsv)),? (?:for each ([\w.-]+),? )?"
-    r"complete ([\w.-]+) before ([\w.-]+)\.?",re.I)
-
-
-def bind_table_rules(graph, paths):
-    """Only full, file-scoped clauses. Missing conventional headers yield UNKNOWN."""
-    proposed = {}
-    for key in sorted(graph.candidates-graph.conflicts):
-        node = graph.nodes[key]
-        text = node["text"]
-        m = ALL_LIMIT.fullmatch(text) or ORDER.fullmatch(text.rstrip("."))
-        if not m or CONDITIONAL.search(text):
-            continue
-        matches = [p for p in paths if p==m[1] or PurePosixPath(p).name==m[1]]
-        if len(matches)!=1 or len(matches[0])>300:
-            continue
-        if m.re is ALL_LIMIT:
-            unit=m[5]
-            try:
-                number(m[4])
-                unit_spec(unit)
-            except ValueError:
-                continue
-            check=dict(file=matches[0],op="all"+OPS[m[3].lower()],column=m[2],
-                       unit_column="unit",target=m[4])
-            signature=(matches[0],m[2])
-        else:
-            if m[3]==m[4]:
-                continue
-            unit="1"
-            check=dict(file=matches[0],op="before",column="activity",start="start",
-                       end="end",item=m[3],target=m[4])
-            if m[2]:
-                check["key"]=m[2]
-            signature=(matches[0],m[2],tuple(sorted((m[3],m[4]))))
-        proposed.setdefault(signature,[]).append(dict(id="table."+key,kind="requirement",
-            text=text,source=node["source"],unit=unit,depends=[key],check=check))
-    for rows in list(proposed.values())[:24]:
-        if len(rows)==1:
-            try:
-                Graph.put(graph,rows)
-            except ValueError:
-                continue
-
-
 def uncovered(graph, bound):
     """Return IDs only. Scope is decided by the builder against the original source."""
     ids = graph.candidates - bound - graph.conflicts
@@ -253,3 +271,62 @@ def binding_hint(text):
     if m:
         return dict(op="before",item=m[1],target=m[2],key=m[3])
     return None
+
+
+# Executed inside the task, never on agent-local files. Inspect names only. The
+# verifier itself reads the exact packed member and checks row/column/units.
+_LIST_TABLES = r"""
+import json, os, stat, sys, zipfile
+tables = []
+for i, path in enumerate(json.loads(sys.argv[1])):
+    if not os.path.isfile(path) or os.path.islink(path) or os.path.getsize(path) > 128*1024*1024:
+        raise ValueError("archive unavailable")
+    with zipfile.ZipFile(path) as z:
+        if len(z.infolist()) > 4096:
+            raise ValueError("too many entries")
+        for entry in z.infolist():
+            n = entry.filename
+            if not n.lower().endswith((".csv", ".tsv")):
+                continue
+            if (len(n)>300 or n != entry.orig_filename or "\\" in n or ":" in n or
+                    any(x in ("", ".", "..") for x in n.split("/")) or
+                    stat.S_ISLNK(entry.external_attr >> 16) or len(tables) >= 128):
+                raise ValueError("ambiguous archive")
+            tables.append([i,n])
+payload = json.dumps(tables)
+if len(payload) <= 12000:
+    print("TABLES " + payload)
+"""
+
+
+async def bind_exports(graph, paths, session, end):
+    """Re-resolve named tables after repacks. Missing or competing members never pass."""
+    archives = sorted({p for p in paths if p.lower().endswith(".zip")})
+    records = []
+    budget = min(5, int(end - time.monotonic() - 15))
+    if (0 < len(archives) <= 8 and budget >= 1 and
+            any(_scope(graph.nodes[k]["text"]) for k in graph.candidates)):
+        command = ("python3 -I - " + shlex.quote(json.dumps(archives)) +
+                   " <<'PLE_TABLES'\n" + _LIST_TABLES + "\nPLE_TABLES")
+        try:
+            result = await session.exec(command, budget)
+            data = json.loads(next(line[7:] for line in result["output"].splitlines()
+                                   if line.startswith("TABLES ")))
+            tables = [(archives[i], name) for i, name in data]
+
+            def resolve(name):
+                parent, sep, member = name.rpartition("::")
+                if not sep and any(_matches(name, p) for p in paths):
+                    return
+                if sep and sum(_matches(parent, p) for p in archives) != 1:
+                    return
+                matches = [(box, n) for box, n in tables if (not sep or _matches(parent, box))
+                           and _matches(member.casefold(), n.casefold())]
+                if len(matches) == 1 and _matches(member, matches[0][1]):
+                    return "::".join(matches[0])
+
+            records = _records(graph, resolve)
+        except Exception:
+            # No partial inventory on timeout, missing archive or invalid result.
+            records = []
+    graph.refresh_exports(records)

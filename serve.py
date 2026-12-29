@@ -1167,11 +1167,18 @@ class Agent:
     ]
     self.only_tools = only_tools
     self.domain_tools = {}
+    self.crosscheck = None
     if only_tools is None and not read_only:
       import specialists
       for domain in getattr(session, "specialists", ()):
         self.domain_tools["check_" + domain] = domain
         self.tools.append(specialists.definition(tool, domain))
+      if self.domain_tools:
+        self.crosscheck = specialists.Review(self.domain_tools.values())
+        self.tools.append(tool("skip_crosscheck", "Record why this formula cannot be applied. "
+            "Do not substitute guesses for missing evidence.", ["domain","reason"],
+            domain={"type":"string","enum":list(self.domain_tools.values())},
+            reason={"type":"string","enum":["missing_inputs","outside_scope","incompatible_basis"]}))
     self.memory = getattr(session, "engineering_memory", None) if only_tools is None else None
     if self.memory is not None:
       import engineering_memory
@@ -1308,6 +1315,16 @@ class Agent:
                 ),
             })
             continue
+          if self.crosscheck:
+            note = self.crosscheck.challenge(self.session.time_left())
+            if note:
+              await self.session.log("crosscheck: challenge")
+              self.messages.append({"role":"user","content":note})
+              nudges, head = 0, ""
+              continue
+            for domain in self.crosscheck.domains:
+              outcome = self.crosscheck.results.get(domain, "unanswered")
+              await self.session.log(f"crosscheck: domain={domain} outcome={outcome}")
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
         await self.session.log(f"empty turn {nudges} (finish {reply.finish})")
@@ -2097,11 +2114,21 @@ class Agent:
     Returns:
       The tool output or error string.
     """
+    if name == "skip_crosscheck" and getattr(self, "crosscheck", None):
+      domain, reason = args.get("domain"), args.get("reason")
+      if domain not in self.crosscheck.domains or reason not in ("missing_inputs","outside_scope","incompatible_basis"):
+        return "error: select an offered domain and reason"
+      if domain in self.crosscheck.results:
+        return "Already recorded. Use the calculator for a revised check."
+      self.crosscheck.results[domain] = reason
+      return "Recorded as unverified. Use an appropriate independent method where possible."
     if name in getattr(self, "domain_tools", {}):
       import specialists
       domain = self.domain_tools[name]
       try:
         result = specialists.run(domain, args)
+        if self.crosscheck:
+          self.crosscheck.record(domain, result)
         status = "computed"
       except (ValueError, TypeError, ArithmeticError) as exc:
         status = "invalid"

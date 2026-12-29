@@ -325,7 +325,9 @@ def test_dry_run_layout():
   assert harness.dry_run_layout("python3 solution.py", "/x/output/solution.py") == ("python3 solution.py", "solution.py")
 
 
-def test_dry_run_finds_script_where_command_expects(tmp_path):
+def test_dry_run_finds_script_where_command_expects(tmp_path, monkeypatch):
+  # Test launch layout independently from the intentionally incomplete IFC stub.
+  monkeypatch.setenv("PLE_CLASH", "0")
   import asyncio
   sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
   from test_pipeline import FakeSession
@@ -411,7 +413,8 @@ def test_dry_run_flags_invalid_ifc_the_script_produces(tmp_path, monkeypatch):
   p.paths = [str(out / "solution.py")]
   p.runs = {str(out / "solution.py"): "python3 output/solution.py"}
   probs = asyncio.run(p.dry_runs())
-  assert len(probs) == 1 and "invalid IFC" in probs[0] and "IFCBUILDING" in probs[0]
+  assert "invalid IFC" in probs[0] and "IFCBUILDING" in probs[0]
+  assert all(p.startswith("[CHECK] IFC geometry check incomplete") for p in probs[1:])
 
 
 def test_dry_run_flags_scratch_and_hardcoded_paths(tmp_path, monkeypatch):

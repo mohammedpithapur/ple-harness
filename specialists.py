@@ -110,6 +110,8 @@ def select(route, brief):
     if os.getenv("PLE_SPECIALISTS") != "1":
         return ()
     choices = list(route.domains)
+    if re.search(r"\b(?:unit rates?|bill of quantities|line items?|cost estimate|engineer.s estimate)\b",brief,re.I):
+        choices.insert(0,"estimate")
     if route.mode == "geometry" and "bim" not in choices:
         choices.insert(0,"bim")
     for domain,pattern in (("bim",r"quantity takeoff|device takeoff|equipment schedule"),
@@ -127,7 +129,7 @@ def guide(domains):
             "from sources. Use check_<domain> for an independent cross-check of a governing case only "
             "when its assumptions hold. Negative margins indicate a shortfall. Do not invent missing "
             "inputs. Compare results against the reopened deliverable and bind supported output checks. "
-            "Reconcile shared inputs across disciplines.\n" +
+            "Before finishing use each applicable check or skip_crosscheck with the reason. Reconcile shared inputs across disciplines.\n" +
             "\n".join(d+": "+PROFILES[d][1] for d in domains))
 
 
@@ -161,3 +163,51 @@ def run(domain, args):
             if key not in VECTOR and key not in SIGNED and (x<0 or (x==0 and key in POSITIVE)):
                 raise ValueError("invalid magnitude for "+key)
     return json.dumps(fn(**args),allow_nan=False)
+
+
+def estimate(quantity, unit_rate, stated_total, tolerance):
+    """A single nonnegative line item, same currency and quantity basis, no extra tax or markup."""
+    value = quantity * unit_rate
+    return dict(recomputed=value, difference=stated_total-value,
+                reconciliation_margin=tolerance-abs(stated_total-value))
+
+
+PROFILES["estimate"] = (estimate,
+    "Reconcile measured quantities and unit rates to each extended amount. Account for "
+    "rounding, inclusions and exclusions. Reconcile subtotal, markup, tax and grand total.")
+
+
+class Review:
+    """One bounded challenge per builder. A valid calculation is still only advisory."""
+    def __init__(self, domains):
+        self.domains = tuple(domains)
+        self.results = {}
+        self.prompted = False
+
+    def record(self, domain, result):
+        values = json.loads(result)
+        risk = (any("margin" in k and isinstance(v, (int, float)) and v < 0
+                    for k, v in values.items()) or values.get("inspect_geometry", False)
+                or values.get("interval", "within") != "within")
+        self.results[domain] = "review" if risk else "computed"
+
+    def challenge(self, time_left):
+        if not self.domains or self.prompted or time_left is None or time_left < 180:
+            return ""
+        pending = [d for d in self.domains if d not in self.results]
+        risk = [d for d,v in self.results.items() if v=="review"]
+        if not pending and not risk:
+            return ""
+        self.prompted = True
+        note = []
+        if risk:
+            note.append("Reconcile the flagged result for "+", ".join(risk)+
+                        " against the latest export. Recompute after any change.")
+        if pending:
+            note.append("For each applicable governing case call "+
+                        ", ".join("check_"+d for d in pending)+
+                        " using verified source values and units. If a formula is unsuitable or inputs "
+                        "are unavailable, call skip_crosscheck with the reason. Never guess inputs.")
+        return ("Independent review before finishing. "+" ".join(note)+
+                " Check actual delivered values. Correct confirmed errors only. Keep internal "
+                "reasoning out of deliverables, then provide the requested final answer.")
