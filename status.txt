@@ -1,0 +1,45 @@
+2026-12-28T23:00:59Z start disk before: / 85G
+2026-12-28T23:03:08Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-28T23:03:10Z harbor ok
+2026-12-28T23:03:11Z kit ok
+2026-12-28T23:03:11Z entry ok readers=1 ctx=200000 extra=[PLE_BUDGET_SEC=16800 PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=FULL29 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-28T23:03:12Z exclusive slot=2 slots=4 queue_gap=2s
+2026-12-28T23:48:14Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T00:33:16Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T01:18:17Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T02:03:18Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T02:15:24Z queue calls=361 upstream_429=172
+registrar: 210 + 43 row
+draft: reminder at 35 %, missing 1
+work: done
+early gate: 0 urgent of 2
+look 1: start, tables, 65 min
+work-look+1: done
+look 2: start, tables, 91 min
+work-look+2: done
+citations: 2 file
+thin gate 1: 2 defect
+thin gate 2: 1 defect
+thin gate 3: 1 defect
+thin gate 4: 0 defect
+citations: 0 file
+2026-12-29T02:15:24Z memory cuts=1 rewrites=0
+inventory: candidates=168 linked=0 bound=0 passing=0 conflicts=108
+inventory: candidates=168 linked=0 bound=0 passing=0 conflicts=108
+memory: nodes=341 queries=3 checked=0 pending=0
+memory: nodes=341 queries=3 checked=0 pending=0
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=1 sent=3 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+2026-12-29T02:15:24Z joint telemetry offered=yes solved_marker=no-record
+grader aggregates {"valid": 1.0}
+specialists: mode=optimize offered=bim,structural
+retrieval: auto=29 records=19 manual=3
+retrieval: auto=35 records=22 manual=3
+retrieval: auto=35 records=22 manual=3
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+2026-12-29T02:15:25Z run rc=0 min=192 reward=0.3243 429s=169 disk-left=120G
+2026-12-29T02:15:25Z END done, encrypted 1M
