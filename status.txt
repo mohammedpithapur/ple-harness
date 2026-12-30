@@ -1,0 +1,83 @@
+2026-12-29T20:39:24Z start disk before: / 89G
+2026-12-29T20:41:11Z disk after cleanup: / 127G, docker 127G, cpus 4, mem 15G, docker 28.0.4
+2026-12-29T20:41:13Z harbor ok
+2026-12-29T20:41:14Z kit ok
+2026-12-29T20:41:14Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=ASSURED model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-29T20:41:14Z exclusive slot=3 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-29T20:41:16Z budget solver_s=18188 eval_s=20588 setup_s=112
+2026-12-29T21:26:16Z alive min=45 mem-free=14G disk=124G turns=0 containers=4
+2026-12-29T22:11:18Z alive min=90 mem-free=14G disk=124G turns=0 containers=4
+2026-12-29T22:56:19Z alive min=135 mem-free=14G disk=124G turns=0 containers=4
+2026-12-29T23:41:21Z alive min=180 mem-free=14G disk=124G turns=0 containers=4
+2026-12-30T00:26:22Z alive min=225 mem-free=14G disk=124G turns=0 containers=4
+2026-12-30T01:11:23Z alive min=270 mem-free=14G disk=124G turns=0 containers=4
+2026-12-30T01:18:17Z queue calls=443 upstream_429=121 ok=314 io_errors=8 wait_s=7298.9 pace_s=6213.9 cooldown_s=555.5
+registrar: 90 + 20 row
+draft: reminder at 35 %, missing 1
+work: done
+early gate: 0 urgent of 4
+look 1: start, tables, 25 min
+work-look+1: done
+look 2: start, tables, 25 min
+work-look+2: done
+look 3: start, tables, 25 min
+work-look+3: done
+citations: 0 file
+thin gate 1: 5 defect
+thin gate 2: 1 defect
+thin gate 3: 1 defect
+thin gate 4: 1 defect
+2026-12-30T01:18:17Z memory cuts=5 rewrites=0
+inventory: candidates=164 linked=0 bound=0 passing=0 conflicts=25
+inventory: candidates=164 linked=0 bound=0 passing=0 conflicts=25
+memory: nodes=334 queries=0 checked=0 pending=0
+memory: nodes=334 queries=0 checked=0 pending=0
+repair: attempts=6 sent=18 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+2026-12-30T01:18:17Z joint telemetry offered=yes solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "recall_hard": 0.76, "register_precision": 1.0, "register_recall_hard": 0.76, "valid": 1.0}
+specialists: mode=geometry offered=revisions,electrical
+      3 specialist: domain=electrical result=computed
+retrieval: auto=26 records=23 manual=0
+retrieval: auto=31 records=26 manual=0
+retrieval: auto=31 records=26 manual=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: domain=revisions outcome=outside_scope
+crosscheck: domain=electrical outcome=review
+crosscheck: domain=revisions outcome=outside_scope
+crosscheck: domain=electrical outcome=review
+comparison: tradeoff
+comparison: tradeoff
+comparison: tradeoff
+comparison: tradeoff
+crosscheck: domain=revisions outcome=outside_scope
+crosscheck: domain=electrical outcome=review
+comparison: unchanged
+comparison: unchanged
+comparison: tradeoff
+comparison: tradeoff
+crosscheck: domain=revisions outcome=outside_scope
+crosscheck: domain=electrical outcome=review
+comparison: tradeoff
+comparison: tradeoff
+comparison: unchanged
+comparison: unchanged
+crosscheck: domain=revisions outcome=outside_scope
+crosscheck: domain=electrical outcome=review
+comparison: unchanged
+comparison: unchanged
+      2 budget: total=18188 review=4547 gate=2700
+      2 budget: used=16325 left=1862
+      2 independent: role=coverage parsed=0 new=0
+      2 independent: role=decision parsed=0 new=0
+      2 independent: role=delivery parsed=0 new=0
+      2 independent: role=numbers parsed=0 new=0
+      2 independent: role=revisions parsed=0 new=0
+      2 independent: role=robustness parsed=0 new=0
+     26 verified_rules: groups=0 checked=0 expected=0 defects=0 invalid=0
+2026-12-30T01:18:17Z run rc=0 min=277 reward=0.214026 429s=111 disk-left=124G
+2026-12-30T01:18:18Z END done, encrypted 2M
