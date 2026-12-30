@@ -1,0 +1,84 @@
+2026-12-30T15:11:10Z start disk before: / 85G
+2026-12-30T15:13:47Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-30T15:13:50Z harbor ok
+2026-12-30T15:13:51Z kit ok
+2026-12-30T15:13:51Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=IFC29 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-30T15:13:51Z exclusive slot=1 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-30T15:13:54Z budget solver_s=18136 eval_s=20536 setup_s=164
+2026-12-30T15:58:54Z alive min=45 mem-free=12G disk=87G turns=0 containers=4
+2026-12-30T16:43:55Z alive min=90 mem-free=12G disk=87G turns=0 containers=4
+2026-12-30T17:28:56Z alive min=135 mem-free=12G disk=87G turns=0 containers=4
+2026-12-30T18:13:58Z alive min=180 mem-free=11G disk=87G turns=0 containers=4
+2026-12-30T18:59:00Z alive min=225 mem-free=11G disk=87G turns=0 containers=4
+2026-12-30T19:44:01Z alive min=270 mem-free=11G disk=87G turns=0 containers=4
+2026-12-30T20:07:10Z queue calls=393 upstream_429=65 ok=305 io_errors=18 wait_s=6653.8 pace_s=2454.8 cooldown_s=0.0
+readers: 0 + 0 finding
+work: done
+early gate: 0 urgent of 7
+look 1: start, prose, 25 min
+work-look+1: done
+look 2: start, prose, 25 min
+work-look+2: done
+look 3: start, prose, 25 min
+work-look+3: done
+thin gate 1: 7 defect
+thin gate 2: 6 defect
+thin gate 3: 6 defect
+thin gate 4: 6 defect
+2026-12-30T20:07:11Z memory cuts=0 rewrites=0
+inventory: candidates=154 linked=0 bound=0 passing=0 conflicts=72
+inventory: candidates=154 linked=0 bound=0 passing=0 conflicts=72
+memory: nodes=331 queries=2 checked=10 pending=10
+memory: nodes=331 queries=2 checked=10 pending=10
+repair: attempts=6 sent=18 compared=0 unknown=10 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=10 fixed=0 regressed=0 preview=3
+2026-12-30T20:07:11Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+specialists: mode=numeric offered=estimate
+      2 specialist: domain=estimate result=computed
+      2 specialist: domain=estimate result=invalid
+retrieval: auto=21 records=23 manual=2
+retrieval: auto=25 records=26 manual=2
+retrieval: auto=25 records=26 manual=2
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+unresolved: category=path count=6
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=6
+unresolved: category=path count=6
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=6
+unresolved: category=path count=6
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=6
+unresolved: category=path count=6
+unresolved: category=path count=10
+unresolved: category=path count=10
+unresolved: category=path count=10
+unresolved: category=path count=10
+unresolved: category=path count=10
+unresolved: category=path count=10
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=10
+unresolved: category=path count=10
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=10
+unresolved: category=path count=10
+unresolved: category=path count=10
+unresolved: category=path count=10
+      2 batchcheck: domain=estimate expected=4 discrepancies=17 failed_rows=0 total_mismatch=0
+      4 budget: total=18136 review=4534 gate=2700
+      4 budget: used=15730 left=2405
+      4 engineering final: open_findings=0
+      4 independent: role=coverage parsed=1 new=0
+      4 independent: role=decision parsed=0 new=0
+      4 independent: role=delivery parsed=0 new=0
+      4 independent: role=numbers parsed=0 new=0
+      4 independent: role=revisions parsed=0 new=0
+      4 independent: role=robustness parsed=0 new=0
+     12 independent: role=sources parsed=0 new=0
+2026-12-30T20:07:11Z run rc=0 min=293 reward=0.086957 429s=118 disk-left=87G
+2026-12-30T20:07:11Z END done, encrypted 5M
