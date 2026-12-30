@@ -1,0 +1,85 @@
+2026-12-30T02:00:35Z start disk before: / 85G
+2026-12-30T02:03:36Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-30T02:03:39Z harbor ok
+2026-12-30T02:03:40Z kit ok
+2026-12-30T02:03:40Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=ASSURED model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-30T02:03:40Z exclusive slot=2 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-30T02:03:43Z budget solver_s=18112 eval_s=20512 setup_s=188
+2026-12-30T02:48:43Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-30T03:33:44Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-30T04:18:45Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-30T05:03:47Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+2026-12-30T05:48:48Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+2026-12-30T06:25:14Z queue calls=597 upstream_429=35 ok=548 io_errors=14 wait_s=9157.1 pace_s=3267.6 cooldown_s=136.6
+registrar: 0 row
+work: done
+early gate: 0 urgent of 7
+look 1: start, tables, 25 min
+work-look+1: done
+look 2: start, tables, 25 min
+work-look+2: done
+look 3: start, tables, 25 min
+work-look+3: done
+citations: 2 file
+thin gate 1: 8 defect
+thin gate 2: 7 defect
+citations: 0 file
+thin gate 3: 8 defect
+thin gate 4: 7 defect
+2026-12-30T06:25:14Z memory cuts=8 rewrites=0
+inventory: candidates=171 linked=0 bound=0 passing=0 conflicts=30
+inventory: candidates=171 linked=0 bound=0 passing=0 conflicts=30
+memory: nodes=339 queries=10 checked=3 pending=3
+memory: nodes=339 queries=10 checked=3 pending=3
+repair: attempts=6 sent=18 compared=0 unknown=3 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=3 fixed=0 regressed=0 preview=3
+2026-12-30T06:25:14Z joint telemetry offered=yes solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "valid": 1.0}
+specialists: mode=optimize offered=hydraulic,bim
+      2 specialist: domain=hydraulic result=computed
+retrieval: auto=25 records=24 manual=10
+retrieval: auto=30 records=28 manual=10
+retrieval: auto=30 records=28 manual=10
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+unresolved: category=field count=3
+unresolved: category=field count=3
+comparison: unchanged
+comparison: unchanged
+unresolved: category=field count=3
+unresolved: category=field count=3
+unresolved: category=field count=3
+unresolved: category=field count=3
+comparison: review
+comparison: review
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+unresolved: category=field count=3
+unresolved: category=field count=3
+comparison: review
+comparison: review
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+unresolved: category=field count=3
+unresolved: category=field count=3
+comparison: review
+comparison: review
+unresolved: category=field count=3
+unresolved: category=field count=3
+      2 budget: total=18112 review=4528 gate=2700
+      2 budget: used=15504 left=2607
+      2 independent: role=coverage parsed=0 new=0
+      2 independent: role=decision parsed=0 new=0
+      2 independent: role=delivery parsed=0 new=0
+      2 independent: role=geometry parsed=0 new=0
+      2 independent: role=numbers parsed=0 new=0
+      2 independent: role=revisions parsed=0 new=0
+      2 independent: role=robustness parsed=0 new=0
+      2 register recovery: empty
+     22 verified_rules: groups=0 checked=0 expected=0 defects=2 invalid=2
+      4 verified_rules: groups=0 checked=0 expected=2 defects=3 invalid=1
+2026-12-30T06:25:14Z run rc=0 min=261 reward=0.158333 429s=32 disk-left=120G
+2026-12-30T06:25:14Z END done, encrypted 2M
