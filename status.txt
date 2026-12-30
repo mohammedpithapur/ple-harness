@@ -1,0 +1,84 @@
+2026-12-29T20:39:24Z start disk before: / 89G
+2026-12-29T20:42:14Z disk after cleanup: / 127G, docker 127G, cpus 4, mem 15G, docker 28.0.4
+2026-12-29T20:42:16Z harbor ok
+2026-12-29T20:42:16Z kit ok
+2026-12-29T20:42:17Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=ASSURED model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-29T20:42:17Z exclusive slot=0 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-29T20:42:19Z budget solver_s=18125 eval_s=20525 setup_s=175
+2026-12-29T21:27:19Z alive min=45 mem-free=14G disk=124G turns=0 containers=4
+2026-12-29T22:12:21Z alive min=90 mem-free=14G disk=124G turns=0 containers=4
+2026-12-29T22:57:22Z alive min=135 mem-free=14G disk=124G turns=0 containers=4
+2026-12-29T23:42:23Z alive min=180 mem-free=14G disk=124G turns=0 containers=4
+2026-12-30T00:27:24Z alive min=225 mem-free=14G disk=124G turns=0 containers=4
+2026-12-30T01:12:25Z alive min=270 mem-free=14G disk=124G turns=0 containers=4
+2026-12-30T01:26:00Z queue calls=421 upstream_429=81 ok=332 io_errors=7 wait_s=7.2 pace_s=4145.0 cooldown_s=0.0
+draft: reminder at 35 %, missing 2
+draft: reminder at 51 %, missing 1
+work: done
+early gate: 4 urgent of 25
+look 1: start, tables, 20 min
+work-look+1: done
+look 2: start, tables, 16 min
+work-look+2: done
+look 3: start, tables, 15 min
+work-look+3: done
+citations: 0 file
+thin gate 1: 30 defect
+thin gate 2: 17 defect
+thin gate 3: 17 defect
+thin gate 4: 26 defect
+thin gate 5: 26 defect
+thin gate 6: 26 defect
+thin gate 7: 26 defect
+thin gate 8: 26 defect
+2026-12-30T01:26:00Z memory cuts=4 rewrites=1
+inventory: candidates=13 linked=6 bound=6 passing=0 conflicts=0
+inventory: candidates=13 linked=6 bound=6 passing=0 conflicts=0
+memory: nodes=25 queries=0 checked=6 pending=6
+memory: nodes=25 queries=0 checked=6 pending=6
+repair: attempts=6 sent=16 compared=0 unknown=6 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=16 compared=0 unknown=6 fixed=0 regressed=0 preview=3
+2026-12-30T01:26:00Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"valid": 1.0}
+specialists: mode=geometry offered=bim,electrical
+      1 specialist: domain=bim result=computed
+retrieval: auto=65 records=18 manual=0
+retrieval: auto=71 records=18 manual=0
+retrieval: auto=71 records=18 manual=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: domain=bim outcome=computed
+crosscheck: domain=electrical outcome=unanswered
+unresolved: category=format count=6
+unresolved: category=format count=6
+comparison: tradeoff
+comparison: tradeoff
+unresolved: category=format count=6
+unresolved: category=format count=6
+comparison: tradeoff
+comparison: tradeoff
+crosscheck: domain=bim outcome=computed
+crosscheck: domain=electrical outcome=unanswered
+unresolved: category=format count=6
+unresolved: category=format count=6
+comparison: tradeoff
+comparison: tradeoff
+crosscheck: domain=bim outcome=computed
+crosscheck: domain=electrical outcome=unanswered
+unresolved: category=format count=6
+unresolved: category=format count=6
+comparison: tradeoff
+comparison: tradeoff
+unresolved: category=format count=6
+unresolved: category=format count=6
+      2 budget: total=18125 review=4531 gate=2700
+      2 budget: used=16797 left=1327
+     56 geometry: models=1 segments=38 ports=0 open=0 gaps=0 unmeasured=0 splits=4 clashes=13 incomplete=0
+      4 geometry: models=1 segments=41 ports=0 open=0 gaps=0 unmeasured=0 splits=4 clashes=17955 incomplete=1
+      2 independent: role=coverage parsed=0 new=0
+      2 independent: role=geometry parsed=0 new=0
+2026-12-30T01:26:01Z run rc=0 min=283 reward=0.0 429s=81 disk-left=124G
+2026-12-30T01:26:01Z END done, encrypted 2M
