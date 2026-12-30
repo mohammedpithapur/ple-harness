@@ -1,0 +1,77 @@
+2026-12-29T20:39:20Z start disk before: / 85G
+2026-12-29T20:41:49Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-29T20:41:52Z harbor ok
+2026-12-29T20:41:53Z kit ok
+2026-12-29T20:41:53Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=ASSURED model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-29T20:41:53Z exclusive slot=2 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-29T20:41:56Z budget solver_s=18144 eval_s=20544 setup_s=156
+2026-12-29T21:26:56Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T22:11:57Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T22:56:58Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-29T23:42:00Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+2026-12-30T00:27:01Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+2026-12-30T01:12:02Z alive min=270 mem-free=14G disk=120G turns=1798 containers=2
+2026-12-30T01:57:04Z alive min=315 mem-free=14G disk=120G turns=1801 containers=2
+2026-12-30T02:00:17Z queue calls=474 upstream_429=95 ok=373 io_errors=6 wait_s=7098.2 pace_s=7075.5 cooldown_s=363.9
+registrar: 30 row
+draft: reminder at 35 %, missing 1
+work: done
+early gate: 1 urgent of 4
+look 1: start, tables, 14 min
+work-look+1: done
+look 2: start, tables, 9 min
+work-look+2: done
+look 3: start, tables, 8 min
+work-look+3: done
+citations: 0 file
+thin gate 1: 4 defect
+thin gate 2: 2 defect
+thin gate 3: 2 defect
+thin gate 4: 2 defect
+2026-12-30T02:00:17Z memory cuts=3 rewrites=1
+inventory: candidates=157 linked=0 bound=0 passing=0 conflicts=90
+inventory: candidates=157 linked=0 bound=0 passing=0 conflicts=90
+memory: nodes=332 queries=6 checked=0 pending=0
+memory: nodes=332 queries=6 checked=0 pending=0
+repair: attempts=6 sent=18 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+2026-12-30T02:00:17Z joint telemetry offered=yes solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "recall_hard": 0.8235294117647058, "register_precision": 0.868421052631579, "register_recall_hard": 0.8235294117647058, "valid": 1.0}
+specialists: mode=optimize offered=revisions,structural
+retrieval: auto=29 records=22 manual=6
+retrieval: auto=34 records=24 manual=6
+retrieval: auto=34 records=24 manual=6
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: domain=revisions outcome=missing_inputs
+crosscheck: domain=structural outcome=outside_scope
+comparison: tradeoff
+comparison: tradeoff
+comparison: tradeoff
+comparison: tradeoff
+crosscheck: domain=revisions outcome=missing_inputs
+crosscheck: domain=structural outcome=outside_scope
+comparison: tradeoff
+comparison: tradeoff
+crosscheck: domain=revisions outcome=missing_inputs
+crosscheck: domain=structural outcome=outside_scope
+comparison: unchanged
+comparison: unchanged
+comparison: tradeoff
+comparison: tradeoff
+crosscheck: domain=revisions outcome=missing_inputs
+crosscheck: domain=structural outcome=outside_scope
+comparison: unchanged
+comparison: unchanged
+crosscheck: domain=revisions outcome=missing_inputs
+crosscheck: domain=structural outcome=outside_scope
+comparison: unchanged
+comparison: unchanged
+      2 budget: total=18144 review=4536 gate=2700
+      2 budget: used=15799 left=2344
+     26 verified_rules: groups=0 checked=0 expected=0 defects=0 invalid=0
+2026-12-30T02:00:17Z run rc=0 min=318 reward=0.107843 429s=91 disk-left=120G
+2026-12-30T02:00:17Z END done, encrypted 2M
