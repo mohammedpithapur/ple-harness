@@ -1,0 +1,338 @@
+"""Bounded IFC4 orthogonal routing. All public dimensions in engineering world mm.
+See IFC_ROUTING.md. This constructs candidates for explicit, independent runs.
+"""
+import itertools
+import math
+import os
+from pathlib import Path
+import tempfile
+
+import ifcopenshell as ifc
+import ifcopenshell.geom
+from ifcopenshell.util import placement, unit
+import numpy as np
+
+EPS = .01
+KINDS = {"pipe":"Pipe", "duct":"Duct", "tray":"CableCarrier"}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def scalar(x):
+    require(type(x) in (int,float) and math.isfinite(x) and abs(x)<=1e9,"invalid dimension")
+    return float(x)
+
+
+def xyz(p):
+    require(isinstance(p,list) and len(p)==3,"expected XYZ")
+    return np.array([scalar(x) for x in p])
+
+
+def scale(m):
+    require(m.schema=="IFC4" and len(m.by_type("IfcProject"))==1 and
+            unit.get_project_unit(m,"LENGTHUNIT"),"need one IFC4 project with length units")
+    return unit.calculate_unit_scale(m)*1000.
+
+
+def bbox(e):
+    settings=ifc.geom.settings()
+    settings.set("use-world-coords",True)
+    settings.set("mesher-angular-deflection",.1)
+    shape=ifc.geom.create_shape(settings,e)
+    v=np.array(shape.geometry.verts).reshape(-1,3)*1000.
+    require(len(v)>=4 and np.isfinite(v).all(),"unmeasured body")
+    return np.array([v.min(0),v.max(0)])
+
+
+def obstacles(m):
+    result={}
+    for e in m.by_type("IfcElement"):
+        if e.is_a("IfcFeatureElementSubtraction") or not e.Representation:
+            continue
+        require(e.GlobalId not in result,"duplicate obstacle")
+        box=bbox(e)
+        result[e.GlobalId]=box
+        require(len(result)<=2048,"obstacle limit")
+    return result
+
+
+def pose(port,mm):
+    require(port.ObjectPlacement and port.ObjectPlacement.is_a("IfcLocalPlacement"),"unknown port pose")
+    matrix=placement.get_local_placement(port.ObjectPlacement)
+    return matrix[:3,3]*mm,matrix[:3,2]
+
+
+def inspect_scene(source):
+    m=ifc.open(str(source))
+    mm=scale(m)
+    return dict(obstacles={k:b.tolist() for k,b in obstacles(m).items()},
+                ports={p.GlobalId:pose(p,mm)[0].tolist() for p in m.by_type("IfcDistributionPort")
+                       if p.ObjectPlacement},storeys=[s.GlobalId for s in m.by_type("IfcBuildingStorey")])
+
+
+def size(r):
+    require(set(r)<=set("id kind start end diameter width height bend clearance".split()),"unknown route field")
+    require(r["kind"] in KINDS and isinstance(r["id"],str) and 0<len(r["id"])<=80,"invalid route")
+    if "diameter" in r:
+        require(r["kind"]!="tray" and not {"width","height"}.intersection(r),"invalid section")
+        w=h=scalar(r["diameter"])
+    else:
+        require(r["kind"]!="pipe","pipe requires outside diameter")
+        w,h=scalar(r["width"]),scalar(r["height"])
+        require(r["start"][2]==r["end"][2],"rectangular runs require equal elevations")
+    require(min(w,h)>2*EPS and scalar(r["bend"])>w/2 and scalar(r["clearance"])>=0,"invalid section or bend")
+    return w,h
+
+
+def pieces(r,path):
+    """Return straight and tangent bend primitives with explicit end normals."""
+    w,h=size(r)
+    pts=list(map(xyz,path))
+    require(2<=len(pts)<=256 and np.array_equal(pts[0],xyz(r["start"])) and
+            np.array_equal(pts[-1],xyz(r["end"])),"wrong route endpoints")
+    R=r["bend"]
+    dirs=[]
+    for a,b in zip(pts,pts[1:]):
+        d=b-a
+        require(np.count_nonzero(d)==1 and ("diameter" in r or d[2]==0),"unsupported direction")
+        dirs.append(np.sign(d))
+    for i,u in enumerate(dirs):
+        a=pts[i]+(R*u if i else 0)
+        b=pts[i+1]-(R*u if i+1<len(dirs) else 0)
+        require((b-a)@u>EPS,"insufficient straight length for bends")
+        yield a,b,u,u,None
+        if i+1<len(dirs):
+            v=dirs[i+1]
+            require(u@v==0,"invalid bend")
+            yield b,pts[i+1]+R*v,u,v,b+R*v
+
+
+def entity(m,kind,**kw):
+    return m.create_entity("Ifc"+kind,GlobalId=ifc.guid.new(),**kw)
+
+
+def point(m,p):
+    return m.createIfcCartesianPoint(tuple(map(float,p)))
+
+
+def axes(m,p,z):
+    x=np.eye(3)[np.argmin(abs(z))]
+    return m.createIfcAxis2Placement3D(point(m,p),m.createIfcDirection(tuple(map(float,z))),
+                                      m.createIfcDirection(tuple(map(float,x))))
+
+
+def solid(m,r,p,mm):
+    a,b,u,v,c=p
+    w,h=size(r)
+    if "diameter" in r:
+        if c is None:
+            curve=m.createIfcPolyline([point(m,a/mm),point(m,b/mm)])
+        else:
+            mid=c+(u-v)*r["bend"]/math.sqrt(2)
+            coords=m.createIfcCartesianPointList3D((np.array([a,mid,b])/mm).tolist())
+            curve=m.createIfcIndexedPolyCurve(coords,[m.createIfcArcIndex((1,2,3))],False)
+        return "AdvancedSweptSolid",m.createIfcSweptDiskSolid(curve,w/(2*mm))
+    # Horizontal rectangular extrusion with a faceted annular elbow.
+    z=np.array([0.,0.,1.])
+    if c is None:
+        t=np.cross(z,u)*w/2
+        poly=[a-t,b-t,b+t,a+t]
+    else:
+        poly=[]
+        for radius,angles in [(r["bend"]+w/2,range(25)),(r["bend"]-w/2,reversed(range(25)))]:
+            for j in angles:
+                theta=j*math.pi/48
+                poly.append(c+radius*(math.sin(theta)*u-math.cos(theta)*v))
+    line=m.createIfcPolyline([point(m,q[:2]/mm) for q in poly+[poly[0]]])
+    profile=m.createIfcArbitraryClosedProfileDef("AREA",None,line)
+    origin=axes(m,[0,0,(a[2]-h/2)/mm],z)
+    return "SweptSolid",m.createIfcExtrudedAreaSolid(profile,origin,m.createIfcDirection((0.,0.,1.)),h/mm)
+
+
+def build(m,storey,r,path):
+    mm=scale(m)
+    contexts=[c for c in m.by_type("IfcGeometricRepresentationSubContext") if c.ContextIdentifier=="Body"]
+    require(len(contexts)==1 and storey.is_a("IfcBuildingStorey"),"need unique Body context and storey")
+    elements=[]
+    previous=None
+    for i,p in enumerate(pieces(r,path)):
+        a,b,u,v,c=p
+        typ,obj=solid(m,r,p,mm)
+        rep=m.createIfcShapeRepresentation(contexts[0],"Body",typ,[obj])
+        origin=m.createIfcLocalPlacement(None,axes(m,[0,0,0],np.array([0,0,1])))
+        e=entity(m,KINDS[r["kind"]]+("Segment" if c is None else "Fitting"),
+                 Name=r["id"]+"-"+str(i),ObjectPlacement=origin,
+                 Representation=m.createIfcProductDefinitionShape(None,None,[rep]),
+                 PredefinedType="BEND" if c is not None else ("CABLETRAYSEGMENT" if r["kind"]=="tray" else "RIGIDSEGMENT"))
+        ports=[entity(m,"DistributionPort",FlowDirection=flow,
+                      ObjectPlacement=m.createIfcLocalPlacement(origin,axes(m,q/mm,d)))
+               for flow,q,d in [("SINK",a,-u),("SOURCE",b,v)]]
+        entity(m,"RelNests",RelatingObject=e,RelatedObjects=ports)
+        if previous is not None:
+            entity(m,"RelConnectsPorts",RelatingPort=previous,RelatedPort=ports[0])
+        previous=ports[1]
+        elements.append(e)
+    entity(m,"RelContainedInSpatialStructure",RelatedElements=elements,RelatingStructure=storey)
+    system=entity(m,"DistributionSystem",Name=r["id"])
+    entity(m,"RelAssignsToGroup",RelatedObjects=elements,RelatingGroup=system)
+    return [e.GlobalId for e in elements]
+
+
+def distance(a,b):
+    return np.linalg.norm(np.maximum(0,np.maximum(a[0]-b[1],b[0]-a[1])))
+
+
+def replay(output,spec,paths,ids,original):
+    """Remeasure physical world geometry and connections after STEP serialization."""
+    m=ifc.open(str(output))
+    mm=scale(m)
+    bounds=np.array(list(map(xyz,spec["bounds"])))
+    names=[r["id"] for r in spec["routes"]]
+    require(len(set(names))==len(names)>0 and set(ids)==set(paths)==set(names),"route coverage")
+    observed=obstacles(m)
+    added=list(itertools.chain.from_iterable(ids.values()))
+    require(len(added)==len(set(added)) and not set(added).intersection(original) and
+            set(observed)==set(original).union(added),"unexpected geometry scope")
+    for gid,box in original.items():
+        require(np.allclose(observed[gid],box,atol=EPS,rtol=0),"existing geometry changed")
+    used=[]
+    for r in spec["routes"]:
+        k=r["id"]
+        cl=scalar(r["clearance"])
+        shapes=list(pieces(r,paths[k]))
+        require(len(shapes)==len(ids[k]),"missing pieces")
+        w,h=size(r)
+        chain=[]
+        for i,(gid,(a,b,u,v,c)) in enumerate(zip(ids[k],shapes)):
+            e=m.by_guid(gid)
+            require(e.is_a()=="Ifc"+KINDS[r["kind"]]+("Segment" if c is None else "Fitting"),"wrong class")
+            require(any(rel.RelatingGroup.is_a("IfcDistributionSystem") and rel.RelatingGroup.Name==k
+                        for rel in e.HasAssignments if rel.is_a("IfcRelAssignsToGroup")),"wrong system")
+            require(len(e.ContainedInStructure)==1 and e.ContainedInStructure[0].RelatingStructure.GlobalId==spec["storey"],"wrong storey")
+            ps=[q for rel in e.IsNestedBy for q in rel.RelatedObjects if q.is_a("IfcDistributionPort")]
+            require(len(ps)==2,"missing ports")
+            for port,q,d,flow in zip(ps,[a,b],[-u,v],["SINK","SOURCE"]):
+                pos,normal=pose(port,mm)
+                require(port.FlowDirection==flow and np.linalg.norm(pos-q)<EPS and
+                        np.linalg.norm(normal-d)<1e-6,"port pose or flow")
+            chain.extend(ps)
+            box=observed[gid]
+            rad=np.array([w,w,h])/2
+            spans=[rad*(1-abs(u)),rad*(1-abs(v))]
+            envelope=np.array([np.minimum(a-spans[0],b-spans[1]),np.maximum(a+spans[0],b+spans[1])])
+            require(np.allclose(box,envelope,rtol=0,atol=max(.1,w*.002)),"section or placement mismatch")
+            # Check against the union with the ideal bounds so tessellation
+            # cannot shrink a new circular section through a clearance limit.
+            box=np.array([np.minimum(box[0],envelope[0]),np.maximum(box[1],envelope[1])])
+            require(np.all(box[0]>=bounds[0]+cl-1e-6) and np.all(box[1]<=bounds[1]-cl+1e-6),"outside bounds")
+            for other in original.values():
+                require(distance(box,other)>0 and distance(box,other)>=cl-1e-6,"obstacle clearance")
+            for name,index,other,gap in used:
+                if name==k and i==index+1: continue
+                delta=distance(box,other)
+                require(delta>0 and delta>=max(gap,cl)-1e-6,"route clearance")
+            used.append((k,i,box,cl))
+        for j,port in enumerate(chain):
+            links=list(port.ConnectedTo)+list(port.ConnectedFrom)
+            if j in (0,len(chain)-1):
+                require(not links,"unexpected terminal link")
+            else:
+                require(len(links)==1 and links[0].RelatingPort==chain[j if j%2 else j-1] and
+                        links[0].RelatedPort==chain[j+1 if j%2 else j],"broken connection")
+    return dict(routes=len(names),pieces=len(used),ports=2*len(used),boundary_ports=2*len(names))
+
+
+def route(source,output,spec,*,seconds=15,initial=None):
+    """Repair supplied centerlines or search afresh. Only replace output after verification."""
+    import route_search
+    import time
+    require(Path(source).resolve()!=Path(output).resolve(),"never overwrite source")
+    require(0<scalar(seconds)<=120,"time limit")
+    deadline=time.monotonic()+seconds
+    require(set(spec)=={"storey","bounds","routes","bend_cost"},"invalid routing spec")
+    base=ifc.open(str(source))
+    scale(base)
+    original=obstacles(base)
+    boxes=[(np.array([np.floor(b[0]*1e6),np.ceil(b[1]*1e6)])/1e6).tolist() for b in original.values()]
+    lines=[]
+    for r in spec["routes"]:
+        w,h=size(r)
+        lines.append(dict(id=r["id"],start=r["start"],end=r["end"],radius=max(w,h)/2,
+                          clearance=r["clearance"],horizontal="diameter" not in r))
+    require(len(set(x["id"] for x in lines))==len(lines) and 1<=len(lines)<=64,"invalid route count")
+    failures=[]
+    def attempt(paths):
+        require(sum(len(points) for points in paths.values())<=1024,"route complexity limit")
+        m=ifc.open(str(source))
+        ids={r["id"]:build(m,m.by_guid(spec["storey"]),r,paths[r["id"]]) for r in spec["routes"]}
+        with tempfile.TemporaryDirectory(dir=Path(output).parent) as folder:
+            candidate=Path(folder)/"model.ifc"
+            m.write(str(candidate))
+            counts=replay(candidate,spec,paths,ids,original)
+            import ifcopenshell.validate as validator
+            logger=validator.json_logger()
+            validator.validate(str(candidate),logger)
+            require(not logger.statements,"IFC schema validation found issues")
+            os.replace(candidate,output)
+        return dict(status="VERIFIED_SCOPE",paths=paths,ids=ids,**counts,rejected=len(failures))
+    if initial is not None:
+        require(isinstance(initial,dict) and set(initial)<=set(x["id"] for x in lines)
+                and all(isinstance(v,list) for v in initial.values()),"invalid initial paths")
+        try: return attempt(initial)
+        except (ValueError,RuntimeError,KeyError) as exc: failures.append(str(exc)[:120])
+    # Preserve verified independent runs while repairing a failed draft.
+    # Only fall back to whole-scene search if the reserved space blocks recovery.
+    fixed={}
+    extra=[]
+    if initial and len(lines)>1:
+        with tempfile.TemporaryDirectory(dir=Path(output).parent) as temp:
+            partial=Path(temp)/"partial.ifc"
+            for r in spec["routes"]:
+                if time.monotonic()>=deadline: break
+                k=r["id"]
+                if k not in initial: continue
+                try:
+                    model=ifc.open(str(source))
+                    subset=[t for t in spec["routes"] if t["id"] in fixed or t["id"]==k]
+                    proposed={**fixed,k:initial[k]}
+                    ids={t["id"]:build(model,model.by_guid(spec["storey"]),t,proposed[t["id"]]) for t in subset}
+                    model.write(str(partial))
+                    replay(partial,dict(spec,routes=subset),proposed,ids,original)
+                    measured=obstacles(ifc.open(str(partial)))
+                    for gid in ids[k]:
+                        box=measured[gid]
+                        extra.append([np.floor(box[0]-r["clearance"]).tolist(),np.ceil(box[1]+r["clearance"]).tolist()])
+                    fixed=proposed
+                except (KeyError,ValueError,RuntimeError):
+                    continue
+        pending=[x for x in lines if x["id"] not in fixed]
+        if fixed and pending and time.monotonic()<deadline:
+            local=route_search.solve(spec["bounds"],boxes+extra,pending,bend_cost=spec["bend_cost"],
+                                     seconds=max(0,min(deadline-time.monotonic(),seconds/4)),gap=1.,alternatives=4)
+            for candidate in local["candidates"]:
+                try:
+                    return dict(attempt({**fixed,**candidate["routes"]}),preserved=len(fixed))
+                except (ValueError,RuntimeError,KeyError) as exc: failures.append(str(exc)[:120])
+    for padding in (0,1,2):
+        left=deadline-time.monotonic()
+        if left<=0: break
+        runs=[dict(line,radius=round(line["radius"]+padding*r["bend"],6))
+              for line,r in zip(lines,spec["routes"])]
+        result=route_search.solve(spec["bounds"],boxes,runs,bend_cost=spec["bend_cost"],
+                                  seconds=min(left,seconds/3),gap=1.,alternatives=4,node_limit=80000)
+        if not result["candidates"]: failures.append(result["reason"])
+        for candidate in result["candidates"]:
+            if time.monotonic()>deadline: break
+            try: return attempt(candidate["routes"])
+            except (ValueError,RuntimeError,KeyError) as exc: failures.append(str(exc)[:120])
+    return dict(status="UNKNOWN",rejected=len(failures),reasons=failures[:6])
+
+
+def standalone():
+    """Return dependency-inlined Python source. Caller must add task-specific entry point."""
+    search=Path(__file__).with_name("route_search.py").read_text().split("\n_search_impl = solve")[0]
+    writer=Path(__file__).read_text().split("\ndef standalone(")[0]
+    return search+"\n"+writer.replace("    import route_search\n","").replace("route_search.solve(","solve(")+"\n"

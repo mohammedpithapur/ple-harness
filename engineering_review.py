@@ -52,6 +52,19 @@ source,revision,file (absolute export or zip::member),group and option (column n
 obstacles=[[[400,300,0],[600,700,900]]],routes=[dict(id='p1',start=[50,500,500],end=[950,500,500],
 radius=20,clearance=10)],bend_cost=50). All coordinates in world mm. Inspect candidates and reroute
 conflicts. Boxes can overblock rotated objects. A polyline does not establish hydraulic or IFC compliance.""")
+    if "ifc_route" in modules:
+        parts.append("""Use ifc_route.inspect_scene(source) to measure world-mm obstacle boxes, port coordinates
+and storey GUIDs. For independent orthogonal runs on IFC4 call ifc_route.route(source,output,spec,initial=None)
+on a clean source and distinct output. spec has storey (GUID), bounds (two XYZ lists), bend_cost (mm),
+routes (list of dicts with id, kind pipe/duct/tray, start and end XYZ, bend centerline radius, clearance,
+diameter for round or width and height for horizontal rectangular). Use actual source values only.
+Optional initial maps route IDs to existing XYZ paths. VERIFIED_SCOPE covers only measured boxes and
+internal links. Two external boundaries per run remain open. Connect equipment and branches separately
+when required. UNKNOWN preserves the previous file. For a requested standalone generator, use
+ifc_route.standalone() as the source prefix then append your own argument handling, input-derived spec,
+route call and failure handling. Never depend on scratch files at grading time. For IFC checks use
+compile_source_check with where=port_x/GUID (also y,z), connected_gap/GUID/GUID, or
+box_clearance/GUID/GUID (lower bound only). Use declared deliverables and current GUIDs.""")
     if tables:
         parts.append(f"""For quantity × rate or similar products write {work}/products.json in scratch only.
 Use a list of objects like """ + """[{"source":"price schedule §2","revision":"C","file":"/output/bid.zip::lines.csv",
@@ -117,3 +130,13 @@ def solve(*args, **kwargs):
     print("search: module=%s status=" + result["status"] + " candidates=" + str(len(result["candidates"])))
     return result
 """ % name
+
+
+IFC_LOG = """
+_route_impl = route
+def route(*args, **kwargs):
+    result = _route_impl(*args, **kwargs)
+    print("ifc_route: status=%s routes=%d pieces=%d rejected=%d" % (
+        result["status"], result.get("routes",0), result.get("pieces",0), result["rejected"]))
+    return result
+"""

@@ -80,8 +80,19 @@ def bim(a_min_m, a_max_m, b_min_m, b_max_m, required_gap_m):
                 inspect_geometry=(gap==0 or gap<required_gap_m))
 
 
+def cfd(width_m, height_m, pressure_gradient_Pa_m, viscosity_Pa_s, density_kg_m3):
+    """Mesh-refined steady fully developed rectangular laminar duct CFD; no 3D or turbulence."""
+    from engineering_solvers import cfd_duct
+    return cfd_duct(dict(width_m=width_m,height_m=height_m,
+                        pressure_gradient_Pa_m=pressure_gradient_Pa_m,
+                        viscosity_Pa_s=viscosity_Pa_s,density_kg_m3=density_kg_m3))
+
+
 # Each profile specifies how to construct, check and recover a solution.
 PROFILES = {
+    "cfd": (cfd, "Use source-derived fluid properties, geometry and boundary conditions. "
+        "Check mesh sensitivity, conservation and physical assumptions. The duct CFD calculator "
+        "only covers fully developed laminar rectangular flow. For LES use run_engineering_model with les_mesh when available. Use an appropriate independent method for other regimes."),
     "electrical": (electrical, "From source schedules derive all circuit IDs independently. Reopen exported schedule. "
         "Run check_cable_schedule for matching steady-state cases in batches or use an independent script "
         "on the export. Recompute duct-bank grouping, conductor temperatures and upstream loading after "
@@ -107,7 +118,8 @@ PROFILES = {
 }
 SIGNED = {"static_rise_m","measured","limit"}
 POSITIVE = {"nominal_V","derating_factor","span_m","area_m2","constrained_modulus_MPa",
-            "inside_diameter_mm","COP","cp_kJ_kg_K","darcy_factor"}
+            "inside_diameter_mm","COP","cp_kJ_kg_K","darcy_factor","width_m","height_m",
+            "pressure_gradient_Pa_m","viscosity_Pa_s","density_kg_m3"}
 VECTOR = {"a_min_m","a_max_m","b_min_m","b_max_m"}
 
 
@@ -115,6 +127,8 @@ def select(route, brief):
     if os.getenv("PLE_SPECIALISTS") != "1":
         return ()
     choices = list(route.domains)
+    if re.search(r"\b(?:large[ -]eddy simulation|les|wall units|cfd|computational fluid dynamics|laminar duct)\b",brief,re.I):
+        choices = ["cfd"] + [d for d in choices if d != "cfd"]
     normalized = re.sub(r"[-_]+"," ",brief.lower())
     if re.search(r"\b(?:ampacity|derating|voltage drop|cable siz(?:e|ing)|wire schedule)\b", normalized):
         choices = ["electrical"] + [d for d in choices if d != "electrical"]
@@ -131,7 +145,7 @@ def select(route, brief):
                            ("hydraulic",r"pipe flow|open channel|weir|culvert")):
         if domain not in choices and re.search(r"\b(?:"+pattern+r")\b",brief,re.I):
             choices.append(domain)
-    return tuple(d for d in choices if os.getenv("PLE_SPECIALIST_"+d.upper(),"1")=="1")[:2]
+    return tuple(d for d in choices if os.getenv("PLE_SPECIALIST_"+d.upper(),"1")=="1")[:(4 if os.getenv("PLE_ENGINEERING_EXEC")=="1" else 2)]
 
 
 def guide(domains):
@@ -290,7 +304,7 @@ class Review:
 
     def record(self, domain, result):
         values = json.loads(result)
-        risk = (values.get("discrepancies") or values.get("failed_rows") or values.get("total_mismatch")
+        risk = (values.get("status","converged") != "converged" or values.get("discrepancies") or values.get("failed_rows") or values.get("total_mismatch")
                 or any("margin" in k and isinstance(v, (int, float)) and v < 0
                     for k, v in values.items()) or values.get("inspect_geometry", False)
                 or values.get("interval", "within") != "within")

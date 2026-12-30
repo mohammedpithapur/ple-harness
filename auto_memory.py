@@ -183,7 +183,7 @@ class Inventory(Graph):
         for record in records:
             if not isinstance(record,dict) or not isinstance(record.get("depends",[]),list):
                 raise ValueError("invalid record")
-            if str(record.get("id","")).strip().casefold().startswith(("src.", "literal.src.", "export.src.")):
+            if str(record.get("id","")).strip().casefold().startswith(("src.", "literal.src.", "export.src.", "compiled.", "bound.", "table.")):
                 raise ValueError("immutable source; use a new ID and link the excerpt")
             deps = list(record.get("depends",[]))
             for k in self.infer(record):
@@ -214,16 +214,19 @@ class Inventory(Graph):
 
     def coverage(self):
         linked, bound, passed = set(), set(), set()
+        incomplete = set()
         for n in self.nodes.values():
             if n["kind"] != "requirement":
                 continue
             ids = self.candidates.intersection(n["depends"])
             linked.update(ids)
+            if n["id"].startswith("compiled.") and n["state"]!="PASS":
+                incomplete.update(ids)
             if n.get("check") and n.get("state") != "STALE":
                 bound.update(ids)
                 if n["state"]=="PASS":
                     passed.update(ids)
-        return linked, bound, passed
+        return linked, bound, passed-incomplete
 
     def summary(self):
         linked,bound,passed = self.coverage()

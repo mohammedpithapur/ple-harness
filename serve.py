@@ -1193,6 +1193,14 @@ class Agent:
           import semantic_memory
           self.tools.append(semantic_memory.definition(tool))
           self.system_template += semantic_memory.GUIDE
+    self.engineering_jobs = bool(getattr(session,"engineering_jobs",False)) and only_tools is None and not read_only
+    if self.engineering_jobs:
+      self.tools.append(tool("run_engineering_model",
+          "Execute a bounded structural frame, hydraulic network laminar rectangular duct CFD model or LES mesh assessment, optionally with a scenario sweep. Supply source-derived JSON job; save it to engineering_jobs.json for mandatory export replay. A calculation alone is not export verification.",
+          ["job"],job={"type":"string","maxLength":131072}))
+      if self.memory is not None and hasattr(self.memory,"candidates"):
+        import requirement_checks
+        self.tools.append(requirement_checks.definitions(tool))
     self.mcp: dict[str, tuple[MCPServer, dict[str, Any]]] = {}
     self.messages: list[dict[str, Any]] = []
     self.prompt_tokens = 0
@@ -2119,6 +2127,51 @@ class Agent:
     Returns:
       The tool output or error string.
     """
+    if name == "run_engineering_model" and getattr(self,"engineering_jobs",False):
+      import engineering_jobs
+      import time
+      try:
+        raw=args["job"]
+        if not isinstance(raw,str) or len(raw)>131072:
+          raise ValueError("expected bounded job JSON string")
+        job=engineering_jobs.loads(raw)
+        result=await asyncio.to_thread(engineering_jobs.execute,job,time.monotonic()+10)
+        status=result["status"]
+        if result.get("sensitivity",{}).get("status","converged")!="converged":
+          status="unknown"
+        domain=job["domain"]
+        profile={"les_mesh":"cfd","structural_beam":"structural","hydraulic_pipe":"hydraulic"}.get(domain,domain)
+        if self.crosscheck and profile in self.crosscheck.domains:
+          self.crosscheck.record(profile,json.dumps(dict(result,status=status,
+                                                        inspect_geometry=engineering_jobs.shortfall(result))))
+        await self.session.log(f"specialist: domain={domain} result="+("computed" if status=="converged" else "unverified"))
+        queue=getattr(self.session,"engineering_job_store",None)
+        queued=False
+        if queue is not None:
+          candidate=dict(queue)
+          candidate[job["id"]]=job
+          if len(candidate)<=12 and len(json.dumps(candidate,allow_nan=False))<=48000:
+            queue.clear()
+            queue.update(candidate)
+            queued=True
+        await self.session.log("engineering model: status="+status+" queued="+str(int(queued)))
+        result["queued_for_replay"]=queued
+        encoded=json.dumps(result,allow_nan=False)
+        if len(encoded)>60000:
+          return json.dumps(dict(status=status,queued_for_replay=queued,
+                                 note="Output too large for tool response; split the model or use smaller batches."))
+        return encoded
+      except (ValueError,KeyError,TypeError,ArithmeticError,IndexError,RecursionError) as exc:
+        await self.session.log("engineering model: invalid")
+        return "Model unverified: "+str(exc)[:140]
+    if name == "compile_source_check" and getattr(self,"engineering_jobs",False):
+      import requirement_checks
+      try:
+        rid=requirement_checks.mapping(self.memory,args["source_id"],args["selector"],
+                                        self.session.engineering_paths)
+        return "Compiled "+rid+"; run verify_engineering on the actual output. Scope remains subject to source review."
+      except (ValueError,KeyError,TypeError,AttributeError) as exc:
+        return "Unverified: "+str(exc)[:140]
     if name == "skip_crosscheck" and getattr(self, "crosscheck", None):
       domain, reason = args.get("domain"), args.get("reason")
       if domain not in self.crosscheck.domains or reason not in ("missing_inputs","outside_scope","incompatible_basis"):
@@ -2136,7 +2189,7 @@ class Agent:
                   else specialists.run(domain, args))
         if self.crosscheck:
           self.crosscheck.record(domain, result)
-        status = "computed"
+        status = "computed" if json.loads(result).get("status","converged")=="converged" else "unverified"
       except (ValueError, TypeError, ArithmeticError) as exc:
         status = "invalid"
         result = "Invalid inputs: " + str(exc)[:120]
@@ -2381,6 +2434,9 @@ class Agent:
         command, taskbridge.positive_int(timeout_sec, 120, cap)
     )
     if os.getenv("PLE_COUNCIL")=="1":
+      for record in re.findall(r"^ifc_route: status=(?:VERIFIED_SCOPE|UNKNOWN) routes=[0-9]{1,2} pieces=[0-9]{1,4} rejected=[0-9]{1,4}$",
+                               result.get("output") or "", re.M)[:5]:
+        await self.session.log(record)
       for record in re.findall(r"^search: module=(?:route_search|design_search) status=(?:CANDIDATE|OPTIMAL|UNKNOWN|INFEASIBLE|FEASIBLE) candidates=[0-9]{1,4}$",
                                result.get("output") or "", re.M)[:5]:
         await self.session.log(record)

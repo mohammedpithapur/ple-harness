@@ -1,0 +1,292 @@
+"""Execute solver jobs and replay their numeric outputs on actual declared deliverables.
+
+JSON is data only. No dynamic expressions, shell commands, imports or user check code.
+"""
+import csv
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import stat
+import time
+import zipfile
+
+# In the isolated gate these solvers are embedded ahead of this module.
+if "SOLVERS" not in globals():
+    from engineering_solvers import SOLVERS, sensitivity, pointer, num, fields, shortfall
+
+if "PROFILES" in globals():
+    legacy_run = run
+else:
+    from specialists import run as legacy_run
+
+LEGACY = {"electrical":"electrical","structural_beam":"structural","hydraulic_pipe":"hydraulic",
+          "geotechnical":"geotechnical","thermal":"thermal","fire":"fire","bim":"bim","estimate":"estimate",
+          "revisions":"revisions"}
+def _legacy(domain,model):
+    return dict(status="converged", **json.loads(legacy_run(LEGACY[domain],model)))
+
+# The sensitivity function refers to this same mapping and can sweep legacy numerical models too.
+for _domain in LEGACY:
+    SOLVERS[_domain] = lambda model,d=_domain: _legacy(d,model)
+
+MAX_BYTES=4*1024*1024
+MAX_JOBS=12
+
+
+def unique(pairs):
+    d=dict(pairs)
+    if len(d)!=len(pairs): raise ValueError("duplicate field")
+    return d
+
+
+def loads(data):
+    return json.loads(data,object_pairs_hook=unique,parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite")))
+
+
+def load_jobs(path):
+    if not stat.S_ISREG(os.lstat(path).st_mode): raise ValueError("not a regular job file")
+    with open(path,"rb") as f: data=f.read(MAX_BYTES+1)
+    if len(data)>MAX_BYTES: raise ValueError("jobs too large")
+    jobs=loads(data)
+    if not isinstance(jobs,list) or len(jobs)>MAX_JOBS: raise ValueError("invalid job count")
+    return jobs
+
+
+def digest(obj):
+    return hashlib.sha256(json.dumps(obj,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+
+
+def execute(job,deadline=None):
+    fields(job,["id","domain","source","revision","model"],["sweep","bindings"])
+    for key in ("id","source","revision"):
+        if not isinstance(job[key],str) or not 1<=len(job[key].strip())<=250:
+            raise ValueError("missing job identity or source revision")
+    domain=job["domain"]
+    if domain not in SOLVERS: raise ValueError("unknown solver")
+    if deadline is not None and time.monotonic()>=deadline: raise ValueError("execution budget exhausted")
+    result=SOLVERS[domain](job["model"])
+    if "sweep" in job:
+        result["sensitivity"]=sensitivity(domain,job["model"],job["sweep"],deadline)
+    return result
+
+
+def blob(file,paths):
+    path,sep,member=file.partition("::")
+    if path not in paths or not os.path.isfile(path) or os.path.islink(path):
+        raise ValueError("not a declared output")
+    if sep:
+        with zipfile.ZipFile(path) as z:
+            matches=[i for i in z.infolist() if i.filename==member]
+            if len(matches)!=1 or matches[0].file_size>MAX_BYTES: raise ValueError("ambiguous or large member")
+            with z.open(matches[0]) as stream: data=stream.read(MAX_BYTES+1)
+    else:
+        with open(path,"rb") as stream: data=stream.read(MAX_BYTES+1)
+    if len(data)>MAX_BYTES: raise ValueError("oversized output")
+    return os.path.splitext(member or path)[1].lower(),data
+
+
+def observation(binding,paths):
+    ext,data=blob(binding["file"],paths)
+    if ext in (".csv",".tsv"):
+        fields(binding,["file","result","unit","atol","rtol","key","item","column","unit_column"])
+        rows=csv.reader(io.StringIO(data.decode("utf-8-sig")),delimiter="," if ext==".csv" else "\t",strict=True)
+        header=next(rows)
+        if len(header)!=len(set(header)): raise ValueError("duplicate header")
+        k,c,u=[header.index(binding[x]) for x in ("key","column","unit_column")]
+        if len({k,c,u})!=3: raise ValueError("invalid selectors")
+        matches=[]
+        for row in rows:
+            if len(row)!=len(header): raise ValueError("irregular row")
+            if row[k]==binding["item"]: matches.append(row)
+        if len(matches)!=1 or matches[0][u]!=binding["unit"]: raise ValueError("missing/duplicate row or unit mismatch")
+        value=float(matches[0][c])
+    elif ext==".json":
+        fields(binding,["file","result","unit","atol","rtol","where","unit_where"])
+        obj=loads(data)
+        if pointer(obj,binding["unit_where"])!=binding["unit"]: raise ValueError("explicit unit mismatch")
+        value=pointer(obj,binding["where"])
+    else: raise ValueError("unsupported output format for solver replay")
+    return num(value),hashlib.sha256(data).hexdigest()
+
+
+# Only known solver result metrics; no user-selected units on computed values.
+SUFFIX_UNITS={"_m3_s":"m^3/s","_m_s":"m/s","_Nm":"N*m","_N":"N","_Pa":"Pa","_m":"m","_rad":"rad"}
+def metric_unit(path):
+    key=path.rsplit("/",1)[-1]
+    # A sensitivity case stores original result paths as keys (JSON pointer escaped).
+    key=key.replace("~1","/").rsplit("/",1)[-1]
+    known={**{name:"1" for name in ("dx_plus","dy_plus","dz_plus","y_plus","aspect_ratio","resolved_fraction")},
+           "reynolds":"1","relative_grid_change":"1","relative_momentum_residual":"1",
+           "drop_margin_percentage_points":"%","electric_kWh":"kWh","required_count":"1","matched_once":"1",
+           "discrepancies":"1","interval":"1"}
+    if key in known: return known[key]
+    for suffix,unit in (("_kNm","kN*m"),("_kN","kN"),("_kPa","kPa"),("_mm","mm"),("_A","A"),
+                        ("_V","V"),("_kW","kW")):
+        if key.endswith(suffix): return unit
+    for suffix,unit in SUFFIX_UNITS.items():
+        if key.endswith(suffix): return unit
+    raise ValueError("unsupported metric or unit")
+
+
+def audit_jobs(jobs,paths,expected,deadline):
+    report=dict(executed=0,converged=0,replayed=0,failed=0,unknown=0,issues=[],ledger=[],verified=[])
+    domains=set()
+    from collections import Counter
+    counts=Counter(j["id"] for j in jobs if isinstance(j,dict) and isinstance(j.get("id"),str))
+    report["computed_domains"]=[]
+    report["replayed_domains"]=[]
+    for i,job in enumerate(jobs):
+        entry=dict(method="solver",result="UNKNOWN",next_action="Verify model inputs and export bindings")
+        report["ledger"].append(entry)
+        try:
+            if not isinstance(job,dict) or counts[job.get("id")]!=1: raise ValueError("duplicate job ID")
+            result=execute(job,deadline)
+            report["executed"]+=1
+            entry.update(source=job["source"],revision=job["revision"],job_hash=digest(job))
+            domain=job["domain"]
+            if result["status"]!="converged" or ("sensitivity" in result and result["sensitivity"]["status"]!="converged"):
+                raise ValueError("solver or sweep inconclusive")
+            report["converged"]+=1
+            report["computed_domains"].append(domain)
+            if shortfall(result):
+                entry["shortfall"]=True
+                report["issues"].append(f"[CHECK] Solver job {i+1} has a negative margin or clearance warning. Review governing cases even if the export matches. Distinguish an as-found defect from a proposed design.")
+            bindings=job.get("bindings",[])
+            if not isinstance(bindings,list) or not 1<=len(bindings)<=32: raise ValueError("no bounded export bindings")
+            seen=set(); fingerprints=[]; errors=[]; scenario_bound=set()
+            for b in bindings:
+                key=(b["file"], b.get("where"), b.get("item"), b.get("column"))
+                if key in seen: raise ValueError("duplicate binding")
+                seen.add(key)
+                if b["unit"]!=metric_unit(b["result"]): raise ValueError("solver metric unit mismatch")
+                calc=num(pointer(result,b["result"]))
+                case=re.match(r"^/sensitivity/cases/(\d+)/outputs/",b["result"])
+                if case: scenario_bound.add(int(case[1]))
+                actual,sha=observation(b,paths)
+                atol=num(b["atol"],nonnegative=True); rtol=num(b["rtol"],nonnegative=True)
+                if rtol>0.01 or atol>max(abs(calc)*0.01,1e-9):
+                    raise ValueError("excessive tolerance; use appropriate output precision")
+                fingerprints.append([digest(b),sha])
+                if not math.isclose(calc,actual,rel_tol=rtol,abs_tol=atol): errors.append(key)
+            entry["location"]={"file":bindings[0]["file"]}
+            entry["binding_hash"]=digest(fingerprints)
+            if errors:
+                entry.update(result="FAIL",next_action="Reconcile calculated and exported values")
+                report["failed"]+=1
+                report["issues"].append(f"[HARD] Solver job {i+1}: {len(errors)} exported observations differ from recomputation. Verify source/model and mapping before editing.")
+            else:
+                entry.update(result="PASS",next_action="Confirm governing source inputs and complete scope")
+                report["replayed"]+=1
+                domains.add(domain)
+                if "sensitivity" in result:
+                    if scenario_bound == set(range(len(result["sensitivity"]["cases"]))):
+                        domains.add("sensitivity")
+                    else:
+                        report["issues"].append(f"[CHECK] Solver job {i+1}: sensitivity computed but not every scenario has export evidence.")
+                report["verified"].append(entry["job_hash"])
+        except (ValueError,KeyError,TypeError,AttributeError,csv.Error,RuntimeError,ArithmeticError,IndexError,OSError,zipfile.BadZipFile,StopIteration,RecursionError) as exc:
+            report["unknown"]+=1
+            # No task data or exception contents in log-facing diagnostics.
+            report["issues"].append(f"[CHECK] Solver job {i+1} unverified: check source, assumptions, numerical convergence, selectors, units and tolerance.")
+    report["replayed_domains"]=sorted(domains)
+    missing=sorted(set(expected)-domains)
+    report["missing"]=missing
+    if missing:
+        report["issues"].append("[CHECK] No converged model replay for applicable specialist candidates: "+", ".join(missing)+". Use source-based engineering_jobs.json, or explain incompatible scope and independently check. Never guess inputs.")
+    return report
+
+
+def runner(solver_source,job_source,specialist_source=""):
+    return solver_source+"\n"+specialist_source+"\n"+job_source+"""
+import sys
+try:
+    jobs=load_jobs(sys.argv[1])
+except FileNotFoundError:
+    jobs=[]
+except (OSError,ValueError,RecursionError):
+    jobs=None
+queued=loads(globals().get("QUEUED_JOBS_JSON","[]"))
+# Prefer explicit latest scratch jobs only for the same identity; preserve the
+# controller queue when a builder forgets to write the job file.
+merged={job["id"]:job for job in queued}
+duplicate=False
+invalid_ids=set()
+seen=set()
+for job in jobs or []:
+    if not isinstance(job,dict) or not isinstance(job.get("id"),str) or job["id"] in seen:
+        duplicate=True
+        if isinstance(job,dict) and isinstance(job.get("id"),str):
+            invalid_ids.add(job["id"])
+        continue
+    seen.add(job["id"])
+    # Scratch may complete a binding of an identical job (never replace earlier
+    # evidence by invalid data without surfacing the changed job in current replay).
+    merged[job["id"]]=job
+for key in invalid_ids: merged.pop(key,None)
+result=audit_jobs(list(merged.values())[:MAX_JOBS],loads(sys.argv[2]),loads(sys.argv[3]),time.monotonic()+12)
+if duplicate or len(merged)>MAX_JOBS:
+    result["unknown"]+=1
+    result["issues"].append("[CHECK] Duplicate, malformed or excessive solver jobs; review execution scope.")
+if jobs is None:
+    result["unknown"]+=1
+    result["issues"].append("[CHECK] Invalid engineering_jobs.json; no trustworthy replay.")
+print("ENGINEERING_JOBS "+json.dumps(result,allow_nan=False))
+"""
+
+
+def choose(brief,offered=()):
+    text=re.sub(r"[-_]"," ",brief.casefold())
+    domains=[]
+    for key,pattern in (
+        ("cfd",r"\bcfd\b|computational fluid dynamics|laminar duct|navier stokes"),
+        ("structural",r"frame analysis|structural analysis|finite element|bending moment|beam deflection|portal frame"),
+        ("hydraulic",r"hydraulic network|pipe network|piping network|looped (?:pipe|water)|network hydraulics|junction pressure"),
+        ("sensitivity",r"sensitivity analysis|parametric (?:study|analysis)|scenario (?:sweep|analysis)|multiple operating scenarios")):
+        if re.search(pattern,text): domains.append(key)
+    if re.search(r"\bles\b|large eddy simulation|wall units|y\s*\+",text):
+        domains=[d for d in domains if d!="cfd"]+["les_mesh"]
+    for d in offered:
+        candidate={"structural":"structural_beam","hydraulic":"hydraulic_pipe"}.get(d,d)
+        if d not in domains and candidate in LEGACY and candidate not in ("estimate","revisions","fire"):
+            domains.append(candidate)
+    return tuple(domains)
+
+
+def guidance(work,domains):
+    if not domains: return ""
+    return f"""
+Engineering numerical replay is required where the source and solver scope permit ({', '.join(domains)}).
+Use run_engineering_model with a JSON job string for an actual calculation. Save the complete source-derived job list to {work}/engineering_jobs.json
+before finishing. The harness itself reruns these jobs regardless of whether you call the tool. Calls to the tool also queue the job for replay when the controller queue has space, even without a scratch write.
+Job schema: {{"id":"caseA","domain":"structural|hydraulic|cfd|les_mesh","source":"document, clause and input basis",
+"revision":"actual revision or unversioned","model":{{...}},"bindings":[{{"file":"exact declared CSV",
+"result":"/nodes/N2/uy_m","key":"id","item":"N2","column":"displacement","unit_column":"unit",
+"unit":"m","atol":0.000001,"rtol":0.001}}]}}.
+For JSON bindings replace key,item,column,unit_column with where and unit_where JSON pointers.
+Use exact SI units, output precision tolerances and distinct selectors. Without actual export bindings
+the job is executed but not verified. Source completeness and appropriateness remain your responsibility.
+Structural: nodes [id,x_m,y_m,restraint=[true/false,true/false,true/false],load=[Fx_N,Fy_N,M_Nm]];
+members [id,start,end,E_Pa,A_m2,I_m4,q_N_m optional signed local transverse uniform load,
+section_modulus_m3 and axial_resistance_N/shear_resistance_N/moment_resistance_Nm optional source-defined resistances].
+Linear 2D rigid-jointed frame only; no buckling, releases or code certification.
+For legacy electrical, structural_beam, hydraulic_pipe, geotechnical, thermal and bim jobs,
+model is the exact argument dictionary for the corresponding check_<domain> tool. Legacy metrics
+with units in names can be replayed using exact SI labels (kN*m for kNm, mm for mm, etc.).
+Hydraulic: nodes [id,head_m OR demand_m3_s (positive withdrawal),elevation_m optional];
+pipes [id,start,end,diameter_m,length_m,darcy_factor,sum_K,boost_m optional constant head rise].
+Steady full pipe, fixed Darcy factors and boundary heads. CFD: width_m,height_m,pressure_gradient_Pa_m,
+viscosity_Pa_s,density_kg_m3,optional mesh integer 8-36 and max_relative_grid_error. Fully developed
+rectangular laminar duct only; outside that scope use an appropriate independently verified solver.
+LES resolution: domain les_mesh. Supply local orthogonal spacings dx_m,dy_m,dz_m, first sample
+wall_distance_m (distinct from dy_m), friction_velocity_m_s, kinematic_viscosity_m2_s and optionally
+both resolved_tke_m2_s2 and subgrid_tke_m2_s2 on the same basis. Compare dx_plus,dy_plus,dz_plus,
+y_plus,filter_width_m,aspect_ratio and optional resolved_fraction against sourced criteria only.
+Check all required regions and cases. This diagnostic does not solve turbulent flow.
+Sensitivity: add sweep={{"mode":"one_at_a_time" or "factorial","parameters":[{{"path":"/nodes/1/load/1",
+"values":[-1000,-2000]}}],"outputs":["/nodes/N2/uy_m"]}}. Vary documented source values only,
+cover mandatory governing combinations; up to 32 scenarios. Bind relevant scenario results to export.
+Do not treat nonconvergence or unsupported physics as a PASS. Never submit internal jobs or solver scripts.
+"""

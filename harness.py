@@ -46,6 +46,8 @@ import semantic_memory
 import evidence_repair
 import assurance
 import engineering_review
+import engineering_jobs
+import requirement_checks
 from pathlib import Path
 from export_guard import Assessment
 import strategy_router
@@ -1653,7 +1655,11 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rulecheck.py
   RULECHECK = _rules.read()
 
 SEARCH_MODULES = {name: Path(__file__).with_name(name + ".py").read_text(encoding="utf8")
-                  for name in ("route_search","design_search")}
+                  for name in ("route_search","design_search","ifc_route")}
+ENGINEERING_JOB_RUNNER = engineering_jobs.runner(
+    Path(__file__).with_name("engineering_solvers.py").read_text(encoding="utf8"),
+    Path(__file__).with_name("engineering_jobs.py").read_text(encoding="utf8"),
+    Path(__file__).with_name("specialists.py").read_text(encoding="utf8"))
 COUNCIL_RULES = engineering_review.runner(RULECHECK, SEARCH_MODULES["design_search"],
                                          Path(__file__).with_name("product_check.py").read_text(encoding="utf8"))
 
@@ -2381,6 +2387,9 @@ def route_defects(out: str, brief: str = "") -> list[str]:
   checks = [f"[CHECK] IFC geometry check incomplete: {note[:240]}. Verify the exported model directly."
             for note in re.findall(r"^CLASHNOTE (.+)", out, re.M)[:2]]
   if flag("PLE_IFCNET"):
+    if os.getenv("PLE_IFC_ROUTE")=="1" and re.search(r"\b(?:routing|routes?|routed|connectivity)\b",brief,re.I):
+      if re.search(r"^IFCSTATS .*?segments=[1-9]\d* ports=0\b",out,re.M):
+        checks.append("[CHECK] No segment-owned ports detected. Zero measured gaps does not establish connectivity. Verify required endpoint placements and port links in the reopened IFC.")
     checks.extend(f"[CHECK] Verify endpoint geometry: {bad[:420]} Preserve intentional openings."
                   for bad in re.findall(r"^IFCPORT (.+)", out, re.M)[:3])
     if re.search(r"\b(?:clearances?|separation|spacing)\b", brief, re.I):
@@ -2905,6 +2914,13 @@ class Pipeline:
         user += "\nFor engineering checks the declared output paths are " + json.dumps(self.paths)[:2000]
     if name in ("work", "build") and not read_only and only_tools is None:
       phase.specialists = getattr(self, "specialists", ())
+      if os.getenv("PLE_ENGINEERING_EXEC") == "1":
+        phase.engineering_jobs = True
+        if not hasattr(self,"engineering_job_store"):
+          self.engineering_job_store = {}
+        phase.engineering_job_store = self.engineering_job_store
+        phase.engineering_paths = tuple(self.paths)
+        user += "\nCompile clear source comparisons with compile_source_check; the verifier extracts the threshold, direction and unit directly from immutable source IDs. Confirm applicability and exact export selectors first."
       user += specialists.guide(phase.specialists)
       user += await self.retrieve_context("build")
       if os.environ.get("PLE_ENFORCE")=="1" and getattr(self,"memory",None) is not None:
@@ -3440,6 +3456,40 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
     await self.log(f"rules: {json.dumps(report)}")
     return issues
 
+  async def engineering_model_checks(self):
+    """Execute trusted solver code on declarative jobs regardless of optional model tool usage."""
+    if os.getenv("PLE_ENGINEERING_EXEC") != "1" or not self.paths:
+      return []
+    expected = engineering_jobs.choose(self.session.instruction,getattr(self,"specialists",()))
+    # Queue is retained on the controller, so a forgotten scratch write cannot
+    # silently suppress a solver tool call. Declarative scratch jobs can add bindings.
+    queue = json.dumps(list(getattr(self,"engineering_job_store",{}).values()),allow_nan=False)
+    runner = "QUEUED_JOBS_JSON = "+repr(queue)+"\n"+ENGINEERING_JOB_RUNNER
+    cmd = (f"timeout 25 python3 -I - {shlex.quote(WORK + '/engineering_jobs.json')} "
+           f"{shlex.quote(json.dumps(self.paths))} {shlex.quote(json.dumps(expected))}"
+           f" <<'PLE_ENGINEERING_JOBS'\n{runner}\nPLE_ENGINEERING_JOBS")
+    try:
+      out = await self.session.exec(cmd,30)
+      report = json.loads(next(line[len("ENGINEERING_JOBS "):] for line in out.get("output","").splitlines()
+                               if line.startswith("ENGINEERING_JOBS ")))
+    except Exception as exc:
+      self.gate_readable = False
+      await self.log("engineering replay: unavailable "+type(exc).__name__)
+      return ["[CHECK] Engineering replay did not complete; results remain unverified."] if expected else []
+    self.audit_rows.extend(report.pop("ledger",[]))
+    self.rule_passes = tuple(self.rule_passes) + tuple(report.pop("verified",[]))
+    await self.log("engineering replay: " + " ".join(f"{k}={report[k]}" for k in
+                   ("executed","converged","replayed","failed","unknown")) +
+                   " computed_domains="+",".join(report["computed_domains"])+
+                   " replayed_domains="+",".join(report["replayed_domains"])+
+                   " missing="+",".join(report["missing"]))
+    if report["unknown"] or report["missing"]:
+      self.gate_readable = False
+    issues = report["issues"]
+    # Early gate only handles format failures. Preserve missing-model findings
+    # until a builder actually gets a repair opportunity.
+    return issues
+
   async def seed_memory(self):
     """Run a bounded, independent scan before creating any task outputs."""
     graph = getattr(self, "memory", None)
@@ -3477,6 +3527,8 @@ print("INVENTORY_OK")
       graph.seed([], [], 0, 0)
       available = False
     graph.bind_literals(self.paths)
+    if os.getenv("PLE_ENGINEERING_EXEC") == "1":
+      requirement_checks.bind_explicit(graph,self.paths)
     if getattr(self, "review_feedback", None) is not None:
       evidence_repair.bind_explicit(graph, self.paths)
       if os.environ.get("PLE_ENFORCE")=="1":
@@ -3636,6 +3688,7 @@ print("INVENTORY_OK")
     issues = problems + stale + memory_issues
     for method in getattr(self, "route", strategy_router.Route()).checks():
       issues.extend(await getattr(self, method)())
+    issues.extend(await self.engineering_model_checks())
     if os.getenv("PLE_COUNCIL")=="1":
       self.trace_ledger, counts = engineering_review.trace(getattr(self,"memory",None),self.audit_rows,
                                                              self.paths, self.includes)
@@ -4524,6 +4577,10 @@ print("INVENTORY_OK")
         "PLE_JOINT_SOLVE" in self.route.features if flag("PLE_ROUTER") else wants_optimum(instruction))
     user += routing
     instruction += routing
+    if os.getenv("PLE_ENGINEERING_EXEC") == "1":
+      note = engineering_jobs.guidance(WORK,engineering_jobs.choose(self.session.instruction,getattr(self,"specialists",())))
+      user += note
+      instruction += note
     if os.getenv("PLE_COUNCIL")=="1":
       installed = []
       for module in engineering_review.choose(self.route,instruction):
@@ -4531,6 +4588,10 @@ print("INVENTORY_OK")
             SEARCH_MODULES[module]+engineering_review.wrapper(module)):
           installed.append(module)
           await self.log("search: offered="+module)
+      if ("route_search" in installed and os.getenv("PLE_IFC_ROUTE")=="1"
+          and self.left()>FINAL_SEC+180 and await self.install_file("ifc_route.py",SEARCH_MODULES["ifc_route"]+engineering_review.IFC_LOG)):
+        installed.append("ifc_route")
+        await self.log("search: offered=ifc_route")
       note = engineering_review.guidance(WORK, installed, (*self.route.domains,*self.specialists),
                                          self.table_review() and any(p.lower().endswith(
                                          (".csv",".tsv",".zip")) for p in self.paths))
@@ -4692,6 +4753,12 @@ a requirement silently. Check every other constraint separately and recompute to
     else:
       # No late citation rewrite after the last verified package.
       await self.log(f"budget: used={int(time.monotonic()-self.start)} left={int(self.left())}")
+    if os.getenv("PLE_ENGINEERING_EXEC") == "1" and self.left() > FINAL_SEC + 35:
+      # Final bytes, not a prior version. This is observational and never rewrites delivery.
+      self.audit_rows = []
+      self.rule_passes = ()
+      issues = await self.engineering_model_checks()
+      await self.log(f"engineering final: open_findings={len(issues)}")
     return await self.final()
 
   async def checker_round(self, roles: list[str], claim: str) -> None:
@@ -4821,6 +4888,16 @@ a requirement silently. Check every other constraint separately and recompute to
       return
     problems = await self.gate()
     urgent = [p for p in problems if p.startswith(("[MISSING]", "[FORMAT]")) or "invalid IFC" in p]
+    if os.getenv("PLE_ENGINEERING_EXEC")=="1" and not urgent:
+      gaps = [p for p in problems if p.startswith("[CHECK] No converged")]
+      if gaps and self.last and spare >= 480:
+        # A single bounded request while the builder still has original context.
+        resumed = await self.resume_in_context(
+            "work-specialist",0,gaps[0]+" Reopen sources and execute supported jobs with "
+            "run_engineering_model. Save export bindings to the scratch directory. "
+            "If unsupported, state the limitation and do not change the design on conjecture.",
+            time.monotonic()+min(420,spare*.4),raw=True)
+        self.summary = resumed or self.summary
     await self.log(f"early gate: {len(urgent)} urgent of {len(problems)}")
     if urgent:
       if self.long_review():

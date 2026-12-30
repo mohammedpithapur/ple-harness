@@ -182,6 +182,60 @@ def table_check(c, unit, ext, data):
     return not failed, f"{failed} of {count} rows violate limit"
 
 
+def ifc_measure(data,where,op):
+    import ifcopenshell as model_api
+    import ifcopenshell.geom as geom
+    import ifcopenshell.util.unit as units
+    from ifcopenshell.util.placement import get_local_placement
+    import numpy as np
+    model=model_api.file.from_string(data.decode("utf-8-sig"))
+    if len(model.by_type("IfcProject"))!=1 or not units.get_project_unit(model,"LENGTHUNIT"):
+        raise ValueError("unknown length basis")
+    mm=units.calculate_unit_scale(model)*1000
+    kind,*ids=where.split("/")
+    if len(set(ids))!=len(ids) or len(ids) not in (1,2):
+        raise ValueError("ambiguous IFC selector")
+    found=[e for e in model.by_type("IfcRoot") if e.GlobalId in ids]
+    if len(found)!=len(ids) or {e.GlobalId for e in found}!=set(ids):
+        raise ValueError("missing or ambiguous IFC ID")
+    items=[model.by_guid(k) for k in ids]
+    def position(p):
+        if not p.is_a("IfcDistributionPort") or not p.ObjectPlacement or not p.ObjectPlacement.is_a("IfcLocalPlacement"):
+            raise ValueError("missing port position")
+        return get_local_placement(p.ObjectPlacement)[:3,3]*mm
+    if kind in ("port_x","port_y","port_z") and len(items)==1:
+        return float(position(items[0])["xyz".index(kind[-1])])
+    if kind=="connected_gap" and len(items)==2:
+        a,b=items
+        x,y=position(a),position(b)
+        links=list(a.ConnectedTo)+list(a.ConnectedFrom)
+        if len(links)!=1 or set([links[0].RelatingPort,links[0].RelatedPort])!={a,b} or len(b.ConnectedTo)+len(b.ConnectedFrom)!=1:
+            raise ValueError("missing or ambiguous connection")
+        return float(np.linalg.norm(x-y))
+    if kind=="box_clearance" and len(items)==2 and op in (">",">="):
+        settings=geom.settings()
+        settings.set("use-world-coords",True)
+        def bounds(e):
+            # AABB distance is a lower bound for linear extrusions with polygonal profiles.
+            reps=[r for r in e.Representation.Representations if r.RepresentationIdentifier=="Body"]
+            if len(reps)!=1 or len(reps[0].Items)!=1 or not reps[0].Items[0].is_a("IfcExtrudedAreaSolid"):
+                raise ValueError("unsupported clearance solid")
+            shape=geom.create_shape(settings,e)
+            pts=np.array(shape.geometry.verts).reshape(-1,3)*1000.
+            if len(pts)<4 or not np.isfinite(pts).all(): raise ValueError("unmeasured geometry")
+            profile=reps[0].Items[0].SweptArea
+            if not (profile.is_a("IfcRectangleProfileDef") or
+                    (profile.is_a("IfcArbitraryClosedProfileDef") and (
+                        profile.OuterCurve.is_a("IfcPolyline") or
+                        (profile.OuterCurve.is_a("IfcIndexedPolyCurve") and
+                         all(seg.is_a("IfcLineIndex") for seg in profile.OuterCurve.Segments or ()))))):
+                raise ValueError("curved clearance profile")
+            return pts.min(0),pts.max(0)
+        a,b=map(bounds,items)
+        return float(np.linalg.norm(np.maximum(0,np.maximum(a[0]-b[1],b[0]-a[1]))))
+    raise ValueError("unsupported IFC measurement")
+
+
 def observe(c, unit):
     ext, data = read_file(c["file"])
     observed_unit = unit
@@ -223,6 +277,9 @@ def observe(c, unit):
         if observed_unit != unit and "convert_amount" not in globals():
             raise ValueError("unit mismatch")
         value = match[col]
+    elif ext == ".ifc":
+        value=ifc_measure(data,c["where"],op)
+        observed_unit="mm"
     elif ext == ".json" and c["where"].startswith("/"):
         value = json.loads(data, object_pairs_hook=unique, parse_float=Decimal)
         for k in c["where"][1:].split("/"):
@@ -256,11 +313,15 @@ def observe(c, unit):
         a = convert_amount(number(str(value)), observed_unit, unit)
         b = Fraction(*c["ratio"]) if "ratio" in c else number(target)
         label = "converted" if observed_unit != unit else ("matched" if "unit_column" in c else "assumed")
+        if ext==".ifc" and c["where"].startswith("box_clearance/") and not OPS[op](a,b):
+            raise ValueError("box bound insufficient; check detailed solids")
         return OPS[op](a,b), f"{a} {op} {b} {unit} (unit {label})"
     a, b = Decimal(str(value)), Decimal(target)
     if not a.is_finite() or not b.is_finite():
         raise ValueError("nonfinite")
     label = "unit matched" if "unit_column" in c else "unit assumed"
+    if ext==".ifc" and c["where"].startswith("box_clearance/") and not OPS[op](a,b):
+        raise ValueError("box bound insufficient; check detailed solids")
     return OPS[op](a,b), f"{a} {op} {b} {unit} ({label})"
 
 

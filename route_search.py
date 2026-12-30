@@ -150,6 +150,7 @@ def solve(bounds, obstacles, routes, bend_cost=0, node_limit=20000, seconds=5,
     if bend < 0 or gap <= 0:
         raise ValueError("require nonnegative bend cost and positive obstacle gap")
     lines = {}
+    horizontal = set()
     for r in routes:
         if not isinstance(r,dict) or not {"id","start","end","radius","clearance"} <= r.keys():
             raise ValueError("each route needs id, start, end, radius and clearance")
@@ -160,6 +161,9 @@ def solve(bounds, obstacles, routes, bend_cost=0, node_limit=20000, seconds=5,
         radius, clearance = _mm(r["radius"]), _mm(r["clearance"])
         if a == b or min(radius, clearance)<0:
             raise ValueError("distinct endpoints and nonnegative radius/clearance required")
+        if r.get("horizontal"):
+            if a[2]!=b[2]: raise ValueError("horizontal run changed elevation")
+            horizontal.add(name)
         lines[name] = (a,b,radius,clearance)
 
     def check_time():
@@ -190,7 +194,12 @@ def solve(bounds, obstacles, routes, bend_cost=0, node_limit=20000, seconds=5,
                 boxes = [_inflate(box,r+c) for box in obstacles]
                 boxes.extend(_inflate(box,r+other_r+max(c,other_c))
                              for box,other_r,other_c in reserved)
-                path = _find(a,b,_inflate(bounds,-r-c), boxes, penalty, gap,
+                window = _inflate(bounds,-r-c)
+                if name in horizontal:
+                    if not window[0][2]<=a[2]<=window[1][2]:
+                        break
+                    window = tuple(q[:2]+(a[2],) for q in window)
+                path = _find(a,b,window, boxes, penalty, gap,
                              variant % 2, algorithm=="astar",tick)
                 if path is None:
                     break

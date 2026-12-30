@@ -2,9 +2,12 @@
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 import re
+import os
 
 
 DOMAINS = {
+    "cfd": (r"large[ -]eddy simulation|les|wall units|cfd|computational fluid dynamics|laminar duct|navier stokes",
+        "Check boundary conditions, mesh convergence, conservation and validity of the physical regime."),
     "electrical": (r"motors?|ampacity|voltage|electrical|conductors?|feeders?|cables?|circuit breakers?|inverters?",
         "Check every circuit under governing load, derating, protection and voltage limits."),
     "structural": (r"beams?|seismic|wind loads?|diaphragms?|structural|bracing|bending|trusses|reinforcement",
@@ -87,7 +90,7 @@ def select(brief, outputs=(), members=()):
         hits = set(re.findall(r"\b(?:"+pattern+r")\b",text))
         if hits:
             domains.append((-len(hits),domain))
-    domains = tuple(d for _,d in sorted(domains)[:2])
+    domains = tuple(d for _,d in sorted(domains)[:(4 if os.getenv("PLE_ENGINEERING_EXEC")=="1" else 2)])
     # A constraint after an objective ("without exceeding...") does not negate it.
     objective = r"minimi[sz]e|maximi[sz]e|optimi[sz]e|least cost|lowest (?:installed )?cost|cheapest"
     prohibit = r"do not|must not|shall not|never|without|not required|no need|avoid|previously|prior objective"

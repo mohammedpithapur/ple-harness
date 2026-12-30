@@ -7,7 +7,9 @@ install: >-
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/harness.py
 env:
+  PLE_IFC_ROUTE: "1"
   PLE_COUNCIL: "1"
+  PLE_ENGINEERING_EXEC: "1"
   PLE_ASSURANCE: "1"
   PLE_PACKAGE_CHECK: "1"
   PLE_ENFORCE: "1"
