@@ -1,0 +1,82 @@
+2026-12-29T20:39:19Z start disk before: / 85G
+2026-12-29T20:44:01Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-29T20:44:03Z harbor ok
+2026-12-29T20:44:04Z kit ok
+2026-12-29T20:44:04Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=ASSURED model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-29T20:44:04Z exclusive slot=1 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-29T20:44:07Z budget solver_s=18012 eval_s=20412 setup_s=288
+2026-12-29T21:29:07Z alive min=45 mem-free=12G disk=87G turns=0 containers=4
+2026-12-29T22:14:08Z alive min=90 mem-free=12G disk=87G turns=0 containers=4
+2026-12-29T22:59:10Z alive min=135 mem-free=12G disk=87G turns=0 containers=4
+2026-12-29T23:44:11Z alive min=180 mem-free=12G disk=87G turns=0 containers=4
+2026-12-30T00:29:13Z alive min=225 mem-free=12G disk=87G turns=0 containers=4
+2026-12-30T01:14:14Z alive min=270 mem-free=12G disk=87G turns=0 containers=4
+2026-12-30T01:16:48Z queue calls=382 upstream_429=76 ok=291 io_errors=15 wait_s=5895.3 pace_s=4745.7 cooldown_s=176.3
+readers: 0 + 0 finding
+work: done
+early gate: 0 urgent of 2
+look 1: start, prose, 25 min
+work-look+1: done
+look 2: start, prose, 25 min
+work-look+2: done
+look 3: start, prose, 25 min
+work-look+3: done
+thin gate 1: 2 defect
+thin gate 2: 1 defect
+thin gate 3: 1 defect
+thin gate 4: 1 defect
+2026-12-30T01:16:48Z memory cuts=0 rewrites=0
+inventory: candidates=154 linked=0 bound=0 passing=0 conflicts=72
+inventory: candidates=154 linked=0 bound=0 passing=0 conflicts=72
+memory: nodes=327 queries=4 checked=1 pending=1
+memory: nodes=327 queries=4 checked=1 pending=1
+repair: attempts=6 sent=18 compared=0 unknown=1 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=1 fixed=0 regressed=0 preview=3
+2026-12-30T01:16:48Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+specialists: mode=numeric offered=estimate
+      2 specialist: domain=estimate result=computed
+retrieval: auto=22 records=20 manual=4
+retrieval: auto=26 records=22 manual=4
+retrieval: auto=26 records=22 manual=4
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+unresolved: category=path count=1
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=1
+unresolved: category=path count=1
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=1
+unresolved: category=path count=1
+unresolved: category=path count=1
+unresolved: category=path count=1
+unresolved: category=path count=1
+unresolved: category=path count=1
+unresolved: category=path count=1
+unresolved: category=path count=1
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=1
+unresolved: category=path count=1
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=1
+unresolved: category=path count=1
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=1
+unresolved: category=path count=1
+unresolved: category=path count=1
+unresolved: category=path count=1
+      2 batchcheck: domain=estimate expected=4 discrepancies=17 failed_rows=0 total_mismatch=0
+      4 budget: total=18012 review=4503 gate=2700
+      4 budget: used=14645 left=3366
+      4 independent: role=coverage parsed=0 new=0
+      4 independent: role=decision parsed=0 new=0
+      4 independent: role=delivery parsed=0 new=0
+      4 independent: role=numbers parsed=0 new=0
+      4 independent: role=revisions parsed=0 new=0
+      4 independent: role=robustness parsed=0 new=0
+      8 independent: role=sources parsed=0 new=0
+2026-12-30T01:16:48Z run rc=0 min=272 reward=0.108696 429s=146 disk-left=87G
+2026-12-30T01:16:48Z END done, encrypted 5M
