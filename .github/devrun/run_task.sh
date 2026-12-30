@@ -6,10 +6,10 @@ set -o pipefail
 umask 077
 [[ "${GITHUB_ACTIONS:-}/${PLE_RUNNER_KIND:-}" == true/github-hosted ]] || exit 2
 job_start=$(date +%s)
-HARNESS_TREE=2c3d3d9d0cb17303126536f324b0d1c97c79feda
+HARNESS_TREE=22192ffc8ce087d6ec2853a3a0723341e9fd9c3e
 MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 JOB=$TASK
-[[ "$JOB" =~ ^[a-z0-9-]+@ASSURED$ ]] || exit 2
+[[ "$JOB" =~ ^[a-z0-9-]+@IFC29$ ]] || exit 2
 ARM=${TASK##*@}
 TASK=${TASK%@*}
 CTX=200000
@@ -51,7 +51,7 @@ say "disk after cleanup: / $(free /)G, docker $(sudo df -BG --output=avail /var/
 curl -LsSf https://astral.sh/uv/install.sh 2>/dev/null | sh >> "$L/setup.log" 2>&1; export PATH=$HOME/.local/bin:$PATH
 uv tool install harbor==0.20.0 --with websockets >> "$L/setup.log" 2>&1 && say "harbor ok" || { say "harbor FAILED"; exit 1; }
 git clone -q https://github.com/google-research/ple "$W/ple" && git -C "$W/ple" checkout -q $KIT_SHA && (cd "$W/ple" && uv sync -q >> "$L/setup.log" 2>&1) && say "kit ok" || { say "kit FAILED"; exit 1; }
-git clone -q --depth 1 --single-branch -b experiment/assured28 "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
+git clone -q --depth 1 --single-branch -b experiment/ifc29 "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
 test "$(git -C "$W/h" rev-parse 'HEAD^{tree}')" = "$HARNESS_TREE" && EXTRA_ENV="$EXTRA" MIN_INTERVAL=0 bash "$W/h/dev/make_dev_entry.sh" "$W/entry" $MODEL pipeline >> "$L/setup.log" 2>&1 && sed -i "s/COMPACT_AT_TOKENS: .*/COMPACT_AT_TOKENS: \"$CTX\"/" "$W/entry/submission.yaml" && for x in $OFF; do sed -i "s/^  $x: .*/  $x: \"0\"/" "$W/entry/submission.yaml"; done && git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam ctx --allow-empty && say "entry ok readers=$(grep -c "PLE_READERS: \"1\"" "$W/entry/submission.yaml") ctx=$CTX extra=[$EXTRA] arm=$ARM model=$MODEL basis=$(grep -c PLE_BASIS "$W/entry/submission.yaml")" || { say "entry FAILED"; exit 1; }
 [ -n "${HF_TOKEN:-}" ] || say "secret HF_TOKEN missing"; [ -n "${NVIDIA_KEYS:-}" ] || say "secret NVIDIA_KEYS missing"
 if [ -z "${HF_TOKEN:-}" ] || [ -z "${NVIDIA_KEYS:-}" ]; then say "END no-secrets"; publish "no secrets"; exit 1; fi
@@ -101,12 +101,12 @@ if grep -raFq --include=verify-gated-engineer.txt 'joint: solver offered' "$W/ou
 if grep -raEq --include='*.json' --include='*.jsonl' --include='*.txt' --include='*.log' 'JOINT solved groups=[0-9]+ bounds=[0-9]+ transitions=[0-9]+' "$W/out" "$L"; then solved=yes; fi
 say "joint telemetry offered=$offered solved_marker=$solved"
 python3 "$GITHUB_WORKSPACE/.github/devrun/metrics.py" "$W/out" "$rew" >> "$S" || say "metrics unavailable"
-grep -rahoE --include=verify-gated-engineer.txt 'specialists: mode=(numeric|geometry|compliance|optimize|general) offered=(none|electrical|structural|geotechnical|hydraulic|thermal|fire|bim|estimate|revisions)(,(electrical|structural|geotechnical|hydraulic|thermal|fire|bim|estimate|revisions)){0,3}' "$W/out" 2>/dev/null | sort -u | head -2 >> "$S" || true
-grep -rahoE --include=verify-gated-engineer.txt 'specialist: domain=(electrical|structural|geotechnical|hydraulic|thermal|fire|bim|estimate|revisions) result=(computed|invalid)' "$W/out" 2>/dev/null | sort | uniq -c >> "$S" || true
+grep -rahoE --include=verify-gated-engineer.txt 'specialists: mode=(numeric|geometry|compliance|optimize|general) offered=(none|electrical|structural|geotechnical|hydraulic|thermal|fire|bim|estimate|revisions|cfd|les_mesh|structural_beam|hydraulic_pipe)(,(electrical|structural|geotechnical|hydraulic|thermal|fire|bim|estimate|revisions|cfd|les_mesh|structural_beam|hydraulic_pipe)){0,3}' "$W/out" 2>/dev/null | sort -u | head -2 >> "$S" || true
+grep -rahoE --include=verify-gated-engineer.txt 'specialist: domain=(electrical|structural|geotechnical|hydraulic|thermal|fire|bim|estimate|revisions|cfd|les_mesh|structural_beam|hydraulic_pipe) result=(computed|invalid|unverified)' "$W/out" 2>/dev/null | sort | uniq -c >> "$S" || true
 grep -rahoE --include=verify-gated-engineer.txt 'retrieval: (auto=[0-9]+ records=[0-9]+ manual=[0-9]+|unavailable)' "$W/out" 2>/dev/null | tail -3 >> "$S" || true
 grep -rahoE --include=verify-gated-engineer.txt 'tablechecks: total=[0-9]+ passed=[0-9]+ failed=[0-9]+|checkpoint: (replayed after regression|unavailable)' "$W/out" 2>/dev/null | tail -5 >> "$S" || true
-grep -rahoE --include=verify-gated-engineer.txt 'crosscheck: (challenge|followup|domain=(electrical|structural|geotechnical|hydraulic|thermal|fire|bim|estimate|revisions) outcome=(computed|review|missing_inputs|outside_scope|incompatible_basis|unanswered))|comparison: (regressed|lost_evidence|tradeoff|unverified|improved|unchanged|review)|unresolved: category=(dependency|units|path|archive|row|header|field|number|format|runner|unchecked|other) count=[0-9]+' "$W/out" 2>/dev/null | tail -24 >> "$S" || true
-grep -rahoE --include=verify-gated-engineer.txt 'budget: (used=[0-9]+ left=[0-9]+|total=[0-9]+ review=[0-9]+ gate=[0-9]+)|independent: role=(coverage|numbers|revisions|geometry|robustness|delivery|decision|sources) parsed=[01] new=[0-9]+|rollback: (insufficient_time|backup_failed|verified|inconclusive)|register recovery: empty|gate: deadline|verified_rules: groups=[0-9]+ checked=[0-9]+ expected=[0-9]+ defects=[0-9]+ invalid=[0-9]+|geometry: models=[0-9]+ segments=[0-9]+ ports=[0-9]+ open=[0-9]+ gaps=[0-9]+ unmeasured=[0-9]+ splits=[0-9]+ clashes=[0-9]+ incomplete=[0-9]+|batchcheck: domain=(electrical|estimate) expected=[0-9]+ discrepancies=[0-9]+ failed_rows=[0-9]+ total_mismatch=[01]' "$W/out" 2>/dev/null | sort | uniq -c | head -80 >> "$S" || true
+grep -rahoE --include=verify-gated-engineer.txt 'crosscheck: (challenge|followup|domain=(electrical|structural|geotechnical|hydraulic|thermal|fire|bim|estimate|revisions|cfd|les_mesh|structural_beam|hydraulic_pipe) outcome=(computed|review|missing_inputs|outside_scope|incompatible_basis|unanswered))|comparison: (regressed|lost_evidence|tradeoff|unverified|improved|unchanged|review)|unresolved: category=(dependency|units|path|archive|row|header|field|number|format|runner|unchecked|other) count=[0-9]+' "$W/out" 2>/dev/null | tail -24 >> "$S" || true
+grep -rahoE --include=verify-gated-engineer.txt 'ifc_route: status=(VERIFIED_SCOPE|UNKNOWN) routes=[0-9]+ pieces=[0-9]+ rejected=[0-9]+|engineering replay: executed=[0-9]+ converged=[0-9]+ replayed=[0-9]+ failed=[0-9]+ unknown=[0-9]+|engineering final: open_findings=[0-9]+|search: module=(ifc_route|route_search|design_search) status=(CANDIDATE|OPTIMAL|UNKNOWN|INFEASIBLE|FEASIBLE) candidates=[0-9]+|budget: (used=[0-9]+ left=[0-9]+|total=[0-9]+ review=[0-9]+ gate=[0-9]+)|independent: role=(coverage|numbers|revisions|geometry|robustness|delivery|decision|sources) parsed=[01] new=[0-9]+|rollback: (insufficient_time|backup_failed|verified|inconclusive)|register recovery: empty|gate: deadline|verified_rules: groups=[0-9]+ checked=[0-9]+ expected=[0-9]+ defects=[0-9]+ invalid=[0-9]+|geometry: models=[0-9]+ segments=[0-9]+ ports=[0-9]+ open=[0-9]+ gaps=[0-9]+ unmeasured=[0-9]+ splits=[0-9]+ clashes=[0-9]+ incomplete=[0-9]+|batchcheck: domain=(electrical|estimate) expected=[0-9]+ discrepancies=[0-9]+ failed_rows=[0-9]+ total_mismatch=[01]' "$W/out" 2>/dev/null | sort | uniq -c | head -80 >> "$S" || true
 say "run rc=$rc min=$(( ($(date +%s)-t0)/60 )) reward=$rew 429s=$n429 disk-left=$(free /)G"
 kill "$BEAT" 2>/dev/null; wait "$BEAT" 2>/dev/null || true; rm -f "$W/local.env"; cd "$W"
 if ! tar cz --exclude='*.sock' --exclude='out/tasks/*/environment' out logs 2>/dev/null |
