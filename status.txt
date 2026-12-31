@@ -1,0 +1,94 @@
+2026-12-31T17:52:35Z start disk before: / 85G
+2026-12-31T17:55:16Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-31T17:55:19Z harbor ok
+2026-12-31T17:55:20Z kit ok
+2026-12-31T17:55:20Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=FEASIBILITY31 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-31T17:55:20Z exclusive slot=1 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-31T17:55:23Z budget solver_s=16631 eval_s=20531 setup_s=169
+2026-12-31T18:40:23Z alive min=45 mem-free=11G disk=87G turns=0 containers=4
+queue_role=model calls=45 upstream_429=6 ok=38 io_errors=1 wait_s=1843.0 pace_s=747.8 service_s=377.5
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.5
+2026-12-31T19:25:25Z alive min=90 mem-free=11G disk=87G turns=0 containers=4
+queue_role=model calls=106 upstream_429=14 ok=91 io_errors=1 wait_s=5596.3 pace_s=1656.9 service_s=2283.8
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.5
+2026-12-31T20:10:26Z alive min=135 mem-free=11G disk=87G turns=0 containers=4
+queue_role=model calls=184 upstream_429=23 ok=160 io_errors=1 wait_s=5596.3 pace_s=2819.9 service_s=3460.0
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.5
+2026-12-31T20:48:19Z queue calls=253 upstream_429=31 ok=221 io_errors=1 wait_s=5596.3 pace_s=3903.9 cooldown_s=280.1
+queue_role=model calls=251 upstream_429=31 ok=219 io_errors=1 wait_s=5596.3 pace_s=3903.3 service_s=4309.4
+queue_role=judge calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=14.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.5
+2026-12-31T20:48:20Z evaluation source=manifest reason=ok
+     12 audit_result: status=clear
+      4 audit_result: status=tool
+      4 review_stop: stagnant
+      4 source_review: unresolved=154 conflicts=72
+readers: 16 + 12 finding
+work: done
+early gate: 0 urgent of 8
+look 1: start, prose, 25 min
+work-look+1: done
+look 2: start, prose, 25 min
+work-look+2: done
+look 3: start, prose, 25 min
+work-look+3: done
+thin gate 1: 8 defect
+thin gate 2: 7 defect
+2026-12-31T20:48:20Z memory cuts=0 rewrites=0
+inventory: candidates=154 linked=0 bound=0 passing=0 conflicts=72
+inventory: candidates=154 linked=0 bound=0 passing=0 conflicts=72
+memory: nodes=337 queries=18 checked=9 pending=9
+memory: nodes=337 queries=18 checked=9 pending=9
+repair: attempts=6 sent=18 compared=0 unknown=9 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=9 fixed=0 regressed=0 preview=3
+2026-12-31T20:48:20Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+specialists: mode=numeric offered=estimate
+      4 specialist: domain=estimate result=computed
+retrieval: auto=21 records=23 manual=16
+retrieval: auto=25 records=26 manual=17
+retrieval: auto=25 records=26 manual=17
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+unresolved: category=path count=9
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=9
+unresolved: category=path count=9
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=9
+unresolved: category=path count=9
+unresolved: category=path count=9
+unresolved: category=path count=9
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=9
+unresolved: category=path count=9
+unresolved: category=path count=9
+unresolved: category=path count=9
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=9
+unresolved: category=path count=9
+unresolved: category=path count=9
+unresolved: category=path count=9
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=9
+unresolved: category=path count=9
+unresolved: category=path count=9
+unresolved: category=path count=9
+      2 batchcheck: domain=estimate expected=2 discrepancies=15 failed_rows=0 total_mismatch=0
+      2 batchcheck: domain=estimate expected=2 discrepancies=4 failed_rows=0 total_mismatch=0
+      4 budget: total=16631 review=4157 gate=2494
+      4 budget: used=8842 left=7788
+      4 engineering final: open_findings=0
+      4 independent: role=coverage parsed=1 new=0
+      4 independent: role=delivery parsed=1 new=0
+      4 independent: role=numbers parsed=1 new=2
+      4 independent: role=sources parsed=1 new=0
+2026-12-31T20:48:20Z run rc=0 min=172 reward=0.108696 429s=58 disk-left=87G
+2026-12-31T20:48:20Z encrypted export ready parts=1
+2026-12-31T20:48:20Z END done, encrypted 4M
