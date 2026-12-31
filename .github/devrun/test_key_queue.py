@@ -8,7 +8,7 @@ import json
 from unittest.mock import patch
 from contextlib import contextmanager
 from pathlib import Path
-from key_queue import Relay, Gate, ThreadingHTTPServer, keys, matrix, retry_delay, retry_seconds
+from key_queue import budget, summary, Relay, Gate, ThreadingHTTPServer, keys, matrix, retry_delay, retry_seconds
 
 
 @contextmanager
@@ -41,7 +41,7 @@ class Fake(Relay):
 
 class Tests(unittest.TestCase):
     def test_plan(self):
-        tasks = Path(__file__).with_name("tasks-panel.txt").read_text().split()
+        tasks = ["synthetic-"+str(i) for i in range(8)]
         pool = keys("a, b;c\na,d")
         jobs = matrix(tasks, pool)["include"]
         self.assertEqual(len(set(tasks)), len(tasks))
@@ -92,6 +92,9 @@ class Tests(unittest.TestCase):
                 call(200)
             self.assertEqual(gate.period, 12)
             call(200)
+            self.assertEqual(gate.period,12)  # retain spacing across clustered limits
+            for _ in range(8):
+                call(200)
             self.assertAlmostEqual(gate.period, 9.6)
             for _ in range(50):
                 call(200)
@@ -129,6 +132,9 @@ class Tests(unittest.TestCase):
                 c.request("POST", "/v1/chat/completions", b"{}",
                           {"Authorization": "Bearer " + token})
                 with c.getresponse() as r:
+                    if r.status==429:
+                        self.assertEqual(r.getheader("X-PLE-Paced"),"1")
+                        self.assertGreaterEqual(int(r.getheader("Retry-After")),10)
                     return r.status, r.read()
             self.assertEqual(send("bad")[0], 403)
             with concurrent.futures.ThreadPoolExecutor(3) as workers:
@@ -145,6 +151,131 @@ class Tests(unittest.TestCase):
             self.assertNotRegex(metrics.read_text(), "upstream|local|startend")
             self.assertEqual(relay.gate.ok, 2)
 
+
+class Timing(unittest.TestCase):
+    def test_fresh_budget(self):
+        self.assertEqual(budget(0), (20700,16800))
+
+    def test_setup_charged_once(self):
+        window,solver=budget(600)
+        self.assertEqual((window,solver),(20100,16200))
+        self.assertEqual(21600-600-solver,80*60)
+
+    def test_max_setup_bound(self):
+        self.assertEqual(budget(9600)[1],7200)
+
+    def test_no_short_run(self):
+        self.assertRaises(ValueError,budget,9601)
+
+    def test_bad_clock(self):
+        self.assertRaises(ValueError,budget,-1)
+
+    def test_noninteger(self):
+        self.assertRaises(ValueError,budget,5.5)
+
+    def test_grading_grace(self):
+        window,solver=budget(241)
+        self.assertEqual(window-180-solver,62*60)
+        self.assertEqual(21600-window-241,15*60)
+
+    def test_closed_deadline(self):
+        g=Gate(0,deadline=0.)
+        with g.turn() as ok:
+            self.assertFalse(ok)
+        self.assertEqual(g.calls,0)
+
+    def test_block_before_sleep(self):
+        g=Gate(5,deadline=time.monotonic()+1)
+        with patch("key_queue.time.sleep") as sleeper, g.turn() as ok:
+            self.assertFalse(ok)
+            sleeper.assert_not_called()
+
+    def test_expired_during_sleep(self):
+        with patch("key_queue.time.monotonic", side_effect=[0,0,0,5,5]), patch("key_queue.time.sleep"):
+            g=Gate(2, deadline=4)
+            with g.turn() as ok:
+                self.assertFalse(ok)
+        self.assertFalse(g.waiters)
+
+    def test_deferral_cannot_extend_ready(self):
+        g=Gate(0)
+        g.ready=time.monotonic()+600
+        before=g.ready
+        with g.turn() as ok:
+            self.assertFalse(ok)
+        self.assertEqual(before,g.ready)
+
+    def test_transient_503(self):
+        g=Gate()
+        with patch("key_queue.random.uniform",return_value=0):
+            g.response(503,"2")
+            self.assertEqual(g.delay,10)
+            g.response(503,None)
+            self.assertEqual(g.delay,20)
+            self.assertEqual(g.limited,0)
+
+    def test_throttle_hint_exceeds_cap(self):
+        g=Gate()
+        g.response(429,"800")
+        self.assertGreaterEqual(g.delay,800)
+
+    def test_both_hints(self):
+        g=Gate()
+        g.response(429,"24","33000")
+        self.assertGreaterEqual(g.delay,33)
+
+    def test_adaptive_period_floor(self):
+        g=Gate()
+        g.period=25
+        g.response(429,None)
+        self.assertGreaterEqual(g.delay,30)
+
+    def test_no_relax_on_error(self):
+        g=Gate()
+        g.period=18
+        with patch("builtins.print"):
+            for _ in range(7):
+                g.finish("model",200,False)
+        self.assertEqual(g.period,18)
+
+    def test_recover_after_healthy(self):
+        g=Gate()
+        g.period=10
+        with patch("builtins.print"):
+            for _ in range(5):
+                g.response(200,None)
+                g.finish("model",200,True)
+        self.assertEqual(g.period,8)
+
+    def test_role_summary(self):
+        with tempfile.TemporaryDirectory() as d:
+            f=Path(d)/"stats"
+            f.write_text("\n".join(json.dumps(dict(role=r,status=c,complete=c!=0,queue_s=1,
+                sleep_s=2, service_s=3)) for r,c in [("judge",429),("model",200),("model",0)]))
+            m,j,p=summary(f)
+            self.assertIn("model calls=1 upstream_429=0 ok=1 io_errors=1",m)
+            self.assertIn("judge calls=1 upstream_429=1 ok=0 io_errors=0",j)
+            self.assertIn("probe calls=0",p)
+
+    def test_summary_ignore_partial(self):
+        with tempfile.TemporaryDirectory() as d:
+            f=Path(d)/"stats"
+            f.write_text('{"role":"model","status":200,')
+            self.assertTrue(all("calls=0" in line for line in summary(f)))
+
+    def test_safe_aggregate(self):
+        with tempfile.TemporaryDirectory() as d:
+            f=Path(d)/"stats"
+            f.write_text(json.dumps(dict(role="judge",status=200,complete=True,
+                        queue_s=0,sleep_s=0,service_s=1,note="hidden sample")))
+            self.assertNotIn("hidden",str(list(summary(f))))
+
+    def test_ignore_impossible_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            f=Path(d)/"stats"
+            f.write_text(json.dumps(dict(role="probe",status=200,complete=True,
+                        queue_s=-1,sleep_s=0,service_s=1)))
+            self.assertTrue(all("calls=0" in line for line in summary(f)))
 
 if __name__ == "__main__":
     unittest.main()

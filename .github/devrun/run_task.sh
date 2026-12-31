@@ -6,10 +6,10 @@ set -o pipefail
 umask 077
 [[ "${GITHUB_ACTIONS:-}/${PLE_RUNNER_KIND:-}" == true/github-hosted ]] || exit 2
 job_start=$(date +%s)
-HARNESS_TREE=a9d6bc8017f34873b10bde2efa637f6e90d032cc
+HARNESS_TREE=5307bf7c0ccd5059158884ec8f4ecfbd1222c51b
 MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 JOB=$TASK
-[[ "$JOB" =~ ^[a-z0-9-]+@VERIFIED30$ ]] || exit 2
+[[ "$JOB" =~ ^[a-z0-9-]+@FEASIBILITY31$ ]] || exit 2
 ARM=${TASK##*@}
 TASK=${TASK%@*}
 CTX=200000
@@ -51,14 +51,16 @@ say "disk after cleanup: / $(free /)G, docker $(sudo df -BG --output=avail /var/
 curl -LsSf https://astral.sh/uv/install.sh 2>/dev/null | sh >> "$L/setup.log" 2>&1; export PATH=$HOME/.local/bin:$PATH
 uv tool install harbor==0.20.0 --with websockets >> "$L/setup.log" 2>&1 && say "harbor ok" || { say "harbor FAILED"; exit 1; }
 git clone -q https://github.com/google-research/ple "$W/ple" && git -C "$W/ple" checkout -q $KIT_SHA && (cd "$W/ple" && uv sync -q >> "$L/setup.log" 2>&1) && say "kit ok" || { say "kit FAILED"; exit 1; }
-git clone -q --depth 1 --single-branch -b experiment/verified30 "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
+git clone -q --depth 1 --single-branch -b experiment/feasibility31 "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
 test "$(git -C "$W/h" rev-parse 'HEAD^{tree}')" = "$HARNESS_TREE" && EXTRA_ENV="$EXTRA" MIN_INTERVAL=0 bash "$W/h/dev/make_dev_entry.sh" "$W/entry" $MODEL pipeline >> "$L/setup.log" 2>&1 && sed -i "s/COMPACT_AT_TOKENS: .*/COMPACT_AT_TOKENS: \"$CTX\"/" "$W/entry/submission.yaml" && for x in $OFF; do sed -i "s/^  $x: .*/  $x: \"0\"/" "$W/entry/submission.yaml"; done && git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam ctx --allow-empty && say "entry ok readers=$(grep -c "PLE_READERS: \"1\"" "$W/entry/submission.yaml") ctx=$CTX extra=[$EXTRA] arm=$ARM model=$MODEL basis=$(grep -c PLE_BASIS "$W/entry/submission.yaml")" || { say "entry FAILED"; exit 1; }
 [ -n "${HF_TOKEN:-}" ] || say "secret HF_TOKEN missing"; [ -n "${NVIDIA_KEYS:-}" ] || say "secret NVIDIA_KEYS missing"
 if [ -z "${HF_TOKEN:-}" ] || [ -z "${NVIDIA_KEYS:-}" ]; then say "END no-secrets"; publish "no secrets"; exit 1; fi
 bridge=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}') || exit 1
 [[ "$bridge" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || exit 1
 token=$(openssl rand -hex 32) || exit 1
-PLE_QUEUE_METRICS="$L/queue.jsonl" PLE_LOCAL_TOKEN="$token" python3 .github/devrun/key_queue.py "$bridge" > "$W/relay.stats" 2>"$L/relay.err" &
+queue_script="$PWD/.github/devrun/key_queue.py"
+role_stats() { python3 -I "$queue_script" summary "$L/queue.jsonl" 2>>"$L/relay.err" >>"$S" || say "queue_role=unavailable"; }
+PLE_RELAY_CUTOFF=$((job_start+345*60)) PLE_QUEUE_METRICS="$L/queue.jsonl" PLE_LOCAL_TOKEN="$token" python3 "$queue_script" "$bridge" > "$W/relay.stats" 2>"$L/relay.err" &
 relay_pid=$!
 unset NVIDIA_KEYS
 for i in {1..100}; do
@@ -73,27 +75,29 @@ key() { curl -s -m 90 -o /dev/null -w '%{http_code}' "$base/chat/completions" -H
 
 say "exclusive slot=$PLE_SLOT slots=$PLE_SLOTS queue_gap_min=2s adaptive=yes"
 publish started || exit 1
-for i in 1 2 3 4 5; do c=$(key "${token}-probe"); [ "$c" = 200 ] && break; [ $i = 5 ] && { say "END model-refused http=$c"; publish refused; exit 1; }; sleep 420; done
+for i in 1 2 3 4 5; do c=$(key "${token}-probe"); [ "$c" = 200 ] && break; [ $i = 5 ] && { say "END model-refused http=$c"; publish refused; exit 1; }; case "$c" in 429|503) sleep 2 ;; *) sleep 30 ;; esac; done
 # Hosted six-hour limit includes checkout, setup, grading, export and publication.
 elapsed=$(( $(date +%s)-job_start ))
-window=$((360*60-elapsed-15*60))
-solver=$((window-40*60))
-if ((solver<7200)); then say "END insufficient budget"; publish failed; exit 1; fi
+read -r window solver < <(python3 -I "$queue_script" budget "$elapsed") || {
+    say "END insufficient budget"; publish failed; exit 1
+}
 if grep -q 'PLE_BUDGET_SEC:' "$W/entry/submission.yaml"; then exit 1; fi
 sed -i "/^env:$/a\\  PLE_BUDGET_SEC: \"$solver\"" "$W/entry/submission.yaml" &&
 grep -qx "  PLE_BUDGET_SEC: \"$solver\"" "$W/entry/submission.yaml" &&
 git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam budget || exit 1
 say "budget solver_s=$solver eval_s=$window setup_s=$elapsed"
 cd "$W/ple"; t0=$(date +%s)
-( while sleep 2700; do say "alive min=$(( ($(date +%s)-t0)/60 )) mem-free=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)G disk=$(free /)G turns=$(find "$W/out" "$W/ple" -name verify-gated-engineer.txt -newermt @$t0 -exec cat {} + 2>/dev/null | wc -l) containers=$(docker ps -q | wc -l)"; publish alive; done ) & BEAT=$!
-timeout -s INT -k 180 "${window}s" uv run python eval/run.py "$W/entry" --model-base-url "$base" --env-file "$W/local.env" --trials 1 --attempts 2 --out "$W/out" --tasks "$TASK" > "$L/run.log" 2>&1; rc=$?
+( while sleep 2700; do say "alive min=$(( ($(date +%s)-t0)/60 )) mem-free=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)G disk=$(free /)G turns=$(find "$W/out" "$W/ple" -name verify-gated-engineer.txt -newermt @$t0 -exec cat {} + 2>/dev/null | wc -l) containers=$(docker ps -q | wc -l)"; role_stats; publish alive; done ) & BEAT=$!
+# Include termination grace in evaluation window, even if the evaluator ignores SIGINT.
+timeout -s INT -k 180 "$((window-180))s" uv run python eval/run.py "$W/entry" --model-base-url "$base" --env-file "$W/local.env" --trials 1 --attempts 2 --out "$W/out" --tasks "$TASK" > "$L/run.log" 2>&1; rc=$?
 say "queue $(tail -1 "$W/relay.stats")"
+role_stats
 n429=$(find "$W/out" -name verify-gated-engineer.txt -exec cat {} + 2>/dev/null | grep -acE "rate limited \(429\)|Error code: 429")
 read -r rew origin reason < <(python3 -I "$W/h/dev/outcome.py" "$W/out" "$TASK" "$rc" 2>>"$L/run.log") || {
   rew=none; origin=none; reason=reader_failed
 }
 say "evaluation source=$origin reason=$reason"
-grep -rahoE --include=verify-gated-engineer.txt 'ifc_preflight: status=(ready|missing_dependency|failed)|joint_warnings=[0-9]+|execution: mapped=[0-9]+ unexecuted=[0-9]+|audit_(result|retry): (status|result)=(tool|unavailable|malformed|findings|clear)|final_repair: (skipped|restored|verified|incomplete)|source_review: unresolved=[0-9]+ conflicts=[0-9]+' "$W/out" 2>/dev/null | sort | uniq -c | head -80 >> "$S" || true
+grep -rahoE --include=verify-gated-engineer.txt 'scope: required=[0-9]+ supporting=[0-9]+|review_stop: (unavailable|stagnant)|ifc_preflight: status=(ready|missing_dependency|failed)|joint_warnings=[0-9]+|execution: mapped=[0-9]+ unexecuted=[0-9]+|audit_(result|retry): (status|result)=(tool|unavailable|malformed|findings|clear)|final_repair: (skipped|restored|verified|incomplete)|source_review: unresolved=[0-9]+ conflicts=[0-9]+' "$W/out" 2>/dev/null | sort | uniq -c | head -80 >> "$S" || true
 grep -rahoE "work: done|look [0-9]: (start, [a-z]+, [0-9]+ min|skipped, -?[0-9]+ min to spare)|work-look\+[0-9]: done|draft: reminder at [0-9]+ %, missing [0-9]+|thin gate [0-9]: [0-9]+ defect|citations: [0-9]+ file|registrar: [0-9 +]+row|registrar: pass skipped|audit [0-9]: ([0-9 +]+finding|skipped, [a-z0-9 ]+)|readers: [0-9 +]+finding|early gate: [0-9]+ urgent of [0-9]+" "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | awk '!x[$0]++' | head -22 >> "$S"; say "memory cuts=$(grep -rah 'context: cut' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l) rewrites=$(grep -rah 'context: replaced' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l)"
 grep -rahoE --include=verify-gated-engineer.txt 'semantic: excerpts=[0-9]+ proposed=[0-9]+' "$W/out" 2>/dev/null | tail -2 >> "$S" || true
 grep -rahoE --include=verify-gated-engineer.txt 'inventory: candidates=[0-9]+ linked=[0-9]+ bound=[0-9]+ passing=[0-9]+ conflicts=[0-9]+' "$W/out" 2>/dev/null | tail -2 >> "$S" || true

@@ -1,7 +1,7 @@
-name: VERIFIED30 two waves
+name: FEASIBILITY31 four-task pilot
 on:
   push:
-    branches: [experiment/launch-verified30]
+    branches: [experiment/launch-feasibility31]
 concurrency:
   group: ple-devrun-panel
   queue: max
@@ -17,14 +17,14 @@ jobs:
       slots: ${{ steps.pool.outputs.slots }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify completed IFC29 panel
+      - name: Verify completed VERIFIED30 panel
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          endpoint=repos/mohammedpithapur/ple-harness/actions/runs/52777625651
-          gh api "$endpoint" | jq -e '.id==52777625651 and .run_attempt==1 and .head_sha=="426660c58c7a2a449fa8ea63a9e897bb499c3ee2" and .head_branch=="experiment/launch-ifc29" and .status=="completed" and (.conclusion=="success" or .conclusion=="failure")' >/dev/null
-          gh api "$endpoint/jobs?per_page=100" | jq -e '(.jobs|map(.name)|sort)==["Wave 1 (data-hall-mep-routing@IFC29)","Wave 1 (engineers-estimate-check@IFC29)","Wave 1 (eor-review-corrections@IFC29)","Wave 1 (lv-cable-sizing@IFC29)","Wave 2 (cooling-water-flush-plan@IFC29)","Wave 2 (data-hall-mep-routing-offset@IFC29)","Wave 2 (foundation-strategy@IFC29)","Wave 2 (les-mesh-resolution@IFC29)","plan"] and all(.jobs[]; .status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' >/dev/null
+          endpoint=repos/mohammedpithapur/ple-harness/actions/runs/52921375832
+          gh api "$endpoint" | jq -e '.id==52921375832 and .run_attempt==1 and .head_sha=="34608f6803ce911bc5d09fb7b2f1d46e753f4df8" and .head_branch=="experiment/launch-verified30" and .status=="completed" and (.conclusion=="success" or .conclusion=="failure")' >/dev/null
+          gh api "$endpoint/jobs?per_page=100" | jq -e '(.jobs|map(.name)|sort)==["Wave 1 (data-hall-mep-routing@VERIFIED30)","Wave 1 (engineers-estimate-check@VERIFIED30)","Wave 1 (eor-review-corrections@VERIFIED30)","Wave 1 (lv-cable-sizing@VERIFIED30)","Wave 2 (cooling-water-flush-plan@VERIFIED30)","Wave 2 (data-hall-mep-routing-offset@VERIFIED30)","Wave 2 (foundation-strategy@VERIFIED30)","Wave 2 (les-mesh-resolution@VERIFIED30)","plan"] and all(.jobs[]; .status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' >/dev/null
           bash -n .github/devrun/run_task.sh
           python3 .github/devrun/test_key_queue.py
       - id: pool
@@ -53,13 +53,13 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - task: data-hall-mep-routing@VERIFIED30
+          - task: data-hall-mep-routing@FEASIBILITY31
             slot: 0
-          - task: engineers-estimate-check@VERIFIED30
+          - task: engineers-estimate-check@FEASIBILITY31
             slot: 1
-          - task: eor-review-corrections@VERIFIED30
+          - task: eor-review-corrections@FEASIBILITY31
             slot: 2
-          - task: lv-cable-sizing@VERIFIED30
+          - task: lv-cable-sizing@FEASIBILITY31
             slot: 3
     steps:
       - uses: actions/checkout@v4
@@ -74,39 +74,3 @@ jobs:
           TASK: ${{ matrix.task }}
           PLE_RUNNER_KIND: ${{ runner.environment }}
         run: bash .github/devrun/run_task.sh
-  wave2:
-    name: Wave 2 (${{ matrix.task }})
-    needs: [plan, wave1]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.wave1.result == 'success' || needs.wave1.result == 'failure') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 360
-    concurrency:
-      group: ple-nvidia-slot-${{ matrix.slot }}
-      queue: max
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        include:
-          - task: les-mesh-resolution@VERIFIED30
-            slot: 0
-          - task: data-hall-mep-routing-offset@VERIFIED30
-            slot: 1
-          - task: cooling-water-flush-plan@VERIFIED30
-            slot: 2
-          - task: foundation-strategy@VERIFIED30
-            slot: 3
-    steps:
-      - uses: actions/checkout@v4
-        timeout-minutes: 3
-      - name: run
-        env:
-          NVIDIA_KEYS: ${{ secrets.NVIDIA_KEYS }}
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          GH_PUSH: ${{ github.token }}
-          PLE_SLOT: ${{ matrix.slot }}
-          PLE_SLOTS: ${{ needs.plan.outputs.slots }}
-          TASK: ${{ matrix.task }}
-          PLE_RUNNER_KIND: ${{ runner.environment }}
-        run: bash .github/devrun/run_task.sh
-
