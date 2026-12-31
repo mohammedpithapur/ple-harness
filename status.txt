@@ -1,0 +1,93 @@
+2026-12-31T12:56:53Z start disk before: / 85G
+2026-12-31T12:59:19Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-31T12:59:22Z harbor ok
+2026-12-31T12:59:23Z kit ok
+2026-12-31T12:59:23Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=VERIFIED30 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-31T12:59:24Z exclusive slot=2 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-31T12:59:26Z budget solver_s=18147 eval_s=20547 setup_s=153
+2026-12-31T13:44:26Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T14:29:27Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T15:14:29Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T15:59:30Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T16:44:32Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T17:29:33Z alive min=270 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T17:35:48Z queue calls=373 upstream_429=152 ok=219 io_errors=2 wait_s=5409.6 pace_s=6371.5 cooldown_s=1515.6
+2026-12-31T17:35:48Z evaluation source=manifest reason=ok
+     24 execution: mapped=0 unexecuted=2
+      4 execution: mapped=0 unexecuted=3
+      2 final_repair: restored
+      2 ifc_preflight: status=ready
+      2 source_review: unresolved=188 conflicts=54
+registrar: 0 row
+draft: reminder at 35 %, missing 1
+draft: reminder at 53 %, missing 1
+work: done
+early gate: 0 urgent of 8
+look 1: start, tables, 10 min
+work-look+1: done
+look 2: skipped, 17 min to spare
+citations: 1 file
+thin gate 1: 11 defect
+citations: 2 file
+thin gate 2: 8 defect
+citations: 0 file
+thin gate 3: 7 defect
+thin gate 4: 7 defect
+thin gate 5: 7 defect
+thin gate 6: 9 defect
+2026-12-31T17:35:48Z memory cuts=1 rewrites=0
+semantic: excerpts=32 proposed=0
+semantic: excerpts=32 proposed=0
+inventory: candidates=190 linked=4 bound=2 passing=2 conflicts=54
+inventory: candidates=190 linked=4 bound=2 passing=2 conflicts=54
+memory: nodes=341 queries=44 checked=2 pending=2
+memory: nodes=341 queries=44 checked=2 pending=2
+repair: attempts=6 sent=18 compared=2 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=2 unknown=0 fixed=0 regressed=0 preview=3
+2026-12-31T17:35:48Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "valid": 1.0}
+specialists: mode=optimize offered=hydraulic,bim,thermal
+      7 specialist: domain=hydraulic result=computed
+      1 specialist: domain=hydraulic_pipe result=computed
+retrieval: auto=25 records=24 manual=34
+retrieval: auto=30 records=28 manual=39
+retrieval: auto=30 records=28 manual=39
+tablechecks: total=1 passed=1 failed=0
+tablechecks: total=1 passed=1 failed=0
+tablechecks: total=1 passed=1 failed=0
+tablechecks: total=1 passed=1 failed=0
+tablechecks: total=1 passed=1 failed=0
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=unanswered
+crosscheck: domain=thermal outcome=unanswered
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=unanswered
+crosscheck: domain=thermal outcome=unanswered
+crosscheck: followup
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+unresolved: category=format count=1
+unresolved: category=format count=1
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+      2 budget: total=18147 review=4536 gate=2700
+      2 budget: used=16417 left=1729
+      2 engineering final: open_findings=6
+      4 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=0
+     24 engineering replay: executed=4 converged=4 replayed=0 failed=0 unknown=4
+      2 register recovery: empty
+     24 verified_rules: groups=0 checked=0 expected=0 defects=0 invalid=0
+2026-12-31T17:35:48Z run rc=0 min=276 reward=0.127778 429s=142 disk-left=120G
+2026-12-31T17:35:48Z encrypted export ready parts=1
+2026-12-31T17:35:48Z END done, encrypted 1M
