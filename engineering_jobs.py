@@ -73,14 +73,41 @@ def execute(job,deadline=None):
     return result
 
 
+def safe_member(name):
+    return (bool(name) and not re.search(r"[\\:\x00-\x1f]",name)
+            and all(x not in ("",".","..") for x in name.split("/")))
+
+
+def replay_files(paths,deadline):
+    """Use only declared files. Never extract archives or follow nested archives."""
+    for path in paths:
+        if deadline is not None and time.monotonic()>=deadline: raise ValueError("binding deadline")
+        if not path.lower().endswith(".zip"):
+            yield path
+            continue
+        if not os.path.isfile(path) or os.path.islink(path) or os.path.getsize(path)>64*1024**2:
+            raise ValueError("unreadable package")
+        with zipfile.ZipFile(path) as z:
+            if len(z.infolist())>512: raise ValueError("large package, require explicit selectors")
+            entries=[i.filename for i in z.infolist() if i.filename.lower().endswith((".csv",".tsv",".json"))]
+            if len(entries)>32 or len(set(entries))!=len(entries) or not all(map(safe_member,entries)):
+                raise ValueError("unsafe or ambiguous package")
+        for entry in entries:
+            yield path+"::"+entry
+
+
 def blob(file,paths):
     path,sep,member=file.partition("::")
     if path not in paths or not os.path.isfile(path) or os.path.islink(path):
         raise ValueError("not a declared output")
     if sep:
+        if not path.lower().endswith(".zip") or not safe_member(member):
+            raise ValueError("unsafe archive selector")
         with zipfile.ZipFile(path) as z:
             matches=[i for i in z.infolist() if i.filename==member]
             if len(matches)!=1 or matches[0].file_size>MAX_BYTES: raise ValueError("ambiguous or large member")
+            if stat.S_ISLNK(matches[0].external_attr >> 16):
+                raise ValueError("symbolic member")
             with z.open(matches[0]) as stream: data=stream.read(MAX_BYTES+1)
     else:
         with open(path,"rb") as stream: data=stream.read(MAX_BYTES+1)
@@ -108,6 +135,25 @@ def observation(binding,paths):
         obj=loads(data)
         if pointer(obj,binding["unit_where"])!=binding["unit"]: raise ValueError("explicit unit mismatch")
         value=pointer(obj,binding["where"])
+    elif ext==".xlsx":
+        # A formula is not a freshly computed value. No cached values or guessed sheets.
+        fields(binding,["file","result","unit","atol","rtol","where","unit_where"])
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            if sum(i.file_size for i in z.infolist())>MAX_BYTES*4 or len(set(z.namelist()))!=len(z.namelist()):
+                raise ValueError("large or ambiguous workbook")
+        import openpyxl
+        book=openpyxl.load_workbook(io.BytesIO(data),read_only=True,data_only=False,keep_links=False)
+        try:
+            def read_cell(location):
+                sheet,cell=location.rsplit("!",1)
+                if not re.fullmatch(r"[A-Za-z]{1,3}[1-9][0-9]{0,6}",cell):
+                    raise ValueError("expected one cell")
+                return book[sheet][cell].value
+            if read_cell(binding["unit_where"])!=binding["unit"]:
+                raise ValueError("unit mismatch")
+            value=read_cell(binding["where"])
+        finally:
+            book.close()
     else: raise ValueError("unsupported output format for solver replay")
     return num(value),hashlib.sha256(data).hexdigest()
 
@@ -135,7 +181,7 @@ def auto_bindings(job, result, paths, deadline):
     """Exact case and result selectors only. Never locate a target by its value."""
     matches=[]
     consumed=0
-    for path in paths:
+    for path in replay_files(paths,deadline):
         if os.path.splitext(path)[1].lower() not in (".csv",".tsv",".json"):
             continue
         if deadline is not None and time.monotonic()>=deadline: raise ValueError("binding deadline")
@@ -145,8 +191,16 @@ def auto_bindings(job, result, paths, deadline):
         case=job["id"]
         if ext==".json":
             obj=loads(data)
-            if not isinstance(obj,dict): continue
-            if case in obj and isinstance(obj[case],dict):
+            if isinstance(obj,list):
+                hits=[(i,row) for i,row in enumerate(obj) if isinstance(row,dict)
+                      and case in (row.get("id"),row.get("job_id"))]
+                if not hits: continue
+                if len(hits)!=1: raise ValueError("duplicate case")
+                index,row=hits[0]
+                if "job_id" in row and "id" in row: raise ValueError("ambiguous identity")
+                prefix="/"+str(index)
+            elif not isinstance(obj,dict): continue
+            elif case in obj and isinstance(obj[case],dict):
                 if "id" in obj or "job_id" in obj: raise ValueError("ambiguous JSON case")
                 row=obj[case]
                 prefix="/"+case.replace("~","~0").replace("/","~1")
@@ -269,7 +323,7 @@ def audit_jobs(jobs,paths,expected,deadline):
                         incomplete.add("sensitivity")
                         report["issues"].append(f"[CHECK] Solver job {i+1}: sensitivity computed but not every scenario has export evidence.")
                 report["verified"].append(entry["job_hash"])
-        except (ValueError,KeyError,TypeError,AttributeError,csv.Error,RuntimeError,ArithmeticError,IndexError,OSError,zipfile.BadZipFile,StopIteration,RecursionError) as exc:
+        except (ValueError,KeyError,TypeError,AttributeError,csv.Error,RuntimeError,ArithmeticError,IndexError,OSError,zipfile.BadZipFile,StopIteration,RecursionError,ImportError,EOFError) as exc:
             report["unknown"]+=1
             # No task data or exception contents in log-facing diagnostics.
             report["issues"].append(f"[CHECK] Solver job {i+1} unverified: check {stage}.")
@@ -357,7 +411,8 @@ Job schema: {{"id":"caseA","domain":"structural|hydraulic|cfd|les_mesh","source"
 "revision":"actual revision or unversioned","model":{{...}},"bindings":[{{"file":"exact declared CSV",
 "result":"/nodes/N2/uy_m","key":"id","item":"N2","column":"displacement","unit_column":"unit",
 "unit":"m","atol":0.000001,"rtol":0.001}}]}}.
-For JSON bindings replace key,item,column,unit_column with where and unit_where JSON pointers.
+For JSON or XLSX bindings replace key,item,column,unit_column with where and unit_where
+(JSON pointers or static Sheet!A1 cells with a separate unit cell). For ZIPs use archive.zip::path/member.csv.
 Use exact SI units, output precision tolerances and distinct selectors. When compatible with the
 requested format, match job id to the exact CSV/TSV or JSON id and use solver metric names
 (e.g. id,available_A,unit) or id,metric,value,unit with the metric name or full solver pointer.

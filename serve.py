@@ -1691,6 +1691,7 @@ class Agent:
     """
     reserve = self.finish_margin if reserve is None else reserve
     waits = iter(RETRY_WAITS)
+    paced_retries = 0
     while True:
       try:
         await throttle(self.session, reserve)
@@ -1713,7 +1714,14 @@ class Agent:
           # a rate limit clears with time: wait as long as the task allows
           # rather than giving up after the fixed retry schedule
           left = self.session.time_left()
-          wait = max(after, 30 + 30 * min(rate_limited.n, 4)) + random.uniform(0, 3)
+          headers = getattr(getattr(exc,"response",None),"headers",{}) or {}
+          if headers.get("x-ple-paced")=="1" and after>0:
+            paced_retries += 1
+            if paced_retries>5:
+              raise OutOfTime("local relay retry budget exhausted") from exc
+            wait = after
+          else:
+            wait = max(after, 30 + 30 * min(rate_limited.n, 4)) + random.uniform(0, 3)
           rate_limited.n += 1
           if MIN_INTERVAL > 0 or after:
             rate_limited.until = max(rate_limited.until, time.monotonic() + wait)

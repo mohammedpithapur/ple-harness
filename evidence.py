@@ -24,14 +24,20 @@ def unique(pairs):
 def read_file(path):
     root, sep, member = path.partition("::")
     p = Path(root)
-    if not p.is_file():
+    if not p.is_file() or p.is_symlink():
         raise ValueError("output missing")
     if sep:
+        if (p.suffix.lower()!=".zip" or "\\" in member or ":" in member
+                or any(x in ("", ".", "..") for x in member.split("/"))):
+            raise ValueError("missing, ambiguous or oversized member")
         with zipfile.ZipFile(p) as z:
             matches = [i for i in z.infolist() if i.filename == member]
             if len(matches) != 1 or matches[0].file_size > LIMIT:
                 raise ValueError("missing, ambiguous or oversized member")
-            data = z.read(matches[0])
+            if (matches[0].external_attr >> 16) & 0o170000 == 0o120000:
+                raise ValueError("missing, ambiguous or oversized member")
+            with z.open(matches[0]) as f:
+                data = f.read(LIMIT+1)
     else:
         with p.open("rb") as f:
             data = f.read(LIMIT+1)

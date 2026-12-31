@@ -79,24 +79,49 @@ def install(graph,src,selector,limits,rid):
     return ", ".join(r["id"] for r in records)
 
 
+def source_ready(graph,source_id):
+    """Trace declared dependencies to current evidence before compiling a rule."""
+    pending=[source_id]
+    seen=set()
+    while pending:
+        key=pending.pop()
+        if key in seen:
+            continue
+        node=graph.nodes.get(key)
+        if not node or key in graph.conflicts or node.get("state") in {"STALE","UNKNOWN","FAIL"}:
+            return False
+        seen.add(key)
+        pending.extend(node.get("depends",()))
+    return True
+
+
 def mapping(graph, source_id, selector, paths):
     """Compile the threshold from immutable source; agent supplies reviewed scope only."""
     if source_id not in graph.candidates or source_id in graph.conflicts:
         raise ValueError("expected current, unconflicted source candidate")
     node=graph.nodes[source_id]
-    if graph.conflicts.intersection(node.get("depends",[])):
+    if not source_ready(graph,source_id):
         raise ValueError("unresolved source dependency")
     parsed=comparisons(node["text"])
     if not parsed: raise ValueError("ambiguous or unsupported comparison; independent review required")
     if not isinstance(selector,dict) or not isinstance(selector.get("file"),str):
         raise ValueError("provide exact output selector")
-    path,sep,member=selector["file"].partition("::")
-    if path not in paths or (sep and not path.lower().endswith(".zip")):
+    resolved=resolve_export(selector["file"],paths)
+    if not resolved:
         raise ValueError("file must be a declared output")
+    selector=dict(selector,file=resolved)
+    path,sep,member=resolved.partition("::")
     ext=PurePosixPath(member or path).suffix.lower()
     if ext in (".csv",".tsv"):
-        if set(selector)!={"file","column","key","item","unit_column"}:
+        if set(selector)=={"file","column","unit_column"}:
+            if not re.search(r"\b(?:each|every) row\b",node["text"],re.I) or any(
+                    lim["op"] not in (">=","<=") for lim in parsed):
+                raise ValueError("explicit row scope and inclusive limits required")
+            parsed=[dict(lim,op="all"+lim["op"]) for lim in parsed]
+        elif set(selector)!={"file","column","key","item","unit_column"}:
             raise ValueError("require exact ID, measurement and explicit unit column")
+        elif re.search(r"\b(?:each|every) row\b",node["text"],re.I):
+            raise ValueError("do not narrow a whole-table requirement to a single item")
     elif ext in (".json",".xlsx",".ifc"):
         if set(selector)!={"file","where"} or not valid_location(ext,selector["where"]):
             raise ValueError("require exact pointer or cell")
@@ -119,21 +144,40 @@ _ITEM = re.compile(r"^(?:for |where )?(?P<key>[\w.-]+) *= *(?P<item>[\w.-]+),? "
                    r"(?P<column>[\w.-]+(?: [\w.-]+){0,5}) (?P<comparison>(?:must|shall) .+)$",re.I)
 
 
-def _resolve(name, paths):
-    parent, sep, member = name.partition("::")
-    if sep and (not parent.lower().endswith(".zip") or
-                any(x in ("", ".", "..") for x in member.split("/"))):
+def resolve_export(name, paths, includes=None):
+    """Resolve only exact declared paths or unique component suffixes of relative names.
+    A bare filename can denote an archive member only if explicitly listed in the contract.
+    """
+    def safe(path):
+        return (isinstance(path,str) and bool(path) and not re.search(r"[\\:\x00-\x1f]",path)
+                and all(x not in ("", ".", "..") for x in path.removeprefix("/").split("/")))
+    if not isinstance(name,str):
         return None
-    matches=[p for p in paths if p==parent or ("/" not in parent and PurePosixPath(p).name==parent)]
-    if len(matches)!=1: return None
-    return matches[0]+sep+member
+    parent,sep,member=name.partition("::")
+    parent=parent.removeprefix("./")
+    if not safe(parent) or (sep and (not parent.lower().endswith(".zip")
+                                     or member.startswith("/") or not safe(member))):
+        return None
+    def matches(candidate):
+        return candidate==parent or (not parent.startswith("/") and candidate.endswith("/"+parent))
+    targets=set()
+    for path in paths:
+        if not safe(path):
+            continue
+        if matches(path):
+            targets.add(path+sep+member)
+        if not sep and path.lower().endswith(".zip") and not parent.startswith("/"):
+            for entry in (includes or {}).get(path,()):
+                if safe(entry) and not entry.startswith("/") and matches(entry):
+                    targets.add(path+"::"+entry)
+    return next(iter(targets)) if len(targets)==1 else None
 
 
 def _explicit(text, paths):
     text=_INLINE.sub(r"\1", " ".join(text.split()).removeprefix("- ").removeprefix("* "))
     m=_SCOPE.fullmatch(text)
     if not m: return
-    file=_resolve(m["file"],paths)
+    file=resolve_export(m["file"],paths)
     if not file: return
     ext=PurePosixPath(file).suffix.lower()
     if ext in (".json",".xlsx"):
@@ -160,7 +204,7 @@ def bind_explicit(graph,paths):
     groups={}
     for src in sorted(graph.candidates-graph.conflicts):
         n=graph.nodes[src]
-        if graph.conflicts.intersection(n.get("depends",[])): continue
+        if not source_ready(graph,src): continue
         parsed=_explicit(n["text"],paths)
         if not parsed: continue
         selector,limits=parsed
@@ -209,7 +253,7 @@ def definitions(tool):
     return tool("compile_source_check","Compile a direct numeric comparison from a current src ID; "
         "threshold, operator and unit are extracted by code. Confirm the clause and scope first. "
         "Use one call per required item. Supports explicit lower and upper comparisons in identical units. Review other ranges or conditions independently. "
-        "CSV needs file,key,item,column,unit_column; JSON/XLSX/IFC need file,where. "
+        "Address ZIP members as package.zip::path/name.csv. CSV/TSV needs file,key,item,column,unit_column. For each-row clauses omit key,item. JSON/XLSX/IFC need file,where. "
         "A valid mapping does not prove complete scope or unit semantics.",
         ["source_id","selector"],source_id={"type":"string"},
         selector={"type":"object","properties":{k:{"type":"string"} for k in

@@ -73,8 +73,80 @@ def inspect_scene(source):
                        if p.ObjectPlacement},storeys=[s.GlobalId for s in m.by_type("IfcBuildingStorey")])
 
 
+def terminal(m,r,side,mm,original):
+    """An explicit terminal is a pre-existing, uniquely owned world-space interface."""
+    key=side+"_port"
+    if key not in r:
+        return None
+    gid=r[key]
+    require(isinstance(gid,str) and len(gid)==22,"invalid terminal GUID")
+    matches=[p for p in m.by_type("IfcDistributionPort") if p.GlobalId==gid]
+    require(len(matches)==1,"unknown or ambiguous terminal")
+    port=matches[0]
+    owners=[rel.RelatingObject for rel in port.Nests]
+    owners.extend(rel.RelatedElement for rel in port.ContainedIn)
+    require(len(owners)==1 and owners[0].is_a("IfcDistributionElement"),"unknown terminal owner")
+    owner=owners[0]
+    require(owner.GlobalId in original,"terminal needs measurable source owner")
+    flow="SOURCE" if side=="start" else "SINK"
+    require(port.FlowDirection in (flow,"SOURCEANDSINK"),"incompatible terminal flow")
+    types={"pipe":("PIPE",),"duct":("DUCT",),"tray":("CABLECARRIER","CABLE")}
+    require(port.PredefinedType in (None,"NOTDEFINED",*types[r["kind"]]),"incompatible terminal type")
+    for kind,cls in KINDS.items():
+        if owner.is_a("Ifc"+cls+"Segment") or owner.is_a("Ifc"+cls+"Fitting"):
+            require(kind==r["kind"],"incompatible terminal owner")
+    point,normal=pose(port,mm)
+    direction=np.rint(normal)
+    require(np.linalg.norm(normal-direction)<1e-6 and np.count_nonzero(direction)==1,
+            "only orthogonal terminal axes supported")
+    q=xyz(r[side])
+    require(np.linalg.norm(q-point)<EPS,"terminal does not match declared coordinate")
+    box=original[owner.GlobalId]
+    axis=int(np.argmax(abs(direction)))
+    face=box[int(direction[axis]>0),axis]
+    require(np.all(q>=box[0]-EPS) and np.all(q<=box[1]+EPS) and abs(q[axis]-face)<EPS,
+            "terminal must lie on outward face of measured owner envelope")
+    return port,owner.GlobalId,direction
+
+
+def terminals(m,r,mm,original,free=False):
+    endpoints={}
+    for side in ("start","end"):
+        info=terminal(m,r,side,mm,original)
+        if info is None:
+            continue
+        port,owner,direction=info
+        if free:
+            require(not port.ConnectedTo and not port.ConnectedFrom,"terminal already connected")
+        endpoints[side]=info
+    if len(endpoints)==2:
+        a,b=[v[0] for v in endpoints.values()]
+        require(endpoints["start"][1]!=endpoints["end"][1],"self connection")
+        systems={p.SystemType for p in (a,b) if p.SystemType not in (None,"NOTDEFINED")}
+        require(len(systems)<=1,"incompatible terminal systems")
+    return endpoints
+
+
+def join_leads(paths,lead_points):
+    """Restore straight stubs. Replay checks these against all surrounding solids."""
+    result={}
+    for k,path in paths.items():
+        points=list(path)
+        leads=lead_points.get(k,{})
+        if "start" in leads: points.insert(0,leads["start"])
+        if "end" in leads: points.append(leads["end"])
+        merged=[]
+        for p in points:
+            if len(merged)>=2 and np.array_equal(np.sign(xyz(merged[-1])-xyz(merged[-2])),
+                                                  np.sign(xyz(p)-xyz(merged[-1]))):
+                merged.pop()
+            merged.append(p)
+        result[k]=merged
+    return result
+
+
 def size(r):
-    require(set(r)<=set("id kind start end diameter width height bend clearance".split()),"unknown route field")
+    require(set(r)<=set("id kind start end start_port end_port diameter width height bend clearance".split()),"unknown route field")
     require(r["kind"] in KINDS and isinstance(r["id"],str) and 0<len(r["id"])<=80,"invalid route")
     if "diameter" in r:
         require(r["kind"]!="tray" and not {"width","height"}.intersection(r),"invalid section")
@@ -157,7 +229,7 @@ def build(m,storey,r,path):
     contexts=[c for c in m.by_type("IfcGeometricRepresentationSubContext") if c.ContextIdentifier=="Body"]
     require(len(contexts)==1 and storey.is_a("IfcBuildingStorey"),"need unique Body context and storey")
     elements=[]
-    previous=None
+    previous=m.by_guid(r["start_port"]) if "start_port" in r else None
     for i,p in enumerate(pieces(r,path)):
         a,b,u,v,c=p
         typ,obj=solid(m,r,p,mm)
@@ -175,6 +247,8 @@ def build(m,storey,r,path):
             entity(m,"RelConnectsPorts",RelatingPort=previous,RelatedPort=ports[0])
         previous=ports[1]
         elements.append(e)
+    if "end_port" in r:
+        entity(m,"RelConnectsPorts",RelatingPort=previous,RelatedPort=m.by_guid(r["end_port"]))
     entity(m,"RelContainedInSpatialStructure",RelatedElements=elements,RelatingStructure=storey)
     system=entity(m,"DistributionSystem",Name=r["id"])
     entity(m,"RelAssignsToGroup",RelatedObjects=elements,RelatingGroup=system)
@@ -199,12 +273,14 @@ def replay(output,spec,paths,ids,original):
     for gid,box in original.items():
         require(np.allclose(observed[gid],box,atol=EPS,rtol=0),"existing geometry changed")
     used=[]
+    attached=set()
     for r in spec["routes"]:
         k=r["id"]
         cl=scalar(r["clearance"])
         shapes=list(pieces(r,paths[k]))
         require(len(shapes)==len(ids[k]),"missing pieces")
         w,h=size(r)
+        ends=terminals(m,r,mm,original)
         chain=[]
         for i,(gid,(a,b,u,v,c)) in enumerate(zip(ids[k],shapes)):
             e=m.by_guid(gid)
@@ -228,7 +304,17 @@ def replay(output,spec,paths,ids,original):
             # cannot shrink a new circular section through a clearance limit.
             box=np.array([np.minimum(box[0],envelope[0]),np.maximum(box[1],envelope[1])])
             require(np.all(box[0]>=bounds[0]+cl-1e-6) and np.all(box[1]<=bounds[1]-cl+1e-6),"outside bounds")
-            for other in original.values():
+            contacts=set()
+            for side,index,d in (("start",0,u),("end",len(shapes)-1,-v)):
+                if side in ends and i==index:
+                    terminal_port,owner,direction=ends[side]
+                    require(np.array_equal(d,direction),"terminal departure angle")
+                    # The attached straight runs outward from the supporting face.
+                    # No other piece gets an exemption from the owner clearance.
+                    require(c is None and distance(box,original[owner])<=EPS,"terminal contact")
+                    contacts.add(owner)
+            for old,other in original.items():
+                if old in contacts: continue
                 require(distance(box,other)>0 and distance(box,other)>=cl-1e-6,"obstacle clearance")
             for name,index,other,gap in used:
                 if name==k and i==index+1: continue
@@ -238,11 +324,21 @@ def replay(output,spec,paths,ids,original):
         for j,port in enumerate(chain):
             links=list(port.ConnectedTo)+list(port.ConnectedFrom)
             if j in (0,len(chain)-1):
-                require(not links,"unexpected terminal link")
+                side="start" if j==0 else "end"
+                if side not in ends:
+                    require(not links,"unexpected terminal link")
+                    continue
+                external=ends[side][0]
+                require(external.GlobalId not in attached,"reused terminal")
+                attached.add(external.GlobalId)
+                a,b=(external,port) if j==0 else (port,external)
+                require(len(links)==1 and links[0].RelatingPort==a and links[0].RelatedPort==b and
+                        not links[0].RealizingElement and
+                        len(external.ConnectedTo)+len(external.ConnectedFrom)==1,"broken external connection")
             else:
                 require(len(links)==1 and links[0].RelatingPort==chain[j if j%2 else j-1] and
                         links[0].RelatedPort==chain[j+1 if j%2 else j],"broken connection")
-    return dict(routes=len(names),pieces=len(used),ports=2*len(used),boundary_ports=2*len(names))
+    return dict(routes=len(names),pieces=len(used),ports=2*len(used),boundary_ports=2*len(names)-len(attached),attached_ports=len(attached))
 
 
 def route(source,output,spec,*,seconds=15,initial=None):
@@ -258,10 +354,25 @@ def route(source,output,spec,*,seconds=15,initial=None):
     original=obstacles(base)
     boxes=[(np.array([np.floor(b[0]*1e6),np.ceil(b[1]*1e6)])/1e6).tolist() for b in original.values()]
     lines=[]
+    lead_points={}
+    reserved=set()
+    mm=scale(base)
     for r in spec["routes"]:
         w,h=size(r)
         lines.append(dict(id=r["id"],start=r["start"],end=r["end"],radius=max(w,h)/2,
                           clearance=r["clearance"],horizontal="diameter" not in r))
+        ends=terminals(base,r,mm,original,free=True)
+        leads=lead_points[r["id"]]={}
+        for side,(port,owner,direction) in ends.items():
+            require(port.GlobalId not in reserved,"reused terminal")
+            reserved.add(port.GlobalId)
+            leads[side]=r[side]
+            lead=math.ceil(max(w,h)/2+r["clearance"]+r["bend"]+1)
+            lines[-1][side]=(xyz(r[side])+direction*lead).tolist()
+        if ends and lines[-1]["start"]==lines[-1]["end"]:
+            # Avoid a collapsed search even for a short, direct interface.
+            k=next(iter(ends))
+            lines[-1][k]=(xyz(lines[-1][k])+ends[k][2]).tolist()
     require(len(set(x["id"] for x in lines))==len(lines) and 1<=len(lines)<=64,"invalid route count")
     failures=[]
     def attempt(paths):
@@ -278,6 +389,9 @@ def route(source,output,spec,*,seconds=15,initial=None):
             require(not logger.statements,"IFC schema validation found issues")
             os.replace(candidate,output)
         return dict(status="VERIFIED_SCOPE",paths=paths,ids=ids,**counts,rejected=len(failures))
+    if reserved and all(np.count_nonzero(xyz(r["start"])-xyz(r["end"]))==1 for r in spec["routes"]):
+        try: return attempt({r["id"]:[r["start"],r["end"]] for r in spec["routes"]})
+        except (ValueError,RuntimeError,KeyError) as exc: failures.append(str(exc)[:120])
     if initial is not None:
         require(isinstance(initial,dict) and set(initial)<=set(x["id"] for x in lines)
                 and all(isinstance(v,list) for v in initial.values()),"invalid initial paths")
@@ -314,7 +428,7 @@ def route(source,output,spec,*,seconds=15,initial=None):
                                      seconds=max(0,min(deadline-time.monotonic(),seconds/4)),gap=1.,alternatives=4)
             for candidate in local["candidates"]:
                 try:
-                    return dict(attempt({**fixed,**candidate["routes"]}),preserved=len(fixed))
+                    return dict(attempt({**fixed,**join_leads(candidate["routes"],lead_points)}),preserved=len(fixed))
                 except (ValueError,RuntimeError,KeyError) as exc: failures.append(str(exc)[:120])
     for padding in (0,1,2):
         left=deadline-time.monotonic()
@@ -326,7 +440,7 @@ def route(source,output,spec,*,seconds=15,initial=None):
         if not result["candidates"]: failures.append(result["reason"])
         for candidate in result["candidates"]:
             if time.monotonic()>deadline: break
-            try: return attempt(candidate["routes"])
+            try: return attempt(join_leads(candidate["routes"],lead_points))
             except (ValueError,RuntimeError,KeyError) as exc: failures.append(str(exc)[:120])
     return dict(status="UNKNOWN",rejected=len(failures),reasons=failures[:6])
 

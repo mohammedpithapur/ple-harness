@@ -88,3 +88,15 @@ def review_result(reply, buffer):
     if rows is None:
         return ("unavailable" if (reply or "").strip().upper() in ("", "UNKNOWN") else "malformed"), None
     return ("findings" if rows else "clear"), rows
+
+
+def targeted_plan(roles, workflows, specialists):
+    """Cover each material failure class once before any source deep dives."""
+    modes=set(workflows)
+    order=["coverage"]
+    if "geometry" in roles: order.insert(0,"geometry")
+    if "revisions" in specialists or "compliance" in modes: order.append("revisions")
+    if modes.intersection(("numeric","optimize")): order.append("numbers")
+    if "compliance" in modes: order.append("decision")
+    order.append("delivery")
+    return [role for role in dict.fromkeys(order) if role in roles]

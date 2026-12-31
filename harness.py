@@ -45,6 +45,7 @@ import auto_memory
 import semantic_memory
 import evidence_repair
 import assurance
+import feasibility
 import engineering_review
 import engineering_jobs
 import requirement_checks
@@ -3498,7 +3499,12 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
     """Execute trusted solver code on declarative jobs regardless of optional model tool usage."""
     if os.getenv("PLE_ENGINEERING_EXEC") != "1" or not self.paths:
       return []
-    expected = engineering_jobs.choose(self.session.instruction,getattr(self,"specialists",()))
+    offered = getattr(self,"specialists",())
+    expected = engineering_jobs.choose(self.session.instruction,offered)
+    if os.getenv("PLE_FEASIBILITY")=="1":
+      required = feasibility.required(self.session.instruction,offered,engineering_jobs.choose)
+      await self.log(f"scope: required={len(required)} supporting={len(set(expected)-set(required))}")
+      expected = required
     # Queue is retained on the controller, so a forgotten scratch write cannot
     # silently suppress a solver tool call. Declarative scratch jobs can add bindings.
     queue = json.dumps(list(getattr(self,"engineering_job_store",{}).values()),allow_nan=False)
@@ -3615,11 +3621,14 @@ print("INVENTORY_OK")
     for k, n in graph.nodes.items():
       if n["state"] == "STALE" or not n.get("check"):
         continue
-      if n["check"]["file"].partition("::")[0] not in self.paths:
+      resolved = n["check"]["file"]
+      if os.getenv("PLE_FEASIBILITY")=="1" and resolved.partition("::")[0] not in self.paths:
+        resolved = requirement_checks.resolve_export(resolved, self.paths, getattr(self,"includes",{}))
+      if not resolved or resolved.partition("::")[0] not in self.paths:
         results.append([k, "UNKNOWN", "use an exact declared output path"])
       else:
         check = graph.binding(n) if isinstance(graph, semantic_memory.SemanticMemory) else n["check"]
-        batch.append([k, check, n["unit"]])
+        batch.append([k, dict(check,file=resolved), n["unit"]])
     deadline = min(self.end - 15, time.monotonic() + 45)
     for i in range(0, len(batch), 12):
       part = batch[i:i+12]
@@ -4615,13 +4624,22 @@ else:
       return
     seen = set()
     lenses = assurance.plan(self.paths,getattr(self,"specialists",()))
+    targeted = os.getenv("PLE_FEASIBILITY")=="1"
+    if targeted:
+      lenses = assurance.targeted_plan(lenses,getattr(self,"route",strategy_router.Route()).workflows(),getattr(self,"specialists",()))
     agenda = [(role, "") for role in lenses]
     if self.left() - FINAL_SEC - thin_gate_reserve(self.total) > 3600:
       for batch in assurance.unverified(self.memory):
         agenda.append(("sources", "Reopen original sources for these untrusted excerpt IDs. "
             "Establish applicability, revision and units. Compare governing requirements against "
             "delivered artifacts, flag only proven discrepancies. " + json.dumps(batch)))
+    if targeted:
+      agenda = agenda[:len(lenses)+1]
+    empty_reviews = 0
     for n, (role, focus) in enumerate(agenda):
+      if targeted and empty_reviews >= 2:
+        await self.log("review_stop: unavailable")
+        break
       spare = self.left() - FINAL_SEC - thin_gate_reserve(self.total)
       limit = assurance.review_window(spare, len(agenda)-n)
       if limit < 240 or self.fatal:
@@ -4646,6 +4664,7 @@ else:
                                   min(deadline,time.monotonic()+125), read_only=True, only_tools=())
           state, rows = assurance.review_result(reply, self._review_records)
           await self.log("audit_retry: result="+state)
+        empty_reviews = empty_reviews+1 if state in ("unavailable","malformed") else 0
         await self.log("audit_result: status="+state)
       finally:
         self.last = builder
@@ -4745,7 +4764,16 @@ else:
     user += routing
     instruction += routing
     if os.getenv("PLE_ENGINEERING_EXEC") == "1":
-      note = engineering_jobs.guidance(WORK,engineering_jobs.choose(self.session.instruction,getattr(self,"specialists",())))
+      domains = engineering_jobs.choose(self.session.instruction,getattr(self,"specialists",()))
+      if os.getenv("PLE_FEASIBILITY")=="1":
+        domains = feasibility.required(self.session.instruction,self.specialists,engineering_jobs.choose)
+        priority = ("\nFirst save a runnable feasible baseline. Group hard constraints by deliverable item "
+                    "and current revision. Resolve dependencies and verify each hard condition against "
+                    "the exported bytes before optimizing that item. Preserve compliant items. A specialist "
+                    "offer is a hint only. Recompute every source-required check, even if unlisted.\n")
+        user += priority
+        instruction += priority
+      note = engineering_jobs.guidance(WORK,domains)
       user += note
       instruction += note
     if os.getenv("PLE_COUNCIL")=="1":
@@ -4859,6 +4887,7 @@ a requirement silently. Check every other constraint separately and recompute to
     checkpoint = None
     strict = self.long_review() and os.getenv("PLE_VERIFIED_REPAIR")=="1"
     enforce = os.environ.get("PLE_ENFORCE")=="1" and getattr(self,"memory",None) is not None
+    previous_evidence, stagnant = None, 0
     for n in range(rounds + int(enforce)):
       if n == rounds and checkpoint is None:
         break
@@ -4873,6 +4902,17 @@ a requirement silently. Check every other constraint separately and recompute to
           break
         checkpoint = None
         assessment = self.assess(problems)
+        if strict and os.getenv("PLE_FEASIBILITY")=="1":
+          # A rotating advisory is not progress. Compare actual signal, not prompt wording.
+          evidence = (assessment.passes,assessment.failures,assessment.blockers,
+                      tuple(sorted(getattr(self,"execution_report",{}).get("missing",()))),
+                      tuple(p for p in problems if p.startswith("[CHECK] Verify endpoint geometry")))
+          stagnant = stagnant+1 if evidence == previous_evidence else 0
+          previous_evidence = evidence
+          if stagnant>=2:
+            await self.log("review_stop: stagnant")
+            break
+          problems.sort(key=lambda x: not x.startswith(("[HARD]","[MISSING]","[FORMAT]")))
       await self.log(f"thin gate {n + 1}: {len(problems)} defect(s): {problems[:6]}")
       more = self.more_evidence()
       if (not problems and not more) or self.left() < FINAL_SEC + 180:

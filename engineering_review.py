@@ -59,8 +59,13 @@ on a clean source and distinct output. spec has storey (GUID), bounds (two XYZ l
 routes (list of dicts with id, kind pipe/duct/tray, start and end XYZ, bend centerline radius, clearance,
 diameter for round or width and height for horizontal rectangular). Use actual source values only.
 Optional initial maps route IDs to existing XYZ paths. VERIFIED_SCOPE covers only measured boxes and
-internal links. Two external boundaries per run remain open. Connect equipment and branches separately
-when required. UNKNOWN preserves the previous file. For a requested standalone generator, use
+internal links and requested terminals. Before routing identify the required network edges, equipment
+ports and intentionally open boundaries from the sources. Specify start_port and/or end_port on each
+route as existing free IfcDistributionPort GUIDs (source then sink, outward axes, exact world coordinates
+on owner envelope faces). Omitted ends remain open. Verify attached_ports and boundary_ports against
+the required graph, then reopen the delivered file. Never drop required connections to get a pass.
+Check port section compatibility and branch/system assignments independently. Explicitly model tees,
+branches and unsupported interfaces when required. UNKNOWN preserves the previous file. For a requested standalone generator, use
 ifc_route.standalone() as the source prefix then append your own argument handling, input-derived spec,
 route call and failure handling. Never depend on scratch files at grading time. For IFC checks use
 compile_source_check with where=port_x/GUID (also y,z), connected_gap/GUID/GUID, or
