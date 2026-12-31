@@ -1,0 +1,86 @@
+2026-12-31T12:56:54Z start disk before: / 85G
+2026-12-31T13:00:47Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-31T13:00:49Z harbor ok
+2026-12-31T13:00:51Z kit ok
+2026-12-31T13:00:51Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=VERIFIED30 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-31T13:00:51Z exclusive slot=3 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-31T13:00:54Z budget solver_s=18060 eval_s=20460 setup_s=240
+2026-12-31T13:45:54Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T14:30:55Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T15:15:57Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T16:00:58Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T16:45:59Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T17:31:00Z alive min=270 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T17:41:27Z queue calls=447 upstream_429=164 ok=269 io_errors=14 wait_s=5343.6 pace_s=7152.2 cooldown_s=914.5
+2026-12-31T17:41:27Z evaluation source=manifest reason=ok
+     28 execution: mapped=0 unexecuted=3
+      2 final_repair: restored
+      2 ifc_preflight: status=missing_dependency
+      2 source_review: unresolved=136 conflicts=17
+registrar: 26 row
+draft: reminder at 36 %, missing 1
+draft: reminder at 51 %, missing 1
+work: done
+draft: reminder at 65 %, missing 1
+early gate: 0 urgent of 12
+look 1: start, tables, 9 min
+work-look+1: done
+look 2: skipped, 15 min to spare
+citations: 0 file
+thin gate 1: 11 defect
+thin gate 2: 9 defect
+thin gate 3: 9 defect
+thin gate 4: 9 defect
+thin gate 5: 4 defect
+thin gate 6: 4 defect
+2026-12-31T17:41:27Z memory cuts=3 rewrites=0
+inventory: candidates=136 linked=0 bound=0 passing=0 conflicts=17
+inventory: candidates=136 linked=0 bound=0 passing=0 conflicts=17
+memory: nodes=354 queries=4 checked=14 pending=1
+memory: nodes=354 queries=4 checked=14 pending=1
+repair: attempts=6 sent=18 compared=13 unknown=1 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=13 unknown=1 fixed=0 regressed=0 preview=3
+2026-12-31T17:41:27Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "physical_hard_pass_rate": 0.0, "recall_hard": 0.7727272727272727, "register_precision": 0.9705882352941176, "register_recall_hard": 0.7727272727272727, "valid": 1.0}
+specialists: mode=optimize offered=revisions,geotechnical,structural,bim
+      1 specialist: domain=geotechnical result=computed
+retrieval: auto=24 records=24 manual=4
+retrieval: auto=28 records=28 manual=4
+retrieval: auto=28 records=28 manual=4
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: domain=revisions outcome=unanswered
+crosscheck: domain=geotechnical outcome=computed
+crosscheck: domain=structural outcome=unanswered
+crosscheck: domain=bim outcome=unanswered
+unresolved: category=other count=1
+unresolved: category=other count=1
+unresolved: category=field count=1
+unresolved: category=field count=1
+unresolved: category=field count=1
+unresolved: category=field count=1
+unresolved: category=field count=1
+unresolved: category=field count=1
+unresolved: category=field count=1
+unresolved: category=field count=1
+crosscheck: domain=revisions outcome=unanswered
+crosscheck: domain=geotechnical outcome=computed
+crosscheck: domain=structural outcome=unanswered
+crosscheck: domain=bim outcome=unanswered
+unresolved: category=other count=1
+unresolved: category=other count=1
+unresolved: category=field count=1
+unresolved: category=field count=1
+unresolved: category=field count=1
+unresolved: category=field count=1
+      2 budget: total=18060 review=4515 gate=2700
+      2 budget: used=16502 left=1557
+      2 engineering final: open_findings=1
+     28 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=0
+     24 verified_rules: groups=0 checked=0 expected=0 defects=0 invalid=0
+2026-12-31T17:41:27Z run rc=0 min=280 reward=0.221875 429s=157 disk-left=120G
+2026-12-31T17:41:28Z encrypted export ready parts=1
+2026-12-31T17:41:28Z END done, encrypted 1M
