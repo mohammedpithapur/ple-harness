@@ -1,0 +1,115 @@
+2026-12-31T17:52:34Z start disk before: / 89G
+2026-12-31T17:55:22Z disk after cleanup: / 127G, docker 127G, cpus 4, mem 15G, docker 28.0.4
+2026-12-31T17:55:23Z harbor ok
+2026-12-31T17:55:24Z kit ok
+2026-12-31T17:55:24Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=FEASIBILITY31 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-31T17:55:24Z exclusive slot=0 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-31T17:55:29Z budget solver_s=16625 eval_s=20525 setup_s=175
+2026-12-31T18:40:29Z alive min=45 mem-free=14G disk=124G turns=0 containers=4
+queue_role=model calls=92 upstream_429=24 ok=68 io_errors=0 wait_s=0.0 pace_s=937.1 service_s=790.3
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=3.3
+2026-12-31T19:25:31Z alive min=90 mem-free=14G disk=124G turns=0 containers=4
+queue_role=model calls=172 upstream_429=49 ok=123 io_errors=0 wait_s=0.0 pace_s=2167.7 service_s=1456.7
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=3.3
+2026-12-31T20:10:32Z alive min=135 mem-free=14G disk=124G turns=0 containers=4
+queue_role=model calls=262 upstream_429=67 ok=195 io_errors=0 wait_s=0.0 pace_s=3700.5 service_s=2036.8
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=3.3
+2026-12-31T20:55:33Z alive min=180 mem-free=14G disk=124G turns=0 containers=4
+queue_role=model calls=347 upstream_429=90 ok=257 io_errors=0 wait_s=0.0 pace_s=5034.8 service_s=2651.0
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=3.3
+2026-12-31T21:40:34Z alive min=225 mem-free=14G disk=124G turns=0 containers=4
+queue_role=model calls=424 upstream_429=119 ok=302 io_errors=3 wait_s=28.3 pace_s=5917.6 service_s=3360.2
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=3.3
+2026-12-31T21:52:15Z queue calls=446 upstream_429=126 ok=317 io_errors=3 wait_s=28.3 pace_s=6141.5 cooldown_s=0.0
+queue_role=model calls=445 upstream_429=126 ok=316 io_errors=3 wait_s=28.3 pace_s=6140.8 service_s=3527.0
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=3.3
+2026-12-31T21:52:15Z evaluation source=manifest reason=ok
+      4 audit_result: status=malformed
+     32 execution: mapped=0 unexecuted=0
+      2 final_repair: restored
+      2 ifc_preflight: status=ready
+     52 joint_warnings=0
+      6 joint_warnings=1
+      2 review_stop: unavailable
+     32 scope: required=0 supporting=3
+      2 source_review: unresolved=13 conflicts=0
+draft: reminder at 35 %, missing 1
+work: done
+early gate: 1 urgent of 18
+look 1: start, tables, 23 min
+work-look+1: done
+look 2: start, tables, 19 min
+work-look+2: done
+look 3: start, tables, 19 min
+work-look+3: done
+citations: 0 file
+thin gate 1: 12 defect
+thin gate 2: 11 defect
+thin gate 3: 11 defect
+thin gate 4: 9 defect
+2026-12-31T21:52:15Z memory cuts=3 rewrites=1
+semantic: excerpts=19 proposed=0
+semantic: excerpts=19 proposed=0
+inventory: candidates=13 linked=5 bound=5 passing=0 conflicts=0
+inventory: candidates=13 linked=5 bound=5 passing=0 conflicts=0
+memory: nodes=26 queries=10 checked=6 pending=6
+memory: nodes=26 queries=10 checked=6 pending=6
+repair: attempts=6 sent=18 compared=0 unknown=6 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=6 fixed=0 regressed=0 preview=3
+2026-12-31T21:52:15Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"valid": 1.0}
+specialists: mode=geometry offered=bim,electrical,fire,structural
+      1 specialist: domain=bim result=computed
+      3 specialist: domain=fire result=computed
+retrieval: auto=45 records=18 manual=10
+retrieval: auto=53 records=20 manual=10
+retrieval: auto=53 records=20 manual=10
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+comparison: review
+comparison: review
+crosscheck: domain=bim outcome=computed
+crosscheck: domain=electrical outcome=missing_inputs
+crosscheck: domain=fire outcome=computed
+crosscheck: domain=structural outcome=outside_scope
+unresolved: category=format count=6
+unresolved: category=format count=6
+comparison: review
+comparison: review
+unresolved: category=format count=6
+unresolved: category=format count=6
+unresolved: category=format count=6
+unresolved: category=format count=6
+crosscheck: domain=bim outcome=computed
+crosscheck: domain=electrical outcome=missing_inputs
+crosscheck: domain=fire outcome=computed
+crosscheck: domain=structural outcome=outside_scope
+unresolved: category=format count=6
+unresolved: category=format count=6
+unresolved: category=format count=6
+unresolved: category=format count=6
+unresolved: category=format count=6
+unresolved: category=format count=6
+      2 budget: total=16625 review=4156 gate=2493
+      2 budget: used=14051 left=2573
+      2 engineering final: open_findings=0
+     32 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=0
+      4 geometry: models=1 segments=42 ports=0 open=0 gaps=0 unmeasured=0 splits=0 clashes=0 incomplete=0
+     16 geometry: models=1 segments=42 ports=3 open=0 gaps=0 unmeasured=0 splits=0 clashes=0 incomplete=0
+     28 geometry: models=1 segments=42 ports=3 open=0 gaps=3 unmeasured=0 splits=0 clashes=0 incomplete=0
+      4 geometry: models=1 segments=42 ports=3 open=3 gaps=0 unmeasured=0 splits=0 clashes=0 incomplete=0
+      4 geometry: models=1 segments=42 ports=3 open=3 gaps=0 unmeasured=0 splits=0 clashes=30 incomplete=0
+      2 independent: role=coverage parsed=0 new=0
+      2 independent: role=geometry parsed=0 new=0
+2026-12-31T21:52:16Z run rc=0 min=236 reward=0.0 429s=126 disk-left=124G
+2026-12-31T21:52:16Z encrypted export ready parts=1
+2026-12-31T21:52:16Z END done, encrypted 2M
