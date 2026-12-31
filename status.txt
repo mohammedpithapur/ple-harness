@@ -1,0 +1,100 @@
+2026-12-31T07:11:27Z start disk before: / 85G
+2026-12-31T07:12:45Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-31T07:12:48Z harbor ok
+2026-12-31T07:12:49Z kit ok
+2026-12-31T07:12:50Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=VERIFIED30 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-31T07:12:50Z exclusive slot=3 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-31T07:12:53Z budget solver_s=18214 eval_s=20614 setup_s=86
+2026-12-31T07:57:53Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T08:42:54Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T09:27:56Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T10:12:57Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T10:57:59Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T11:43:00Z alive min=270 mem-free=14G disk=120G turns=0 containers=4
+2026-12-31T11:50:01Z queue calls=467 upstream_429=117 ok=338 io_errors=12 wait_s=8092.3 pace_s=7109.9 cooldown_s=425.0
+2026-12-31T11:50:01Z evaluation source=manifest reason=ok
+      2 audit_result: status=findings
+      2 audit_result: status=malformed
+      2 audit_result: status=unavailable
+      2 audit_retry: result=findings
+     40 execution: mapped=0 unexecuted=3
+      2 final_repair: restored
+      2 ifc_preflight: status=missing_dependency
+      2 source_review: unresolved=159 conflicts=25
+registrar: 30 row
+draft: reminder at 35 %, missing 1
+work: done
+early gate: 0 urgent of 16
+look 1: start, tables, 25 min
+work-look+1: done
+look 2: start, tables, 24 min
+work-look+2: done
+look 3: start, tables, 21 min
+work-look+3: done
+citations: 0 file
+thin gate 1: 14 defect
+thin gate 2: 12 defect
+thin gate 3: 12 defect
+thin gate 4: 12 defect
+thin gate 5: 12 defect
+thin gate 6: 12 defect
+thin gate 7: 12 defect
+thin gate 8: 12 defect
+2026-12-31T11:50:01Z memory cuts=7 rewrites=1
+inventory: candidates=164 linked=15 bound=15 passing=5 conflicts=25
+inventory: candidates=164 linked=15 bound=15 passing=5 conflicts=25
+memory: nodes=346 queries=31 checked=17 pending=12
+memory: nodes=346 queries=31 checked=17 pending=12
+repair: attempts=6 sent=18 compared=5 unknown=12 fixed=2 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=5 unknown=12 fixed=2 regressed=0 preview=3
+2026-12-31T11:50:01Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "recall_hard": 0.88, "register_precision": 1.0, "register_recall_hard": 0.88, "valid": 1.0}
+specialists: mode=geometry offered=revisions,electrical,bim,thermal
+      6 specialist: domain=electrical result=computed
+      1 specialist: domain=revisions result=computed
+retrieval: auto=49 records=48 manual=31
+retrieval: auto=55 records=52 manual=31
+retrieval: auto=55 records=52 manual=31
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+unresolved: category=format count=12
+unresolved: category=format count=12
+crosscheck: domain=revisions outcome=computed
+crosscheck: domain=electrical outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+unresolved: category=format count=12
+unresolved: category=format count=12
+crosscheck: domain=revisions outcome=computed
+crosscheck: domain=electrical outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+unresolved: category=format count=12
+unresolved: category=format count=12
+crosscheck: domain=revisions outcome=computed
+crosscheck: domain=electrical outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+unresolved: category=format count=12
+unresolved: category=format count=12
+unresolved: category=format count=12
+unresolved: category=format count=12
+unresolved: category=format count=12
+unresolved: category=format count=12
+      1 batchcheck: domain=electrical expected=4 discrepancies=36 failed_rows=15 total_mismatch=0
+      1 batchcheck: domain=electrical expected=4 discrepancies=36 failed_rows=19 total_mismatch=0
+      2 budget: total=18214 review=4553 gate=2700
+      2 budget: used=16374 left=1839
+      2 engineering final: open_findings=4
+      2 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=0
+     38 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=3
+      2 independent: role=coverage parsed=0 new=0
+      2 independent: role=geometry parsed=1 new=7
+      2 independent: role=revisions parsed=0 new=0
+     36 verified_rules: groups=0 checked=0 expected=0 defects=0 invalid=0
+2026-12-31T11:50:01Z run rc=0 min=277 reward=0.221818 429s=112 disk-left=120G
+2026-12-31T11:50:01Z encrypted export ready parts=1
+2026-12-31T11:50:01Z END done, encrypted 2M
