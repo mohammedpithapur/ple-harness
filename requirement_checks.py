@@ -5,6 +5,8 @@ from engineering_memory import Graph
 from engineering_units import number, unit_spec
 
 COMPARATORS = {
+    "exceed":">", "not be less than":">=", "not be greater than":"<=",
+    "not fall below":">=", "be no greater than":"<=", "be no lower than":">=",
     "not exceed":"<=", "be no more than":"<=", "be at most":"<=", "be less than":"<",
     "be at least":">=", "be no less than":">=", "be greater than":">",
     "be equal to":"==", "equal":"==", "be <=":"<=", "be >=":">=", "be <":"<",
@@ -107,19 +109,100 @@ def mapping(graph, source_id, selector, paths):
     return install(graph,source_id,selector,parsed,rid)
 
 
+# Only a clause which names its own destination can be auto-compiled. No
+# guessing which table is meant from the available files or their values.
+_INLINE = re.compile(r"`([\w./:!~-]+)`")
+_SCOPE = re.compile(r"^(?:in )?(?P<file>[\w./-]+(?:\.zip::[\w./-]+)?\.(?:json|xlsx|csv|tsv))[:,]? (?P<body>.+)$",re.I)
+_ROWS = re.compile(r"^(?:for )?(?:every|each) row,? (?P<column>[\w.-]+(?: [\w.-]+){0,5}) "
+                   r"(?P<comparison>(?:must|shall) .+)$",re.I)
+_ITEM = re.compile(r"^(?:for |where )?(?P<key>[\w.-]+) *= *(?P<item>[\w.-]+),? "
+                   r"(?P<column>[\w.-]+(?: [\w.-]+){0,5}) (?P<comparison>(?:must|shall) .+)$",re.I)
+
+
+def _resolve(name, paths):
+    parent, sep, member = name.partition("::")
+    if sep and (not parent.lower().endswith(".zip") or
+                any(x in ("", ".", "..") for x in member.split("/"))):
+        return None
+    matches=[p for p in paths if p==parent or ("/" not in parent and PurePosixPath(p).name==parent)]
+    if len(matches)!=1: return None
+    return matches[0]+sep+member
+
+
+def _explicit(text, paths):
+    text=_INLINE.sub(r"\1", " ".join(text.split()).removeprefix("- ").removeprefix("* "))
+    m=_SCOPE.fullmatch(text)
+    if not m: return
+    file=_resolve(m["file"],paths)
+    if not file: return
+    ext=PurePosixPath(file).suffix.lower()
+    if ext in (".json",".xlsx"):
+        clause=EXPLICIT.fullmatch(m["file"]+" "+m["body"])
+        if not clause or not valid_location(ext,clause["selector"]): return
+        selector=dict(file=file,where=clause["selector"])
+        limits=comparisons("value "+clause["comparison"])
+    else:
+        clause=_ROWS.fullmatch(m["body"]) or _ITEM.fullmatch(m["body"])
+        if not clause or AMBIGUOUS.search(clause["column"]): return
+        selector=dict(file=file,column=clause["column"],unit_column="unit")
+        limits=comparisons("value "+clause["comparison"])
+        if clause.re is _ROWS:
+            if any(x["op"] not in ("<=",">=") for x in limits): return
+            limits=[dict(x,op="all"+x["op"]) for x in limits]
+        else:
+            selector.update(key=clause["key"],item=clause["item"])
+    if limits:
+        return selector,limits
+
+
 def bind_explicit(graph,paths):
-    """Automatically bind exact source-named JSON pointers and workbook cells."""
+    """Compile only unique destination scopes, leaving competing claims for review."""
+    groups={}
     for src in sorted(graph.candidates-graph.conflicts):
-        n=graph.nodes[src]; m=EXPLICIT.fullmatch(n["text"])
-        if not m: continue
-        name=m["file"]; matches=[p for p in paths if p==name or ("/" not in name and PurePosixPath(p).name==name)]
-        if len(matches)!=1: continue
+        n=graph.nodes[src]
         if graph.conflicts.intersection(n.get("depends",[])): continue
-        parsed=comparisons("value "+m["comparison"])
-        if not parsed or not valid_location(PurePosixPath(name).suffix.lower(),m["selector"]): continue
+        parsed=_explicit(n["text"],paths)
+        if not parsed: continue
+        selector,limits=parsed
+        key=tuple((k,re.sub(r"[ _]+"," ",v.casefold()) if k in ("column","key") else v)
+                  for k,v in sorted(selector.items()))
+        groups.setdefault(key,[]).append((src,selector,limits))
+    for group in groups.values():
+        if len(group)!=1: continue
+        src,selector,limits=group[0]
+        # Reuse the standard CSV rule ID when both compilers recognize it.
+        prefix="compiled."
+        if "column" in selector and len(limits)==1 and "::" not in selector["file"]:
+            prefix="bound." if "item" in selector else "table."
         try:
-            install(graph,src,dict(file=matches[0],where=m["selector"]),parsed,"compiled."+src)
+            install(graph,src,selector,limits,prefix+src)
         except ValueError: continue
+
+
+def review_gaps(graph):
+    """A bounded, rotating review queue. No excerpt or path enters public telemetry."""
+    _, bound, passed=graph.coverage()
+    missing=graph.candidates-bound
+    uncertain=bound-passed
+    if not (missing or uncertain or graph.conflicts): return []
+    def rank(k):
+        text=graph.nodes[k]["text"]
+        return (not bool(comparisons(text)),not bool(re.search(r"\b(?:shall|must)\b",text,re.I)),k)
+    def pick(ids,limit):
+        if not ids: return "-"
+        start=graph.review_round*limit % len(ids)
+        return ", ".join((ids[start:]+ids[:start])[:limit])
+    todo=pick(sorted(missing,key=rank),5)
+    unresolved=pick(sorted(uncertain),2)
+    conflicts=pick(sorted(graph.conflicts),2)
+    graph.review_round+=1
+    return [f"[CHECK] Required source review. Unbound ({len(missing)}) {todo}. "
+            f"Unverified ({len(uncertain)}) {unresolved}. Conflicts ({len(graph.conflicts)}) {conflicts}. "
+            "Recall these IDs with recall_engineering. Inspect originals for scope and revision. "
+            "For applicable limits call compile_source_check with the source ID and exact delivered "
+            "selector. For other obligations record source IDs in remember_engineering depends and "
+            "check the exported evidence. Document exceptions with reasons. Never infer PASS from "
+            "a link. Run verify_engineering after repairs."]
 
 
 def definitions(tool):

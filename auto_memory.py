@@ -71,6 +71,7 @@ class Inventory(Graph):
         self.symbols = {}
         self.scan_note = "brief only"
         self.seeded = False
+        self.review_round = 0
 
     def seed(self, rows, docs, total, skipped):
         if self.seeded:
@@ -174,6 +175,14 @@ class Inventory(Graph):
             refs += re.findall(r"\[([\w.:-]+)\]", body)
         refs += [self.symbols[t] for t in WORDS.findall(body)
                  if t in self.symbols and (len(t)>1 or re.search(r"[=+*/]",body))]
+        # A quoted full clause from a unique cited location can be linked even
+        # when the agent omitted the src ID. Never infer from thresholds alone.
+        if record.get("kind") == "requirement" and not record.get("depends") and not refs:
+            norm = lambda value: " ".join(value.split())
+            matches = [k for k in self.candidates if norm(self.nodes[k]["text"]) == norm(body)
+                       and norm(self.nodes[k]["source"]) == norm(source)]
+            if len(matches) == 1:
+                refs += matches
         return list(dict.fromkeys(r for r in refs if r in self.nodes))[:24]
 
     def put(self, records):
@@ -220,7 +229,7 @@ class Inventory(Graph):
                 continue
             ids = self.candidates.intersection(n["depends"])
             linked.update(ids)
-            if n["id"].startswith("compiled.") and n["state"]!="PASS":
+            if n.get("check") and n["state"]!="PASS":
                 incomplete.update(ids)
             if n.get("check") and n.get("state") != "STALE":
                 bound.update(ids)

@@ -131,9 +131,79 @@ def metric_unit(path):
     raise ValueError("unsupported metric or unit")
 
 
+def auto_bindings(job, result, paths, deadline):
+    """Exact case and result selectors only. Never locate a target by its value."""
+    matches=[]
+    consumed=0
+    for path in paths:
+        if os.path.splitext(path)[1].lower() not in (".csv",".tsv",".json"):
+            continue
+        if deadline is not None and time.monotonic()>=deadline: raise ValueError("binding deadline")
+        ext,data=blob(path,paths)
+        consumed+=len(data)
+        if consumed>2*MAX_BYTES: raise ValueError("explicit selectors required")
+        case=job["id"]
+        if ext==".json":
+            obj=loads(data)
+            if not isinstance(obj,dict): continue
+            if case in obj and isinstance(obj[case],dict):
+                if "id" in obj or "job_id" in obj: raise ValueError("ambiguous JSON case")
+                row=obj[case]
+                prefix="/"+case.replace("~","~0").replace("/","~1")
+                if any(row.get(k,case)!=case for k in ("job_id","id")):
+                    raise ValueError("conflicting identity")
+            else:
+                row=obj
+                prefix=""
+                if row.get("job_id",row.get("id"))!=case: continue
+                if "job_id" in row and "id" in row: raise ValueError("ambiguous identity")
+        else:
+            reader=csv.reader(io.StringIO(data.decode("utf-8-sig")),delimiter="," if ext==".csv" else "\t",strict=True)
+            header=next(reader)
+            keys=set(header)&{"id","job_id"}
+            if not keys: continue
+            if len(keys)!=1 or len(header)!=len(set(header)): raise ValueError("ambiguous columns")
+            key=keys.pop()
+            idx=header.index(key)
+            row=None
+            for cells in reader:
+                if len(cells)!=len(header): raise ValueError("irregular row")
+                if cells[idx]!=case: continue
+                if row is not None: raise ValueError("duplicate case")
+                row=dict(zip(header,cells))
+            if row is None: continue
+        if "revision" in row and row["revision"]!=job["revision"]: raise ValueError("wrong revision")
+        if "domain" in row and row["domain"]!=job["domain"]: raise ValueError("wrong domain")
+        # A literal JSON pointer can identify a nested structural or hydraulic result.
+        if "metric" in row:
+            columns=[("value",row["metric"])]
+            if any(k in result or k.startswith("/") for k in row):
+                raise ValueError("mixed layouts")
+        else:
+            columns=[(k,k) for k in row if k.startswith("/") or k in result and k!="status"]
+        if not columns or len(columns)>32 or matches: raise ValueError("ambiguous export")
+        for col,name in columns:
+            metric=name if name.startswith("/") else "/"+name
+            num(pointer(result,metric))
+            unit=metric_unit(metric)
+            ucol=col+"_unit" if col+"_unit" in row else "unit"
+            if row[ucol]!=unit or row.get("unit",unit)!=unit: raise ValueError("unit mismatch")
+            b=dict(file=path,result=metric,unit=unit,atol=0,rtol=1e-9)
+            if ext==".json":
+                def selector(k):
+                    return prefix+"/"+k.replace("~","~0").replace("/","~1")
+                b.update(where=selector(col),unit_where=selector(ucol))
+            else:
+                b.update(key=key,item=case,column=col,unit_column=ucol)
+            matches.append(b)
+    return matches
+
+
 def audit_jobs(jobs,paths,expected,deadline):
-    report=dict(executed=0,converged=0,replayed=0,failed=0,unknown=0,issues=[],ledger=[],verified=[])
+    report=dict(auto_mapped=0,executed=0,converged=0,replayed=0,failed=0,unknown=0,issues=[],ledger=[],verified=[])
     domains=set()
+    executed=set()
+    incomplete=set()
     from collections import Counter
     counts=Counter(j["id"] for j in jobs if isinstance(j,dict) and isinstance(j.get("id"),str))
     report["computed_domains"]=[]
@@ -141,10 +211,13 @@ def audit_jobs(jobs,paths,expected,deadline):
     for i,job in enumerate(jobs):
         entry=dict(method="solver",result="UNKNOWN",next_action="Verify model inputs and export bindings")
         report["ledger"].append(entry)
+        stage='model inputs and convergence'
         try:
             if not isinstance(job,dict) or counts[job.get("id")]!=1: raise ValueError("duplicate job ID")
             result=execute(job,deadline)
             report["executed"]+=1
+            executed.add(job["domain"])
+            if "sweep" in job: executed.add("sensitivity")
             entry.update(source=job["source"],revision=job["revision"],job_hash=digest(job))
             domain=job["domain"]
             if result["status"]!="converged" or ("sensitivity" in result and result["sensitivity"]["status"]!="converged"):
@@ -155,9 +228,17 @@ def audit_jobs(jobs,paths,expected,deadline):
                 entry["shortfall"]=True
                 report["issues"].append(f"[CHECK] Solver job {i+1} has a negative margin or clearance warning. Review governing cases even if the export matches. Distinguish an as-found defect from a proposed design.")
             bindings=job.get("bindings",[])
+            if bindings==[]:
+                stage="missing or ambiguous mapping; specify exact case ID, revision, metric location and unit"
+                bindings=auto_bindings(job,result,paths,deadline)
+                if bindings:
+                    report["auto_mapped"]+=1
+                    entry["inferred"]=True
             if not isinstance(bindings,list) or not 1<=len(bindings)<=32: raise ValueError("no bounded export bindings")
+            stage="export file, selector, unit and tolerance"
             seen=set(); fingerprints=[]; errors=[]; scenario_bound=set()
             for b in bindings:
+                if deadline is not None and time.monotonic()>=deadline: raise ValueError("replay deadline")
                 key=(b["file"], b.get("where"), b.get("item"), b.get("column"))
                 if key in seen: raise ValueError("duplicate binding")
                 seen.add(key)
@@ -185,17 +266,28 @@ def audit_jobs(jobs,paths,expected,deadline):
                     if scenario_bound == set(range(len(result["sensitivity"]["cases"]))):
                         domains.add("sensitivity")
                     else:
+                        incomplete.add("sensitivity")
                         report["issues"].append(f"[CHECK] Solver job {i+1}: sensitivity computed but not every scenario has export evidence.")
                 report["verified"].append(entry["job_hash"])
         except (ValueError,KeyError,TypeError,AttributeError,csv.Error,RuntimeError,ArithmeticError,IndexError,OSError,zipfile.BadZipFile,StopIteration,RecursionError) as exc:
             report["unknown"]+=1
             # No task data or exception contents in log-facing diagnostics.
-            report["issues"].append(f"[CHECK] Solver job {i+1} unverified: check source, assumptions, numerical convergence, selectors, units and tolerance.")
+            report["issues"].append(f"[CHECK] Solver job {i+1} unverified: check {stage}.")
+        if entry["result"]!="PASS" and isinstance(job,dict) and isinstance(job.get("domain"),str):
+            incomplete.add(job["domain"])
+            if "sweep" in job: incomplete.add("sensitivity")
+    domains-=incomplete
+    report["unexecuted"]=sorted(set(expected)-executed)
     report["replayed_domains"]=sorted(domains)
     missing=sorted(set(expected)-domains)
     report["missing"]=missing
     if missing:
-        report["issues"].append("[CHECK] No converged model replay for applicable specialist candidates: "+", ".join(missing)+". Use source-based engineering_jobs.json, or explain incompatible scope and independently check. Never guess inputs.")
+        action = ("Run the missing specialists with source-based engineering_jobs.json. "
+                  if report["unexecuted"] else
+                  "Reopen the delivered files and repair model, units or export bindings. ")
+        report["issues"].append("[CHECK] No converged model replay for applicable specialist candidates: "
+                                +", ".join(missing)+". "+action+
+                                "Explain incompatible scope and independently check. Never guess inputs.")
     return report
 
 
@@ -266,7 +358,11 @@ Job schema: {{"id":"caseA","domain":"structural|hydraulic|cfd|les_mesh","source"
 "result":"/nodes/N2/uy_m","key":"id","item":"N2","column":"displacement","unit_column":"unit",
 "unit":"m","atol":0.000001,"rtol":0.001}}]}}.
 For JSON bindings replace key,item,column,unit_column with where and unit_where JSON pointers.
-Use exact SI units, output precision tolerances and distinct selectors. Without actual export bindings
+Use exact SI units, output precision tolerances and distinct selectors. When compatible with the
+requested format, match job id to the exact CSV/TSV or JSON id and use solver metric names
+(e.g. id,available_A,unit) or id,metric,value,unit with the metric name or full solver pointer.
+Without explicit selectors only one unique matching case with exact units can be inferred.
+Never change the required deliverable schema to enable inference. Without actual export bindings
 the job is executed but not verified. Source completeness and appropriateness remain your responsibility.
 Structural: nodes [id,x_m,y_m,restraint=[true/false,true/false,true/false],load=[Fx_N,Fy_N,M_Nm]];
 members [id,start,end,E_Pa,A_m2,I_m4,q_N_m optional signed local transverse uniform load,

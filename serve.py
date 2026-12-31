@@ -1327,6 +1327,18 @@ class Agent:
                 ),
             })
             continue
+          review = getattr(self, "pre_finish_review", None)
+          if review and (self.session.time_left() or 0) > 240:
+            self.pre_finish_review = None
+            try:
+              note = await asyncio.wait_for(review(), 70)
+            except Exception as exc:
+              await self.session.log("builder_review: unavailable "+type(exc).__name__)
+              note = ""
+            if note:
+              self.messages.append({"role":"user","content":note})
+              nudges, head = 0, ""
+              continue
           if self.crosscheck:
             note = self.crosscheck.challenge(self.session.time_left())
             if note:
@@ -2127,6 +2139,9 @@ class Agent:
     Returns:
       The tool output or error string.
     """
+    if name == "record_review" and getattr(self, "review_records", None) is not None:
+      import assurance
+      return assurance.record_review(self.review_records, args)
     if name == "run_engineering_model" and getattr(self,"engineering_jobs",False):
       import engineering_jobs
       import time

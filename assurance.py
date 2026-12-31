@@ -60,3 +60,31 @@ def unverified(graph):
     ids = sorted(graph.candidates - graph.coverage()[1] - graph.conflicts)
     rows = [(k, str(graph.nodes[k].get("text", ""))[:300]) for k in ids[:96]]
     return [rows[i:i+8] for i in range(0, len(rows), 8)]
+
+
+def audit_tool(tool):
+    fields = ("issue", "where", "source", "evidence", "fix")
+    return tool("record_review", "Record one evidenced defect for the builder. Supply all five fields. "
+                "Never submit speculative findings.", list(fields),
+                **{k: {"type": "string", "minLength": 1, "maxLength": 350} for k in fields})
+
+
+def record_review(buffer, args):
+    keys = ("issue", "where", "source", "evidence", "fix")
+    if not isinstance(args, dict) or set(args) != set(keys) or any(
+            not isinstance(args[k], str) or not args[k].strip() or len(args[k]) > 350 for k in keys):
+        return "Rejected. Provide issue, where, source, evidence and fix as nonempty strings up to 350 characters."
+    if len(buffer) >= 12:
+        return "Review full. Finish with a JSON list now."
+    if args not in buffer:
+        buffer.append(dict(args))
+    return "Recorded for independent verification. Continue or finish the review."
+
+
+def review_result(reply, buffer):
+    rows = findings(reply)
+    if buffer:
+        return "tool", (buffer + (rows or []))[:12]
+    if rows is None:
+        return ("unavailable" if (reply or "").strip().upper() in ("", "UNKNOWN") else "malformed"), None
+    return ("findings" if rows else "clear"), rows

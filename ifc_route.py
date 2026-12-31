@@ -336,3 +336,30 @@ def standalone():
     search=Path(__file__).with_name("route_search.py").read_text().split("\n_search_impl = solve")[0]
     writer=Path(__file__).read_text().split("\ndef standalone(")[0]
     return search+"\n"+writer.replace("    import route_search\n","").replace("route_search.solve(","solve(")+"\n"
+
+
+def preflight():
+    """Use the installed interpreter and native mesher on a disposable IFC4 elbow."""
+    import ifcopenshell.validate
+    import route_search
+    require(callable(route_search.solve), "missing candidate search")
+    m=ifc.file(schema="IFC4")
+    units=m.createIfcUnitAssignment([m.createIfcSIUnit(None,"LENGTHUNIT","MILLI","METRE")])
+    ctx=m.createIfcGeometricRepresentationContext(None,"Model",3,1e-5,
+                                                 axes(m,[0,0,0],np.array([0,0,1])))
+    m.createIfcGeometricRepresentationSubContext("Body","Model",None,None,None,None,ctx,None,"MODEL_VIEW")
+    entity(m,"Project",Name="Preflight",RepresentationContexts=[ctx],UnitsInContext=units)
+    storey=entity(m,"BuildingStorey",Name="Test")
+    r=dict(id="probe",kind="pipe",start=[100,100,100],end=[900,900,100],
+           bend=100,diameter=60,clearance=5)
+    spec=dict(storey=storey.GlobalId,bounds=[[0,0,0],[1000,1000,200]],routes=[r])
+    path=[r["start"],[900,100,100],r["end"]]
+    ids=build(m,storey,r,path)
+    with tempfile.TemporaryDirectory() as folder:
+        out=Path(folder)/"probe.ifc"
+        m.write(str(out))
+        counts=replay(out,spec,{"probe":path},{"probe":ids},{})
+        require(counts["pieces"]==3 and counts["ports"]==6,"incomplete probe")
+        logger=ifcopenshell.validate.json_logger()
+        ifcopenshell.validate.validate(str(out),logger)
+        require(not logger.statements,"invalid probe")
