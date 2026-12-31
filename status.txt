@@ -1,0 +1,85 @@
+2026-12-30T23:41:24Z start disk before: / 89G
+2026-12-30T23:44:37Z disk after cleanup: / 127G, docker 127G, cpus 4, mem 15G, docker 28.0.4
+2026-12-30T23:44:40Z harbor ok
+2026-12-30T23:44:41Z kit ok
+2026-12-30T23:44:41Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=IFC29 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-30T23:44:41Z exclusive slot=2 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-30T23:44:44Z budget solver_s=18100 eval_s=20500 setup_s=200
+2026-12-31T00:29:44Z alive min=45 mem-free=14G disk=123G turns=0 containers=4
+2026-12-31T01:14:45Z alive min=90 mem-free=14G disk=123G turns=0 containers=4
+2026-12-31T01:59:46Z alive min=135 mem-free=14G disk=123G turns=0 containers=4
+2026-12-31T02:44:48Z alive min=180 mem-free=14G disk=123G turns=0 containers=4
+2026-12-31T03:29:49Z alive min=225 mem-free=14G disk=123G turns=0 containers=4
+2026-12-31T04:13:08Z queue calls=610 upstream_429=71 ok=535 io_errors=7 wait_s=3673.8 pace_s=4786.9 cooldown_s=21.3
+registrar: 350 + 179 row
+work: done
+early gate: 0 urgent of 5
+look 1: start, tables, 25 min
+work-look+1: done
+look 2: start, tables, 25 min
+work-look+2: done
+look 3: start, tables, 25 min
+work-look+3: done
+citations: 0 file
+thin gate 1: 4 defect
+thin gate 2: 8 defect
+thin gate 3: 7 defect
+thin gate 4: 7 defect
+2026-12-31T04:13:08Z memory cuts=5 rewrites=1
+semantic: excerpts=32 proposed=0
+semantic: excerpts=32 proposed=0
+inventory: candidates=191 linked=5 bound=5 passing=1 conflicts=55
+inventory: candidates=191 linked=5 bound=5 passing=1 conflicts=55
+memory: nodes=342 queries=6 checked=5 pending=4
+memory: nodes=342 queries=6 checked=5 pending=4
+repair: attempts=6 sent=18 compared=1 unknown=4 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=1 unknown=4 fixed=0 regressed=0 preview=3
+2026-12-31T04:13:08Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "valid": 1.0}
+specialists: mode=optimize offered=hydraulic,bim,thermal
+      2 specialist: domain=hydraulic result=computed
+retrieval: auto=24 records=24 manual=6
+retrieval: auto=27 records=28 manual=6
+retrieval: auto=27 records=28 manual=6
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+unresolved: category=path count=4
+unresolved: category=path count=4
+unresolved: category=path count=5
+unresolved: category=path count=5
+unresolved: category=format count=1
+unresolved: category=format count=1
+unresolved: category=path count=4
+unresolved: category=path count=4
+unresolved: category=format count=3
+unresolved: category=format count=3
+unresolved: category=path count=1
+unresolved: category=path count=1
+unresolved: category=format count=4
+unresolved: category=format count=4
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+      2 budget: total=18100 review=4525 gate=2700
+      2 budget: used=15920 left=2179
+      2 engineering final: open_findings=2
+      2 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=0
+     18 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=1
+      2 independent: role=coverage parsed=0 new=0
+      2 independent: role=geometry parsed=0 new=0
+      2 independent: role=numbers parsed=0 new=0
+      2 independent: role=revisions parsed=0 new=0
+      2 independent: role=robustness parsed=0 new=0
+     18 verified_rules: groups=0 checked=0 expected=0 defects=0 invalid=0
+2026-12-31T04:13:08Z run rc=0 min=268 reward=0.15 429s=67 disk-left=123G
+2026-12-31T04:13:08Z END done, encrypted 2M
