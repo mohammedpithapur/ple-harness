@@ -1,7 +1,7 @@
-name: IFC29 two waves
+name: VERIFIED30 two waves
 on:
   push:
-    branches: [experiment/launch-ifc29]
+    branches: [experiment/launch-verified30]
 concurrency:
   group: ple-devrun-panel
   queue: max
@@ -17,14 +17,14 @@ jobs:
       slots: ${{ steps.pool.outputs.slots }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify completed ASSURED panel
+      - name: Verify completed IFC29 panel
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          endpoint=repos/mohammedpithapur/ple-harness/actions/runs/52609042267
-          gh api "$endpoint" | jq -e '.id==52609042267 and .run_attempt==1 and .head_sha=="e5473386c1e563d0c9f314af18b3b87e8b777438" and .head_branch=="experiment/launch-assured28" and .status=="completed" and (.conclusion=="success" or .conclusion=="failure")' >/dev/null
-          gh api "$endpoint/jobs?per_page=100" | jq -e '(.jobs|map(.name)|sort)==["Wave 1 (data-hall-mep-routing@ASSURED)","Wave 1 (engineers-estimate-check@ASSURED)","Wave 1 (eor-review-corrections@ASSURED)","Wave 1 (lv-cable-sizing@ASSURED)","Wave 2 (cooling-water-flush-plan@ASSURED)","Wave 2 (data-hall-mep-routing-offset@ASSURED)","Wave 2 (foundation-strategy@ASSURED)","Wave 2 (les-mesh-resolution@ASSURED)","plan"] and all(.jobs[]; .status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' >/dev/null
+          endpoint=repos/mohammedpithapur/ple-harness/actions/runs/52777625651
+          gh api "$endpoint" | jq -e '.id==52777625651 and .run_attempt==1 and .head_sha=="426660c58c7a2a449fa8ea63a9e897bb499c3ee2" and .head_branch=="experiment/launch-ifc29" and .status=="completed" and (.conclusion=="success" or .conclusion=="failure")' >/dev/null
+          gh api "$endpoint/jobs?per_page=100" | jq -e '(.jobs|map(.name)|sort)==["Wave 1 (data-hall-mep-routing@IFC29)","Wave 1 (engineers-estimate-check@IFC29)","Wave 1 (eor-review-corrections@IFC29)","Wave 1 (lv-cable-sizing@IFC29)","Wave 2 (cooling-water-flush-plan@IFC29)","Wave 2 (data-hall-mep-routing-offset@IFC29)","Wave 2 (foundation-strategy@IFC29)","Wave 2 (les-mesh-resolution@IFC29)","plan"] and all(.jobs[]; .status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' >/dev/null
           bash -n .github/devrun/run_task.sh
           python3 .github/devrun/test_key_queue.py
       - id: pool
@@ -53,13 +53,13 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - task: data-hall-mep-routing@IFC29
+          - task: data-hall-mep-routing@VERIFIED30
             slot: 0
-          - task: engineers-estimate-check@IFC29
+          - task: engineers-estimate-check@VERIFIED30
             slot: 1
-          - task: eor-review-corrections@IFC29
+          - task: eor-review-corrections@VERIFIED30
             slot: 2
-          - task: lv-cable-sizing@IFC29
+          - task: lv-cable-sizing@VERIFIED30
             slot: 3
     steps:
       - uses: actions/checkout@v4
@@ -88,13 +88,13 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - task: les-mesh-resolution@IFC29
+          - task: les-mesh-resolution@VERIFIED30
             slot: 0
-          - task: data-hall-mep-routing-offset@IFC29
+          - task: data-hall-mep-routing-offset@VERIFIED30
             slot: 1
-          - task: cooling-water-flush-plan@IFC29
+          - task: cooling-water-flush-plan@VERIFIED30
             slot: 2
-          - task: foundation-strategy@IFC29
+          - task: foundation-strategy@VERIFIED30
             slot: 3
     steps:
       - uses: actions/checkout@v4
