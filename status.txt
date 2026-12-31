@@ -1,0 +1,88 @@
+2026-12-30T23:41:21Z start disk before: / 85G
+2026-12-30T23:43:30Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2026-12-30T23:43:33Z harbor ok
+2026-12-30T23:43:34Z kit ok
+2026-12-30T23:43:34Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=IFC29 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2026-12-30T23:43:35Z exclusive slot=0 slots=4 queue_gap_min=2s adaptive=yes
+2026-12-30T23:43:37Z budget solver_s=18164 eval_s=20564 setup_s=136
+2026-12-31T00:28:37Z alive min=45 mem-free=11G disk=96G turns=0 containers=4
+2026-12-31T01:13:39Z alive min=90 mem-free=11G disk=96G turns=0 containers=4
+2026-12-31T01:58:40Z alive min=135 mem-free=11G disk=96G turns=0 containers=4
+2026-12-31T02:40:45Z queue calls=414 upstream_429=35 ok=377 io_errors=4 wait_s=1621.6 pace_s=1268.8 cooldown_s=0.0
+readers: 10 + 10 finding
+work: done
+early gate: 0 urgent of 8
+look 1: start, prose, 25 min
+work-look+1: done
+look 2: start, prose, 25 min
+work-look+2: done
+look 3: start, prose, 25 min
+work-look+3: done
+work-look+4: done
+work-look+6: done
+work-look+7: done
+work-look+8: done
+work-look+9: done
+citations: 0 file
+thin gate 1: 7 defect
+thin gate 2: 6 defect
+thin gate 3: 6 defect
+thin gate 4: 6 defect
+2026-12-31T02:40:45Z memory cuts=0 rewrites=0
+inventory: candidates=33 linked=1 bound=1 passing=0 conflicts=248
+inventory: candidates=33 linked=1 bound=1 passing=0 conflicts=248
+memory: nodes=330 queries=8 checked=10 pending=10
+memory: nodes=330 queries=8 checked=10 pending=10
+repair: attempts=6 sent=18 compared=0 unknown=10 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=10 fixed=0 regressed=0 preview=3
+2026-12-31T02:40:45Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+specialists: mode=compliance offered=none
+retrieval: auto=50 records=34 manual=8
+retrieval: auto=54 records=37 manual=8
+retrieval: auto=54 records=37 manual=8
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+unresolved: category=format count=10
+unresolved: category=format count=10
+unresolved: category=format count=10
+unresolved: category=format count=10
+unresolved: category=format count=10
+unresolved: category=format count=10
+comparison: review
+comparison: review
+unresolved: category=path count=10
+unresolved: category=path count=10
+unresolved: category=path count=10
+unresolved: category=path count=10
+unresolved: category=format count=10
+unresolved: category=format count=10
+unresolved: category=format count=10
+unresolved: category=format count=10
+comparison: review
+comparison: review
+unresolved: category=format count=10
+unresolved: category=format count=10
+comparison: unchanged
+comparison: unchanged
+unresolved: category=format count=10
+unresolved: category=format count=10
+      4 budget: total=18164 review=4541 gate=2700
+      4 budget: used=9834 left=8329
+      4 engineering final: open_findings=0
+    104 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=0
+      4 independent: role=coverage parsed=1 new=3
+      4 independent: role=decision parsed=1 new=0
+      4 independent: role=delivery parsed=1 new=4
+      4 independent: role=numbers parsed=0 new=0
+      4 independent: role=revisions parsed=1 new=8
+      4 independent: role=robustness parsed=1 new=5
+      4 independent: role=sources parsed=0 new=0
+      4 independent: role=sources parsed=1 new=4
+      4 independent: role=sources parsed=1 new=5
+      4 independent: role=sources parsed=1 new=7
+2026-12-31T02:40:45Z run rc=0 min=177 reward=0.121951 429s=68 disk-left=96G
+2026-12-31T02:40:46Z END done, encrypted 6M
