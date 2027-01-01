@@ -6,10 +6,10 @@ set -o pipefail
 umask 077
 [[ "${GITHUB_ACTIONS:-}/${PLE_RUNNER_KIND:-}" == true/github-hosted ]] || exit 2
 job_start=$(date +%s)
-HARNESS_TREE=30507758f32a86c2378f0c2ab410aa4e2a8d021d
+HARNESS_TREE=91c333142cd2478965fde6e48c0ab7684c0c5581
 MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 JOB=$TASK
-[[ "$JOB" =~ ^[a-z0-9-]+@VALIDATION33$ ]] || exit 2
+[[ "$JOB" =~ ^[a-z0-9-]+@VALIDATION34$ ]] || exit 2
 ARM=${TASK##*@}
 TASK=${TASK%@*}
 CTX=200000
@@ -54,7 +54,7 @@ say "disk after cleanup: / $(free /)G, docker $(sudo df -BG --output=avail /var/
 curl -LsSf https://astral.sh/uv/install.sh 2>/dev/null | sh >> "$L/setup.log" 2>&1; export PATH=$HOME/.local/bin:$PATH
 uv tool install harbor==0.20.0 --with websockets >> "$L/setup.log" 2>&1 && say "harbor ok" || { say "harbor FAILED"; exit 1; }
 git clone -q https://github.com/google-research/ple "$W/ple" && git -C "$W/ple" checkout -q $KIT_SHA && (cd "$W/ple" && uv sync -q >> "$L/setup.log" 2>&1) && say "kit ok" || { say "kit FAILED"; exit 1; }
-git clone -q --depth 1 --single-branch -b experiment/validation33 "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
+git clone -q --depth 1 --single-branch -b experiment/validation34 "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
 test "$(git -C "$W/h" rev-parse 'HEAD^{tree}')" = "$HARNESS_TREE" && EXTRA_ENV="$EXTRA" MIN_INTERVAL=0 bash "$W/h/dev/make_dev_entry.sh" "$W/entry" $MODEL pipeline >> "$L/setup.log" 2>&1 && sed -i "s/COMPACT_AT_TOKENS: .*/COMPACT_AT_TOKENS: \"$CTX\"/" "$W/entry/submission.yaml" && for x in $OFF; do sed -i "s/^  $x: .*/  $x: \"0\"/" "$W/entry/submission.yaml"; done && git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam ctx --allow-empty && say "entry ok readers=$(grep -c "PLE_READERS: \"1\"" "$W/entry/submission.yaml") ctx=$CTX extra=[$EXTRA] arm=$ARM model=$MODEL basis=$(grep -c PLE_BASIS "$W/entry/submission.yaml")" || { say "entry FAILED"; exit 1; }
 [ -n "${HF_TOKEN:-}" ] || say "secret HF_TOKEN missing"; [ -n "${NVIDIA_KEYS:-}" ] || say "secret NVIDIA_KEYS missing"
 if [ -z "${HF_TOKEN:-}" ] || [ -z "${NVIDIA_KEYS:-}" ]; then say "END no-secrets"; exit 1; fi
@@ -105,7 +105,7 @@ read -r rew origin reason < <(python3 -I "$W/h/dev/outcome.py" "$W/out" "$TASK" 
   rew=none; origin=none; reason=reader_failed
 }
 say "evaluation source=$origin reason=$reason"
-grep -rahoE --include=verify-gated-engineer.txt 'coverage: verified=[0-9]+ missing_metrics=[0-9]+ shortfalls=[0-9]+|scope: required=[0-9]+ supporting=[0-9]+|review_stop: (unavailable|stagnant)|ifc_preflight: status=(ready|missing_dependency|failed)|joint_warnings=[0-9]+|execution: mapped=[0-9]+ unexecuted=[0-9]+|audit_(result|retry): (status|result)=(tool|unavailable|malformed|findings|clear)|final_repair: (skipped|restored|verified|incomplete)|source_review: unresolved=[0-9]+ conflicts=[0-9]+' "$W/out" 2>/dev/null | sort | uniq -c | head -80 >> "$S" || true
+grep -rahoE --include=verify-gated-engineer.txt 'basis: MATCH=[0-9]+ MISMATCH=[0-9]+ UNKNOWN=[0-9]+ UNBOUND=[0-9]+|replay_detail: model=[0-9]+ source=[0-9]+ mapping=[0-9]+ selector=[0-9]+|route_replay: (preserved=[01] strict_gain=[01]|cleared measured gaps on unchanged links)|coverage: verified=[0-9]+ missing_metrics=[0-9]+ shortfalls=[0-9]+|scope: required=[0-9]+ supporting=[0-9]+|review_stop: (unavailable|stagnant)|ifc_preflight: status=(ready|missing_dependency|failed)|joint_warnings=[0-9]+|execution: mapped=[0-9]+ unexecuted=[0-9]+|audit_(result|retry): (status|result)=(tool|unavailable|malformed|findings|clear)|final_repair: (skipped|restored|verified|incomplete)|source_review: unresolved=[0-9]+ conflicts=[0-9]+' "$W/out" 2>/dev/null | sort | uniq -c | head -80 >> "$S" || true
 grep -rahoE "work: done|look [0-9]: (start, [a-z]+, [0-9]+ min|skipped, -?[0-9]+ min to spare)|work-look\+[0-9]: done|draft: reminder at [0-9]+ %, missing [0-9]+|thin gate [0-9]: [0-9]+ defect|citations: [0-9]+ file|registrar: [0-9 +]+row|registrar: pass skipped|audit [0-9]: ([0-9 +]+finding|skipped, [a-z0-9 ]+)|readers: [0-9 +]+finding|early gate: [0-9]+ urgent of [0-9]+" "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | awk '!x[$0]++' | head -22 >> "$S"; say "memory cuts=$(grep -rah 'context: cut' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l) rewrites=$(grep -rah 'context: replaced' "$W/out" --include=verify-gated-engineer.txt 2>/dev/null | wc -l)"
 grep -rahoE --include=verify-gated-engineer.txt 'semantic: excerpts=[0-9]+ proposed=[0-9]+' "$W/out" 2>/dev/null | tail -2 >> "$S" || true
 grep -rahoE --include=verify-gated-engineer.txt 'inventory: candidates=[0-9]+ linked=[0-9]+ bound=[0-9]+ passing=[0-9]+ conflicts=[0-9]+' "$W/out" 2>/dev/null | tail -2 >> "$S" || true

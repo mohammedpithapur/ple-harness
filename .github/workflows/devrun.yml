@@ -1,7 +1,7 @@
-name: VALIDATION33 four-task comparison
+name: VALIDATION34 four-task comparison
 on:
   push:
-    branches: [experiment/launch-validation33]
+    branches: [experiment/launch-validation34]
 concurrency:
   group: ple-devrun-panel
   queue: max
@@ -17,14 +17,14 @@ jobs:
       slots: ${{ steps.pool.outputs.slots }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify completed FEASIBILITY31 pilot
+      - name: Verify completed VALIDATION33 pilot
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          endpoint=repos/mohammedpithapur/ple-harness/actions/runs/52983895865
-          gh api "$endpoint" | jq -e '.id==52983895865 and .run_attempt==1 and .head_sha=="f47e65b65481582f69b9ad92d50b277490a556e8" and .head_branch=="experiment/launch-feasibility31" and .status=="completed" and (.conclusion=="success" or .conclusion=="failure")' >/dev/null
-          gh api "$endpoint/jobs?per_page=100" | jq -e '(.jobs|map(.name)|sort)==["Wave 1 (data-hall-mep-routing@FEASIBILITY31)","Wave 1 (engineers-estimate-check@FEASIBILITY31)","Wave 1 (eor-review-corrections@FEASIBILITY31)","Wave 1 (lv-cable-sizing@FEASIBILITY31)","plan"] and all(.jobs[]; .status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' >/dev/null
+          endpoint=repos/mohammedpithapur/ple-harness/actions/runs/53084261065
+          gh api "$endpoint" | jq -e '.id==53084261065 and .run_attempt==1 and .head_sha=="8de431a97a8fccfe76f7cb7b30e6e4f13e960d8c" and .head_branch=="experiment/launch-validation33" and .status=="completed" and (.conclusion=="success" or .conclusion=="failure")' >/dev/null
+          gh api "$endpoint/jobs?per_page=100" | jq -e '(.jobs|map(.name)|sort)==["Wave 1 (data-hall-mep-routing@VALIDATION33)","Wave 1 (engineers-estimate-check@VALIDATION33)","Wave 1 (eor-review-corrections@VALIDATION33)","Wave 1 (lv-cable-sizing@VALIDATION33)","plan"] and all(.jobs[]; .status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' >/dev/null
           bash -n .github/devrun/run_task.sh
           bash -n .github/devrun/archive33.sh
           python3 .github/devrun/test_archive33.py
@@ -55,13 +55,13 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - task: data-hall-mep-routing@VALIDATION33
+          - task: data-hall-mep-routing@VALIDATION34
             slot: 0
-          - task: engineers-estimate-check@VALIDATION33
+          - task: engineers-estimate-check@VALIDATION34
             slot: 1
-          - task: eor-review-corrections@VALIDATION33
+          - task: eor-review-corrections@VALIDATION34
             slot: 2
-          - task: lv-cable-sizing@VALIDATION33
+          - task: lv-cable-sizing@VALIDATION34
             slot: 3
     steps:
       - uses: actions/checkout@v4
