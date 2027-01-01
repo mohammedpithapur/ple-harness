@@ -1,0 +1,123 @@
+2027-01-01T03:47:47Z start disk before: / 85G
+2027-01-01T03:49:31Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-01T03:49:33Z harbor ok
+2027-01-01T03:49:34Z kit ok
+2027-01-01T03:49:35Z entry ok readers=1 ctx=200000 extra=[PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0] arm=VALIDATION33 model=nvidia/nemotron-3.5-super-vl-120b-a12b basis=0
+2027-01-01T03:49:35Z exclusive slot=3 slots=4 queue_gap_min=2s adaptive=yes
+2027-01-01T03:49:37Z budget solver_s=16690 eval_s=20590 setup_s=110
+2027-01-01T04:34:37Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=87 upstream_429=0 ok=87 io_errors=0 wait_s=4803.3 pace_s=171.5 service_s=2359.8
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-01T05:19:39Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=116 upstream_429=0 ok=108 io_errors=9 wait_s=10440.8 pace_s=231.3 service_s=4963.2
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-01T06:04:40Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=299 upstream_429=0 ok=290 io_errors=9 wait_s=10440.8 pace_s=517.2 service_s=7353.3
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-01T06:49:41Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=513 upstream_429=0 ok=504 io_errors=9 wait_s=10440.8 pace_s=843.2 service_s=9502.0
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-01T07:34:43Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=692 upstream_429=0 ok=678 io_errors=14 wait_s=10442.6 pace_s=1074.8 service_s=11801.5
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-01T07:46:42Z queue calls=741 upstream_429=0 ok=727 io_errors=14 wait_s=10442.6 pace_s=1140.2 cooldown_s=0.0
+queue_role=model calls=739 upstream_429=0 ok=725 io_errors=14 wait_s=10442.6 pace_s=1139.5 service_s=12293.0
+queue_role=judge calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=59.7
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-01T07:46:42Z evaluation source=manifest reason=ok
+      4 audit_result: status=findings
+      4 audit_result: status=malformed
+      4 audit_retry: result=findings
+     26 coverage: verified=0 missing_metrics=0 shortfalls=0
+     12 coverage: verified=0 missing_metrics=0 shortfalls=1
+     12 execution: mapped=0 unexecuted=0
+     26 execution: mapped=0 unexecuted=1
+      2 final_repair: restored
+      2 ifc_preflight: status=missing_dependency
+      2 review_stop: stagnant
+      2 review_stop: unavailable
+     38 scope: required=1 supporting=2
+      2 source_review: unresolved=156 conflicts=25
+registrar: 19 row
+draft: reminder at 35 %, missing 1
+work: done
+early gate: 0 urgent of 15
+look 1: start, tables, 25 min
+work-look+1: done
+look 2: start, tables, 25 min
+work-look+2: done
+look 3: start, tables, 25 min
+work-look+3: done
+citations: 0 file
+thin gate 1: 13 defect
+thin gate 2: 11 defect
+thin gate 3: 11 defect
+thin gate 4: 12 defect
+2027-01-01T07:46:42Z memory cuts=10 rewrites=2
+semantic: excerpts=32 proposed=0
+semantic: excerpts=32 proposed=0
+inventory: candidates=164 linked=24 bound=16 passing=8 conflicts=25
+inventory: candidates=164 linked=24 bound=16 passing=8 conflicts=25
+memory: nodes=357 queries=37 checked=19 pending=18
+memory: nodes=357 queries=37 checked=19 pending=18
+repair: attempts=6 sent=18 compared=10 unknown=9 fixed=3 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=10 unknown=9 fixed=3 regressed=0 preview=3
+2027-01-01T07:46:42Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "recall_hard": 0.8, "register_precision": 0.9696969696969697, "register_recall_hard": 0.8, "valid": 1.0}
+specialists: mode=geometry offered=revisions,electrical,bim,thermal
+      6 specialist: domain=electrical result=computed
+      1 specialist: domain=electrical result=invalid
+      1 specialist: domain=revisions result=computed
+retrieval: auto=27 records=36 manual=31
+retrieval: auto=31 records=40 manual=34
+retrieval: auto=31 records=40 manual=34
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+unresolved: category=format count=9
+unresolved: category=format count=9
+unresolved: category=format count=9
+unresolved: category=format count=9
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=electrical outcome=review
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+unresolved: category=format count=9
+unresolved: category=format count=9
+unresolved: category=format count=9
+unresolved: category=format count=9
+unresolved: category=format count=9
+unresolved: category=format count=9
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=electrical outcome=review
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+unresolved: category=format count=9
+unresolved: category=format count=9
+unresolved: category=format count=9
+unresolved: category=format count=9
+unresolved: category=format count=9
+unresolved: category=format count=9
+      1 batchcheck: domain=electrical expected=32 discrepancies=0 failed_rows=11 total_mismatch=0
+      1 batchcheck: domain=electrical expected=7 discrepancies=0 failed_rows=3 total_mismatch=0
+      2 budget: total=16690 review=4172 gate=2503
+      2 budget: used=14005 left=2684
+      2 engineering final: open_findings=4
+     26 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=2
+     12 engineering replay: executed=2 converged=2 replayed=0 failed=0 unknown=2
+      2 independent: role=coverage parsed=1 new=12
+      2 independent: role=geometry parsed=1 new=9
+      2 independent: role=numbers parsed=0 new=0
+      2 independent: role=revisions parsed=0 new=0
+     34 verified_rules: groups=0 checked=0 expected=0 defects=0 invalid=0
+2027-01-01T07:46:42Z run rc=0 min=237 reward=0.233766 429s=0 disk-left=120G
+2027-01-01T07:46:42Z termination stage=complete exit=0
+2027-01-01T07:46:42Z encrypted export ready parts=1 scope=full
+2027-01-01T07:46:42Z END done, encrypted 3M
