@@ -1,0 +1,94 @@
+2027-01-01T17:33:23Z start disk before: / 85G
+2027-01-01T17:36:22Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-01T17:36:25Z harbor ok
+2027-01-01T17:36:26Z kit ok
+2027-01-01T17:36:27Z entry frozen source=91c333142cd2478965fde6e48c0ab7684c0c5581
+2027-01-01T17:36:27Z exclusive slot=3 slots=4 queue_gap_min=2s adaptive=yes
+2027-01-01T17:36:29Z budget solver_s=16200 eval_s=20514 setup_s=186
+2027-01-01T18:21:29Z alive min=45 mem-free=12G disk=87G turns=0 containers=4
+queue_role=model calls=63 upstream_429=0 ok=62 io_errors=1 wait_s=1616.8 pace_s=122.5 service_s=816.8
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-01T19:06:31Z alive min=90 mem-free=12G disk=87G turns=0 containers=4
+queue_role=model calls=150 upstream_429=0 ok=149 io_errors=1 wait_s=3989.4 pace_s=267.8 service_s=3371.9
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-01T19:42:45Z queue calls=243 upstream_429=0 ok=242 io_errors=1 wait_s=3989.4 pace_s=412.7 cooldown_s=0.0
+queue_role=model calls=241 upstream_429=0 ok=240 io_errors=1 wait_s=3989.4 pace_s=412.0 service_s=5286.4
+queue_role=judge calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=20.1
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-01T19:42:45Z evaluation source=manifest reason=ok
+      8 audit_result: status=clear
+      8 audit_result: status=tool
+      4 review_stop: stagnant
+      4 source_review: unresolved=154 conflicts=72
+work: done
+early gate: 0 urgent of 6
+readers: 10 + 10 finding
+look 1: start, prose, 25 min
+work-look+1: done
+look 2: start, prose, 25 min
+work-look+2: done
+look 3: start, prose, 25 min
+work-look+3: done
+thin gate 1: 6 defect
+thin gate 2: 5 defect
+2027-01-01T19:42:45Z memory cuts=0 rewrites=0
+inventory: candidates=154 linked=0 bound=0 passing=0 conflicts=72
+inventory: candidates=154 linked=0 bound=0 passing=0 conflicts=72
+memory: nodes=360 queries=11 checked=4 pending=6
+memory: nodes=360 queries=11 checked=4 pending=6
+repair: attempts=6 sent=18 compared=0 unknown=4 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=4 fixed=0 regressed=0 preview=3
+2027-01-01T19:42:45Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+specialists: mode=numeric offered=estimate
+      6 specialist: domain=estimate result=computed
+retrieval: auto=26 records=23 manual=0
+retrieval: auto=29 records=27 manual=5
+retrieval: auto=29 records=27 manual=5
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+unresolved: category=path count=4
+unresolved: category=path count=4
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=4
+unresolved: category=path count=4
+unresolved: category=path count=4
+unresolved: category=path count=4
+crosscheck: challenge
+crosscheck: domain=estimate outcome=review
+crosscheck: domain=estimate outcome=review
+crosscheck: domain=estimate outcome=review
+crosscheck: domain=estimate outcome=review
+crosscheck: domain=estimate outcome=review
+crosscheck: domain=estimate outcome=review
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=4
+unresolved: category=path count=4
+unresolved: category=path count=4
+unresolved: category=path count=4
+crosscheck: domain=estimate outcome=review
+unresolved: category=path count=4
+unresolved: category=path count=4
+unresolved: category=path count=4
+unresolved: category=path count=4
+      2 batchcheck: domain=estimate expected=1 discrepancies=15 failed_rows=1 total_mismatch=0
+      2 batchcheck: domain=estimate expected=1 discrepancies=9 failed_rows=0 total_mismatch=0
+      2 batchcheck: domain=estimate expected=2 discrepancies=15 failed_rows=0 total_mismatch=0
+      4 budget: total=16200 review=4050 gate=2430
+      4 budget: used=5726 left=10473
+      4 engineering final: open_findings=0
+      4 independent: role=coverage parsed=1 new=0
+      4 independent: role=delivery parsed=1 new=4
+      4 independent: role=numbers parsed=1 new=9
+      4 independent: role=sources parsed=1 new=0
+2027-01-01T19:42:45Z run rc=0 min=126 reward=0.086957 429s=0 disk-left=87G
+2027-01-01T19:42:45Z kit_export=usable tree=14e5aacb748af32e8872d378fd2bc26f826278807fa2ca9c3e768596acd9d750
+2027-01-01T19:42:45Z artifact_sha256=90b7bc3d9e6b2c965b372a8ccbd10185ccfb299c842f2700ac0f8f451c0bffad
+2027-01-01T19:42:45Z termination stage=complete exit=0
+2027-01-01T19:42:46Z encrypted export ready parts=1 scope=full
+2027-01-01T19:42:46Z END done, encrypted 4M
