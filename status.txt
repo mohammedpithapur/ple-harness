@@ -1,0 +1,90 @@
+2027-01-01T18:43:16Z start disk before: / 85G
+2027-01-01T18:46:14Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-01T18:46:17Z harbor ok
+2027-01-01T18:46:17Z kit ok
+2027-01-01T18:46:18Z entry frozen source=91c333142cd2478965fde6e48c0ab7684c0c5581
+2027-01-01T18:46:19Z exclusive slot=1 slots=4 queue_gap_min=2s adaptive=yes
+2027-01-01T18:46:21Z budget solver_s=16200 eval_s=20515 setup_s=185
+2027-01-01T19:31:26Z alive min=45 mem-free=3G disk=64G turns=0 containers=0
+queue_role=model calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.8 service_s=0.3
+2027-01-01T20:16:30Z alive min=90 mem-free=8G disk=62G turns=0 containers=4
+queue_role=model calls=143 upstream_429=0 ok=142 io_errors=1 wait_s=1652.0 pace_s=242.8 service_s=1891.6
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.8 service_s=0.3
+2027-01-01T20:56:58Z queue calls=292 upstream_429=0 ok=291 io_errors=1 wait_s=1652.0 pace_s=459.1 cooldown_s=0.0
+queue_role=model calls=290 upstream_429=0 ok=289 io_errors=1 wait_s=1652.0 pace_s=458.3 service_s=3642.4
+queue_role=judge calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=218.6
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.8 service_s=0.3
+2027-01-01T20:56:58Z evaluation source=manifest reason=ok
+     20 audit_result: status=tool
+      4 review_stop: stagnant
+      4 source_review: unresolved=87 conflicts=120
+work: done
+early gate: 0 urgent of 8
+readers: 12 + 12 finding
+look 1: start, prose, 25 min
+work-look+1: done
+look 2: start, prose, 25 min
+work-look+2: done
+look 3: start, prose, 25 min
+work-look+3: done
+work-look+4: done
+work-look+5: done
+thin gate 1: 8 defect
+thin gate 2: 7 defect
+2027-01-01T20:56:58Z memory cuts=0 rewrites=0
+inventory: candidates=87 linked=3 bound=0 passing=0 conflicts=120
+inventory: candidates=87 linked=3 bound=0 passing=0 conflicts=120
+memory: nodes=350 queries=6 checked=0 pending=6
+memory: nodes=350 queries=6 checked=0 pending=6
+repair: attempts=6 sent=18 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+2027-01-01T20:56:58Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+specialists: mode=compliance offered=electrical
+retrieval: auto=43 records=25 manual=3
+retrieval: auto=48 records=27 manual=5
+retrieval: auto=48 records=27 manual=5
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+crosscheck: domain=electrical outcome=outside_scope
+      4 budget: total=16200 review=4050 gate=2430
+      4 budget: used=4286 left=11913
+      4 engineering final: open_findings=0
+      4 independent: role=coverage parsed=1 new=4
+      4 independent: role=decision parsed=1 new=7
+      4 independent: role=delivery parsed=1 new=5
+      4 independent: role=revisions parsed=1 new=2
+      4 independent: role=sources parsed=1 new=6
+2027-01-01T20:56:58Z run rc=0 min=130 reward=0.935065 429s=0 disk-left=64G
+2027-01-01T20:56:59Z kit_export=usable tree=14e5aacb748af32e8872d378fd2bc26f826278807fa2ca9c3e768596acd9d750
+2027-01-01T20:56:59Z artifact_sha256=be5bb3034633bc144f54d66ab7841c3dc474a92b7f5a07788e98632daacef060
+2027-01-01T20:56:59Z termination stage=complete exit=0
+2027-01-01T20:56:59Z encrypted export ready parts=1 scope=full
+2027-01-01T20:56:59Z END done, encrypted 12M
