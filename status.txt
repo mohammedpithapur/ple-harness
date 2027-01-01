@@ -1,0 +1,103 @@
+2027-01-01T21:00:35Z start disk before: / 85G
+2027-01-01T21:04:36Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-01T21:04:39Z harbor ok
+2027-01-01T21:04:39Z kit ok
+2027-01-01T21:04:40Z entry frozen source=91c333142cd2478965fde6e48c0ab7684c0c5581
+2027-01-01T21:04:40Z exclusive slot=1 slots=4 queue_gap_min=2s adaptive=yes
+2027-01-01T21:04:42Z budget solver_s=16200 eval_s=20453 setup_s=247
+2027-01-01T21:49:42Z alive min=45 mem-free=11G disk=96G turns=0 containers=4
+queue_role=model calls=126 upstream_429=0 ok=125 io_errors=1 wait_s=1837.9 pace_s=216.4 service_s=1544.6
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.5 service_s=0.4
+2027-01-01T22:34:44Z alive min=90 mem-free=11G disk=96G turns=0 containers=4
+queue_role=model calls=309 upstream_429=0 ok=308 io_errors=1 wait_s=1837.9 pace_s=507.5 service_s=3859.4
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.5 service_s=0.4
+2027-01-01T23:04:43Z queue calls=473 upstream_429=0 ok=472 io_errors=1 wait_s=1837.9 pace_s=755.7 cooldown_s=0.0
+queue_role=model calls=471 upstream_429=0 ok=470 io_errors=1 wait_s=1837.9 pace_s=755.1 service_s=5199.5
+queue_role=judge calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=64.6
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.5 service_s=0.4
+2027-01-01T23:04:43Z evaluation source=manifest reason=ok
+     24 audit_result: status=tool
+    112 basis: MATCH=0 MISMATCH=0 UNKNOWN=0 UNBOUND=0
+    112 coverage: verified=0 missing_metrics=0 shortfalls=0
+    112 execution: mapped=0 unexecuted=0
+      4 final_repair: restored
+    112 replay_detail: model=0 source=0 mapping=0 selector=0
+      4 review_stop: stagnant
+    112 scope: required=0 supporting=0
+      4 source_review: unresolved=33 conflicts=248
+readers: 9 + 7 finding
+work: done
+early gate: 0 urgent of 7
+look 1: start, prose, 25 min
+work-look+1: done
+look 2: start, prose, 25 min
+work-look+2: done
+look 3: start, prose, 25 min
+work-look+3: done
+work-look+4: done
+work-look+5: done
+work-look+6: done
+citations: 0 file
+thin gate 1: 7 defect
+thin gate 2: 5 defect
+thin gate 3: 5 defect
+2027-01-01T23:04:43Z memory cuts=4 rewrites=0
+inventory: candidates=33 linked=2 bound=2 passing=0 conflicts=248
+inventory: candidates=33 linked=2 bound=2 passing=0 conflicts=248
+memory: nodes=336 queries=26 checked=4 pending=4
+memory: nodes=336 queries=26 checked=4 pending=4
+repair: attempts=6 sent=18 compared=0 unknown=4 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=4 fixed=0 regressed=0 preview=3
+2027-01-01T23:04:43Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+specialists: mode=compliance offered=none
+retrieval: auto=46 records=24 manual=17
+retrieval: auto=50 records=25 manual=22
+retrieval: auto=50 records=25 manual=22
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+comparison: review
+comparison: review
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+comparison: review
+comparison: review
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+unresolved: category=format count=4
+      4 budget: total=16200 review=4050 gate=2430
+      4 budget: used=6182 left=10017
+      4 engineering final: open_findings=0
+    112 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=0
+      4 independent: role=coverage parsed=1 new=3
+      4 independent: role=decision parsed=1 new=5
+      4 independent: role=delivery parsed=1 new=5
+      4 independent: role=numbers parsed=1 new=2
+      4 independent: role=revisions parsed=1 new=7
+      4 independent: role=sources parsed=1 new=12
+2027-01-01T23:04:43Z run rc=0 min=120 reward=0.097561 429s=0 disk-left=96G
+2027-01-01T23:04:44Z kit_export=usable tree=14e5aacb748af32e8872d378fd2bc26f826278807fa2ca9c3e768596acd9d750
+2027-01-01T23:04:44Z artifact_sha256=4a0eaf69346e7e747251153e5e35da4a8e87752a8f207aa5b507ba1fb357c0ba
+2027-01-01T23:04:44Z termination stage=complete exit=0
+2027-01-01T23:04:44Z encrypted export ready parts=1 scope=full
+2027-01-01T23:04:44Z END done, encrypted 5M
