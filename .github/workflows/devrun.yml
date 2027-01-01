@@ -1,7 +1,7 @@
-name: VALIDATION34 four-task comparison
+name: EXPORT29 frozen V34 development artifacts
 on:
   push:
-    branches: [experiment/launch-validation34]
+    branches: [experiment/launch-export29]
 concurrency:
   group: ple-devrun-panel
   queue: max
@@ -14,17 +14,19 @@ jobs:
       contents: read
       actions: read
     outputs:
+      tasks: ${{ steps.pool.outputs.tasks }}
       slots: ${{ steps.pool.outputs.slots }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify completed VALIDATION33 pilot
+      - name: Verify completed VALIDATION34 pilot
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          endpoint=repos/mohammedpithapur/ple-harness/actions/runs/53084261065
-          gh api "$endpoint" | jq -e '.id==53084261065 and .run_attempt==1 and .head_sha=="8de431a97a8fccfe76f7cb7b30e6e4f13e960d8c" and .head_branch=="experiment/launch-validation33" and .status=="completed" and (.conclusion=="success" or .conclusion=="failure")' >/dev/null
-          gh api "$endpoint/jobs?per_page=100" | jq -e '(.jobs|map(.name)|sort)==["Wave 1 (data-hall-mep-routing@VALIDATION33)","Wave 1 (engineers-estimate-check@VALIDATION33)","Wave 1 (eor-review-corrections@VALIDATION33)","Wave 1 (lv-cable-sizing@VALIDATION33)","plan"] and all(.jobs[]; .status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' >/dev/null
+          endpoint=repos/mohammedpithapur/ple-harness/actions/runs/53116342352
+          gh api "$endpoint" | jq -e '.id==53116342352 and .run_attempt==1 and .head_sha=="d74f25562ac5ea88695d7c587f65f68131f348a1" and .head_branch=="experiment/launch-validation34" and .status=="completed" and (.conclusion=="success" or .conclusion=="failure")' >/dev/null
+          gh api "$endpoint/jobs?per_page=100" | jq -e '(.jobs|map(.name)|sort)==["Wave 1 (data-hall-mep-routing@VALIDATION34)","Wave 1 (engineers-estimate-check@VALIDATION34)","Wave 1 (eor-review-corrections@VALIDATION34)","Wave 1 (lv-cable-sizing@VALIDATION34)","plan"] and all(.jobs[]; .status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' >/dev/null
+          bash -n .github/devrun/freeze.sh
           bash -n .github/devrun/run_task.sh
           bash -n .github/devrun/archive33.sh
           python3 .github/devrun/test_archive33.py
@@ -35,15 +37,17 @@ jobs:
         run: |
           cd .github/devrun
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import os
-          from key_queue import keys
-          slots = min(6, len(keys(os.environ["NVIDIA_KEYS"])))
-          if slots < 4:
-              raise SystemExit("Need four distinct keys")
-          print(f"slots={slots}")
+          import os,json
+          from key_queue import keys,matrix
+          tasks=json.load(open('export29.json'))
+          if len(tasks)!=29 or len(set(tasks))!=29: raise SystemExit('invalid tasks')
+          pool=keys(os.environ["NVIDIA_KEYS"])
+          jobs=matrix([t+'@EXPORT29' for t in tasks],pool)
+          print("tasks="+json.dumps(jobs))
+          print("slots="+str(min(6,len(pool))))
           PY
-  wave1:
-    name: Wave 1 (${{ matrix.task }})
+  export:
+    name: Export (${{ matrix.task }})
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -52,17 +56,8 @@ jobs:
       queue: max
     strategy:
       fail-fast: false
-      max-parallel: 4
-      matrix:
-        include:
-          - task: data-hall-mep-routing@VALIDATION34
-            slot: 0
-          - task: engineers-estimate-check@VALIDATION34
-            slot: 1
-          - task: eor-review-corrections@VALIDATION34
-            slot: 2
-          - task: lv-cable-sizing@VALIDATION34
-            slot: 3
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.tasks) }}
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 3
@@ -76,3 +71,13 @@ jobs:
           TASK: ${{ matrix.task }}
           PLE_RUNNER_KIND: ${{ runner.environment }}
         run: bash .github/devrun/run_task.sh
+      - name: Record export readiness
+        if: always()
+        shell: bash
+        run: |
+          status="$HOME/work/status.txt"
+          result=unverified
+          if grep -q 'kit_export=usable tree=' "$status" && grep -q 'artifact_sha256=' "$status" && grep -q 'END done, encrypted' "$status"; then
+            result='checked and sealed locally'
+          fi
+          echo "Export status — $result. Confirm branch delivery before import." >> "$GITHUB_STEP_SUMMARY"

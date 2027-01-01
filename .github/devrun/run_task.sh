@@ -9,13 +9,10 @@ job_start=$(date +%s)
 HARNESS_TREE=91c333142cd2478965fde6e48c0ab7684c0c5581
 MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
 JOB=$TASK
-[[ "$JOB" =~ ^[a-z0-9-]+@VALIDATION34$ ]] || exit 2
+[[ "$JOB" =~ ^[a-z0-9-]+@EXPORT29$ ]] || exit 2
 ARM=${TASK##*@}
 TASK=${TASK%@*}
-CTX=200000
-OFF=""
-EXTRA="PLE_ENFORCE=1 PLE_RETRIEVE=1 PLE_ROUTER=1 PLE_SPECIALISTS=1 PLE_MEMORY=1 PLE_AUTO_MEMORY=1 PLE_SEMANTIC=1 PLE_REPAIR=1 PLE_DELIVER=0 PLE_PLAYBOOK=0 PLE_COMBINED_REVIEW=0 PLE_KIT=1 PLE_SAFE_ALIAS=0"
-KIT_SHA=5cf736f
+KIT_SHA=5cf736f8b6e6f28eea71cae52de0c3bedaa88fa2
 W=$HOME/work; L=$W/logs; mkdir -p "$L" "$W/up"; S=$W/status.txt; : > "$S"
 CERT=$PWD/.github/devrun/cert-v2.pem
 expected=$(cat .github/devrun/cert-v2.sha256) || exit 2
@@ -55,9 +52,10 @@ curl -LsSf https://astral.sh/uv/install.sh 2>/dev/null | sh >> "$L/setup.log" 2>
 uv tool install harbor==0.20.0 --with websockets >> "$L/setup.log" 2>&1 && say "harbor ok" || { say "harbor FAILED"; exit 1; }
 git clone -q https://github.com/google-research/ple "$W/ple" && git -C "$W/ple" checkout -q $KIT_SHA && (cd "$W/ple" && uv sync -q >> "$L/setup.log" 2>&1) && say "kit ok" || { say "kit FAILED"; exit 1; }
 git clone -q --depth 1 --single-branch -b experiment/validation34 "https://github.com/${GITHUB_REPOSITORY}" "$W/h" &&
-test "$(git -C "$W/h" rev-parse 'HEAD^{tree}')" = "$HARNESS_TREE" && EXTRA_ENV="$EXTRA" MIN_INTERVAL=0 bash "$W/h/dev/make_dev_entry.sh" "$W/entry" $MODEL pipeline >> "$L/setup.log" 2>&1 && sed -i "s/COMPACT_AT_TOKENS: .*/COMPACT_AT_TOKENS: \"$CTX\"/" "$W/entry/submission.yaml" && for x in $OFF; do sed -i "s/^  $x: .*/  $x: \"0\"/" "$W/entry/submission.yaml"; done && git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam ctx --allow-empty && say "entry ok readers=$(grep -c "PLE_READERS: \"1\"" "$W/entry/submission.yaml") ctx=$CTX extra=[$EXTRA] arm=$ARM model=$MODEL basis=$(grep -c PLE_BASIS "$W/entry/submission.yaml")" || { say "entry FAILED"; exit 1; }
-[ -n "${HF_TOKEN:-}" ] || say "secret HF_TOKEN missing"; [ -n "${NVIDIA_KEYS:-}" ] || say "secret NVIDIA_KEYS missing"
-if [ -z "${HF_TOKEN:-}" ] || [ -z "${NVIDIA_KEYS:-}" ]; then say "END no-secrets"; exit 1; fi
+test "$(git -C "$W/h" rev-parse HEAD)" = af292d48048e27113cb496be8079b34983f3f39f &&
+bash "$GITHUB_WORKSPACE/.github/devrun/freeze.sh" "$W/h" "$W/entry" >>"$L/setup.log" 2>&1 &&
+(cd "$W/ple" && PYTHONPATH="$W/ple" uv run python "$GITHUB_WORKSPACE/.github/devrun/verify_export.py" "$W/entry") >>"$L/setup.log" 2>&1 || { say "entry preflight FAILED"; exit 1; }
+say "entry frozen source=$HARNESS_TREE"
 phase=relay
 bridge=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}') || exit 1
 [[ "$bridge" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || exit 1
@@ -85,10 +83,8 @@ elapsed=$(( $(date +%s)-job_start ))
 read -r window solver < <(python3 -I "$queue_script" budget "$elapsed") || {
     say "END insufficient budget"; exit 1
 }
-if grep -q 'PLE_BUDGET_SEC:' "$W/entry/submission.yaml"; then exit 1; fi
-sed -i "/^env:$/a\\  PLE_BUDGET_SEC: \"$solver\"" "$W/entry/submission.yaml" &&
-grep -qx "  PLE_BUDGET_SEC: \"$solver\"" "$W/entry/submission.yaml" &&
-git -C "$W/entry" -c user.name=d -c user.email=d@l commit -qam budget || exit 1
+solver=16200
+if ((window < solver+2400)); then say "setup exceeded reserve"; exit 1; fi
 say "budget solver_s=$solver eval_s=$window setup_s=$elapsed"
 phase=evaluator
 cd "$W/ple" || exit 1; t0=$(date +%s)
@@ -127,5 +123,17 @@ say "run rc=$rc min=$(( ($(date +%s)-t0)/60 )) reward=$rew 429s=$n429 disk-left=
 if [[ "$origin" != manifest || "$rc" != 0 || "$rew" == none || "$rew" == None || -z "$rew" ]]; then
   exit 1
 fi
+phase=verify
+if ! PYTHONPATH="$W/ple" uv run python "$GITHUB_WORKSPACE/.github/devrun/verify_export.py" "$W/entry" "$W/out" "$TASK" >"$L/verify.log" 2>&1; then
+  say "kit_export=review_required"
+  exit 1
+fi
+say "kit_export=usable tree=14e5aacb748af32e8872d378fd2bc26f826278807fa2ca9c3e768596acd9d750"
+phase=seal
+if ! (cd "$W/out" && tar cz artifacts | openssl cms -encrypt -binary -stream -aes-256-cbc -outform DER -out "$W/entry.cms" "$CERT") 2>>"$L/verify.log"; then
+  say "artifact seal failed"; exit 1
+fi
+test -s "$W/entry.cms" && split -b 90m -d "$W/entry.cms" "$W/up/entry.cms." || exit 1
+say "artifact_sha256=$(sha256sum "$W/entry.cms" | cut -d' ' -f1)"
 phase=complete
 exit 0
