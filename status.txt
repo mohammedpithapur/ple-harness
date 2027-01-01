@@ -1,0 +1,11 @@
+2027-01-01T21:22:40Z start disk before: / 85G
+2027-01-01T21:25:22Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-01T21:25:24Z harbor ok
+2027-01-01T21:25:25Z kit ok
+2027-01-01T21:25:26Z entry frozen source=91c333142cd2478965fde6e48c0ab7684c0c5581
+2027-01-01T21:25:26Z exclusive slot=2 slots=4 queue_gap_min=2s adaptive=yes
+2027-01-01T21:25:29Z budget solver_s=16200 eval_s=20532 setup_s=168
+2027-01-01T22:10:30Z alive min=45 mem-free=4G disk=64G turns=0 containers=0
+queue_role=model calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
