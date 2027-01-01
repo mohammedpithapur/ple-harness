@@ -1,0 +1,92 @@
+2027-01-01T21:00:35Z start disk before: / 85G
+2027-01-01T21:04:04Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-01T21:04:06Z harbor ok
+2027-01-01T21:04:06Z kit ok
+2027-01-01T21:04:07Z entry frozen source=91c333142cd2478965fde6e48c0ab7684c0c5581
+2027-01-01T21:04:07Z exclusive slot=0 slots=4 queue_gap_min=2s adaptive=yes
+2027-01-01T21:04:10Z budget solver_s=16200 eval_s=20485 setup_s=215
+2027-01-01T21:49:10Z alive min=45 mem-free=11G disk=81G turns=0 containers=4
+queue_role=model calls=82 upstream_429=0 ok=81 io_errors=1 wait_s=1967.3 pace_s=160.3 service_s=1153.2
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.5
+2027-01-01T22:34:11Z alive min=90 mem-free=11G disk=81G turns=0 containers=4
+queue_role=model calls=307 upstream_429=0 ok=306 io_errors=1 wait_s=2282.6 pace_s=536.9 service_s=3571.1
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.5
+2027-01-01T23:00:49Z queue calls=407 upstream_429=0 ok=406 io_errors=1 wait_s=2282.6 pace_s=691.2 cooldown_s=0.0
+queue_role=model calls=405 upstream_429=0 ok=404 io_errors=1 wait_s=2282.6 pace_s=690.6 service_s=4844.5
+queue_role=judge calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=70.1
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.5
+2027-01-01T23:00:49Z evaluation source=manifest reason=ok
+     20 audit_result: status=tool
+      4 review_stop: stagnant
+      4 source_review: unresolved=118 conflicts=65
+readers: 6 + 13 finding
+work: done
+early gate: 0 urgent of 8
+look 1: start, prose, 25 min
+work-look+1: done
+look 2: start, prose, 25 min
+work-look+2: done
+look 3: start, prose, 25 min
+work-look+3: done
+work-look+4: done
+work-look+5: done
+thin gate 1: 8 defect
+thin gate 2: 7 defect
+2027-01-01T23:00:49Z memory cuts=4 rewrites=0
+inventory: candidates=118 linked=4 bound=4 passing=0 conflicts=65
+inventory: candidates=118 linked=4 bound=4 passing=0 conflicts=65
+memory: nodes=337 queries=11 checked=6 pending=6
+memory: nodes=337 queries=11 checked=6 pending=6
+repair: attempts=6 sent=18 compared=0 unknown=6 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=6 fixed=0 regressed=0 preview=3
+2027-01-01T23:00:49Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+specialists: mode=compliance offered=geotechnical
+retrieval: auto=39 records=36 manual=7
+retrieval: auto=44 records=38 manual=10
+retrieval: auto=44 records=38 manual=10
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: challenge
+crosscheck: domain=geotechnical outcome=incompatible_basis
+crosscheck: domain=geotechnical outcome=incompatible_basis
+crosscheck: domain=geotechnical outcome=incompatible_basis
+crosscheck: domain=geotechnical outcome=incompatible_basis
+crosscheck: domain=geotechnical outcome=incompatible_basis
+crosscheck: domain=geotechnical outcome=incompatible_basis
+crosscheck: domain=geotechnical outcome=incompatible_basis
+crosscheck: domain=geotechnical outcome=incompatible_basis
+crosscheck: domain=geotechnical outcome=incompatible_basis
+unresolved: category=path count=6
+unresolved: category=path count=6
+unresolved: category=path count=6
+unresolved: category=path count=6
+crosscheck: domain=geotechnical outcome=incompatible_basis
+unresolved: category=path count=6
+unresolved: category=path count=6
+unresolved: category=path count=6
+unresolved: category=path count=6
+crosscheck: domain=geotechnical outcome=incompatible_basis
+unresolved: category=path count=6
+unresolved: category=path count=6
+unresolved: category=path count=6
+unresolved: category=path count=6
+      4 budget: total=16200 review=4050 gate=2430
+      4 budget: used=5623 left=10576
+      4 engineering final: open_findings=0
+      4 independent: role=coverage parsed=1 new=12
+      4 independent: role=decision parsed=1 new=4
+      4 independent: role=delivery parsed=1 new=7
+      4 independent: role=revisions parsed=1 new=6
+      4 independent: role=sources parsed=1 new=5
+2027-01-01T23:00:49Z run rc=0 min=116 reward=0.693548 429s=0 disk-left=81G
+2027-01-01T23:00:49Z kit_export=usable tree=14e5aacb748af32e8872d378fd2bc26f826278807fa2ca9c3e768596acd9d750
+2027-01-01T23:00:49Z artifact_sha256=e488f5d47fc5e406e6c19a7ce8050552be91fe69abb89470911efb7f491bb559
+2027-01-01T23:00:49Z termination stage=complete exit=0
+2027-01-01T23:00:50Z encrypted export ready parts=1 scope=full
+2027-01-01T23:00:50Z END done, encrypted 5M
