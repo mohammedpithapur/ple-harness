@@ -1,0 +1,123 @@
+2027-01-01T12:56:40Z start disk before: / 85G
+2027-01-01T12:59:42Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-01T12:59:44Z harbor ok
+2027-01-01T12:59:45Z kit ok
+2027-01-01T12:59:46Z entry frozen source=91c333142cd2478965fde6e48c0ab7684c0c5581
+2027-01-01T12:59:46Z exclusive slot=3 slots=4 queue_gap_min=2s adaptive=yes
+2027-01-01T12:59:49Z budget solver_s=16200 eval_s=20511 setup_s=189
+2027-01-01T13:44:49Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=220 upstream_429=0 ok=218 io_errors=1 wait_s=4494.4 pace_s=437.8 service_s=1935.7
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.6
+2027-01-01T14:29:50Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=395 upstream_429=0 ok=389 io_errors=5 wait_s=8745.2 pace_s=771.2 service_s=4370.1
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.6
+2027-01-01T15:14:52Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=577 upstream_429=0 ok=570 io_errors=5 wait_s=8745.2 pace_s=1073.5 service_s=6650.5
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.6
+2027-01-01T15:59:53Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=747 upstream_429=0 ok=739 io_errors=6 wait_s=8747.4 pace_s=1362.2 service_s=9051.2
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.6
+2027-01-01T16:44:55Z alive min=225 mem-free=14G disk=120G turns=3944 containers=2
+queue_role=model calls=928 upstream_429=0 ok=916 io_errors=10 wait_s=8751.2 pace_s=1659.0 service_s=11284.9
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.6
+2027-01-01T17:29:56Z alive min=270 mem-free=14G disk=120G turns=3950 containers=2
+queue_role=model calls=928 upstream_429=0 ok=916 io_errors=10 wait_s=8751.2 pace_s=1659.0 service_s=11284.9
+queue_role=judge calls=19 upstream_429=0 ok=19 io_errors=0 wait_s=0.0 pace_s=24.0 service_s=2578.9
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.6
+2027-01-01T17:33:09Z queue calls=950 upstream_429=0 ok=938 io_errors=10 wait_s=8751.2 pace_s=1685.3 cooldown_s=0.0
+queue_role=model calls=928 upstream_429=0 ok=916 io_errors=10 wait_s=8751.2 pace_s=1659.0 service_s=11284.9
+queue_role=judge calls=21 upstream_429=0 ok=21 io_errors=0 wait_s=0.0 pace_s=25.7 service_s=2810.9
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.6
+2027-01-01T17:33:09Z evaluation source=manifest reason=ok
+      2 audit_result: status=findings
+      6 audit_result: status=malformed
+      2 audit_retry: result=findings
+      2 audit_retry: result=malformed
+     32 basis: MATCH=0 MISMATCH=0 UNKNOWN=0 UNBOUND=0
+     32 coverage: verified=0 missing_metrics=0 shortfalls=0
+     32 execution: mapped=0 unexecuted=0
+      2 final_repair: restored
+     32 replay_detail: model=0 source=0 mapping=0 selector=0
+      2 review_stop: stagnant
+      2 review_stop: unavailable
+     32 scope: required=0 supporting=1
+      2 source_review: unresolved=149 conflicts=90
+registrar: 24 + 132 row
+draft: reminder at 35 %, missing 1
+work: done
+early gate: 1 urgent of 7
+look 1: start, tables, 25 min
+work-look+1: done
+look 2: start, tables, 25 min
+work-look+2: done
+look 3: start, tables, 25 min
+work-look+3: done
+citations: 2 file
+thin gate 1: 10 defect
+thin gate 2: 9 defect
+citations: 0 file
+thin gate 3: 7 defect
+2027-01-01T17:33:09Z memory cuts=11 rewrites=2
+inventory: candidates=156 linked=7 bound=7 passing=7 conflicts=90
+inventory: candidates=156 linked=7 bound=7 passing=7 conflicts=90
+memory: nodes=498 queries=203 checked=5 pending=0
+memory: nodes=498 queries=203 checked=5 pending=0
+repair: attempts=6 sent=18 compared=5 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=5 unknown=0 fixed=0 regressed=0 preview=3
+2027-01-01T17:33:09Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "recall_hard": 0.8823529411764706, "register_precision": 1.0, "register_recall_hard": 0.8823529411764706, "valid": 1.0}
+specialists: mode=optimize offered=revisions,structural
+      1 specialist: domain=revisions result=computed
+retrieval: auto=32 records=27 manual=100
+retrieval: auto=37 records=30 manual=168
+retrieval: auto=37 records=30 manual=168
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: challenge
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=revisions outcome=review
+crosscheck: domain=structural outcome=outside_scope
+      2 budget: total=16200 review=4050 gate=2430
+      2 budget: used=13230 left=2969
+      2 engineering final: open_findings=0
+     32 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=0
+      2 independent: role=coverage parsed=0 new=0
+      2 independent: role=decision parsed=0 new=0
+      2 independent: role=numbers parsed=0 new=0
+      2 independent: role=revisions parsed=1 new=1
+      2 verified_rules: groups=0 checked=0 expected=0 defects=0 invalid=0
+     18 verified_rules: groups=0 checked=0 expected=0 defects=5 invalid=5
+      8 verified_rules: groups=0 checked=60 expected=101 defects=41 invalid=0
+2027-01-01T17:33:09Z run rc=0 min=273 reward=0.147059 429s=0 disk-left=120G
+2027-01-01T17:33:10Z kit_export=usable tree=14e5aacb748af32e8872d378fd2bc26f826278807fa2ca9c3e768596acd9d750
+2027-01-01T17:33:10Z artifact_sha256=1df048aba279b14065726d4b58e3317b987e3144a32bb615996578a1765c2039
+2027-01-01T17:33:10Z termination stage=complete exit=0
+2027-01-01T17:33:10Z encrypted export ready parts=1 scope=full
+2027-01-01T17:33:10Z END done, encrypted 3M
