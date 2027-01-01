@@ -29,3 +29,27 @@ def required(brief, offered, choose):
             domains.append(domain)
             break
     return tuple(dict.fromkeys(domains))
+
+
+def export_obligations(brief):
+    """Conservative brief-level checks for explicit electrical deliverables."""
+    required=set()
+    for clause in re.split(r"[.;!?\n]|\bbut\b",brief.casefold().replace("-"," ")):
+        if re.search(r"\b(?:unless|except|optional|if|not|without|exclude|no|excluding)\b",clause):
+            continue
+        if not re.search(r"\b(?:show|report|list|include|provide|export|tabulate|submit|record|state|give)\b",clause):
+            continue
+        if re.search(r"\b(?:ampacity|available current|derated capacity)\b",clause):
+            required.add("/available_A")
+        if re.search(r"\bvoltage drop\b",clause) and not re.search(r"%|percent|margin|limit",clause):
+            required.add("/drop_V")
+    return {"electrical":sorted(required)} if required else {}
+
+
+def repair_priority(issue):
+    """Stable ordering within severity classes, without invented cost estimates."""
+    if issue.startswith(("[MISSING]","[FORMAT]")): return 0
+    if issue.startswith("[HARD]"): return 1
+    if issue.startswith("[CHECK]") and any(k in issue for k in
+            ("negative margin","missing required","source","terminal","geometry")): return 2
+    return 3

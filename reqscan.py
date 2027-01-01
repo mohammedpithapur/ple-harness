@@ -33,7 +33,7 @@ SUPERSEDES_TEXT = re.compile(r"(supersedes?|superseded by|replaces|replaced by|n
                              r"withdrawn|cancel+ed|void)\s+(?:the\s+)?([^.;\n]{3,80})", re.I)
 REV = re.compile(r"\b(?:rev(?:ision)?\.?\s*([A-Z0-9]{1,3})|r(\d{1,2})\b|(?:edition|ed\.)\s*(\d{4}))", re.I)
 SKIP_DIRS = {"output", ".git", "node_modules", "__pycache__", "tmp"}
-TEXT_EXT = (".md", ".txt", ".csv", ".json", ".yaml", ".yml")
+TEXT_EXT = (".md", ".txt", ".csv", ".tsv", ".json", ".yaml", ".yml")
 # US regulation paragraphs: (a) ... (1) ... (i) ... (A); section number from the title, e.g. 1926.451
 PARA = re.compile(r"(?:^|(?<=[.:;]\s)|(?<=^\s))\(([a-z]{1,2}|\d{1,2}|[ivx]{1,5}|[A-Z])\)(?=\s)(?!\s+(?:and|or|through|of this)\b)")
 SECTION = re.compile(r"(?:§\s*|\bCFR\s+|\bPart\s+)?\b(\d{2,4}\.\d{1,4}[a-z]?)\b")

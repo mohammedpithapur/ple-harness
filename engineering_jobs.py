@@ -115,11 +115,87 @@ def blob(file,paths):
     return os.path.splitext(member or path)[1].lower(),data
 
 
-def observation(binding,paths):
-    ext,data=blob(binding["file"],paths)
+class AuditSnapshot:
+    """Cache immutable data only within one audit. Recheck file identity before promotion."""
+    def __init__(self):
+        self.data={}
+        self.tables={}
+        self.files={}
+        self.bytes=0
+        self.cells=0
+
+    @staticmethod
+    def stamp(path):
+        st=os.lstat(path)
+        return st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns
+
+    def read(self,file,paths):
+        path=file.partition("::")[0]
+        if path not in paths:
+            raise ValueError("not declared")
+        if file not in self.data:
+            if path not in self.files:
+                self.files[path]=self.stamp(path)
+            pair=blob(file,paths)
+            if self.bytes+len(pair[1])>2*MAX_BYTES or len(self.data)>=32:
+                return pair
+            self.bytes+=len(pair[1])
+            self.data[file]=pair
+        return self.data[file]
+
+    def rows(self,path,ext,data):
+        if path not in self.tables:
+            reader=csv.reader(io.StringIO(data.decode("utf-8-sig")),delimiter="," if ext==".csv" else "\t",strict=True)
+            if path not in self.data or self.cells+len(data)>1500000:
+                return reader
+            # Byte count bounds the number of fields, even for empty cells.
+            self.cells+=len(data)
+            self.tables[path]=list(reader)
+        return iter(self.tables[path])
+
+    def unchanged(self):
+        try:
+            return all(self.stamp(p)==v for p,v in self.files.items())
+        except OSError:
+            return False
+
+
+def row_scope(row,job,binding,result):
+    """Check identities separately from numeric agreement. Node IDs are not job IDs."""
+    if not isinstance(row,dict): return set()
+    if row.get("revision",job["revision"])!=job["revision"] or row.get("domain",job["domain"])!=job["domain"]:
+        raise ValueError("wrong scope")
+    if "job_id" in row and row["job_id"]!=job["id"]:
+        raise ValueError("wrong job")
+    metric=binding["result"]
+    if "metric" in row and row["metric"] not in (metric,metric[1:]):
+        raise ValueError("wrong metric")
+    parts=metric.split("/")
+    target=job["id"]
+    if len(parts)>3 and parts[1] in ("nodes","members","pipes"):
+        target=parts[2].replace("~1","/").replace("~0","~")
+    if "id" in row and row["id"] not in (target,job["id"]) and job["domain"]!="electrical":
+        raise ValueError("wrong item")
+    if job["domain"]!="electrical": return set()
+    if row.get("id",job["id"])!=job["id"]: return {"source item identity"}
+    col=binding.get("column",binding.get("where","").split("/")[-1])
+    if not isinstance(col,str): raise ValueError("column label")
+    if col in result and metric!="/"+col: raise ValueError("metric mismatch")
+    if metric[1:] in row and col!=metric[1:]:
+        raise ValueError("use canonical metric when present")
+    if "unit" in row and row["unit"]!=binding["unit"]:
+        raise ValueError("conflicting unit")
+    if col+"_unit" in row and row[col+"_unit"]!=binding["unit"]:
+        raise ValueError("unit conflict")
+    return {"/"+k for k in row if k in result and type(result[k]) in (int,float)}
+
+
+def observation(binding,paths,*,snapshot=None,job=None,result=None,required=None):
+    snapshot=snapshot or AuditSnapshot()
+    ext,data=snapshot.read(binding["file"],paths)
     if ext in (".csv",".tsv"):
         fields(binding,["file","result","unit","atol","rtol","key","item","column","unit_column"])
-        rows=csv.reader(io.StringIO(data.decode("utf-8-sig")),delimiter="," if ext==".csv" else "\t",strict=True)
+        rows=snapshot.rows(binding["file"],ext,data)
         header=next(rows)
         if len(header)!=len(set(header)): raise ValueError("duplicate header")
         k,c,u=[header.index(binding[x]) for x in ("key","column","unit_column")]
@@ -129,12 +205,32 @@ def observation(binding,paths):
             if len(row)!=len(header): raise ValueError("irregular row")
             if row[k]==binding["item"]: matches.append(row)
         if len(matches)!=1 or matches[0][u]!=binding["unit"]: raise ValueError("missing/duplicate row or unit mismatch")
+        if job is not None:
+            if job["domain"]=="electrical" and binding["item"]!=job["id"]:
+                required.add("source item identity")
+            required.update(row_scope(dict(zip(header,matches[0])),job,binding,result))
         value=float(matches[0][c])
     elif ext==".json":
         fields(binding,["file","result","unit","atol","rtol","where","unit_where"])
         obj=loads(data)
         if pointer(obj,binding["unit_where"])!=binding["unit"]: raise ValueError("explicit unit mismatch")
         value=pointer(obj,binding["where"])
+        if job is not None:
+            parent=binding["where"].rsplit("/",1)[0]
+            row=pointer(obj,parent) if parent else obj
+            if job["domain"]=="electrical":
+                if binding["unit_where"].rsplit("/",1)[0]!=parent:
+                    raise ValueError("unit belongs to another record")
+                if not parent and not ("id" in obj or "job_id" in obj):
+                    required.add("source item identity")
+                identified=isinstance(row,dict) and job["id"] in (row.get("id"),row.get("job_id"))
+                keyed="/"+job["id"].replace("~","~0").replace("/","~1")
+                if parent and isinstance(obj,dict) and parent!=keyed and (not identified or job["id"] in obj):
+                    raise ValueError("wrong keyed record")
+                if isinstance(obj,list) and (not identified or sum(
+                        isinstance(r,dict) and job["id"] in (r.get("id"),r.get("job_id")) for r in obj)!=1):
+                    raise ValueError("ambiguous record")
+            required.update(row_scope(row,job,binding,result))
     elif ext==".xlsx":
         # A formula is not a freshly computed value. No cached values or guessed sheets.
         fields(binding,["file","result","unit","atol","rtol","where","unit_where"])
@@ -152,6 +248,28 @@ def observation(binding,paths):
             if read_cell(binding["unit_where"])!=binding["unit"]:
                 raise ValueError("unit mismatch")
             value=read_cell(binding["where"])
+            if job is not None and job["domain"]=="electrical":
+                # A bare value/unit pair proves the arithmetic, not the item identity.
+                sheet,cell=binding["where"].rsplit("!",1)
+                usheet,ucell=binding["unit_where"].rsplit("!",1)
+                rownum=int(re.search(r"[0-9]+$",cell)[0])
+                if sheet!=usheet or rownum!=int(re.search(r"[0-9]+$",ucell)[0]):
+                    raise ValueError("unit in another record")
+                ws=book[sheet]
+                if rownum==1 or not ws.max_column or ws.max_column>128 or not ws.max_row or ws.max_row>10000:
+                    required.add("source item identity")
+                else:
+                    rows=ws.iter_rows(values_only=True)
+                    header=next(rows)
+                    indices=[i for i,k in enumerate(header) if k in ("id","job_id")]
+                    if len(indices)!=1 or len(set(header))!=len(header):
+                        required.add("source item identity")
+                    else:
+                        matches=[(n,row) for n,row in enumerate(rows,2) if row[indices[0]]==job["id"]]
+                        if len(matches)!=1 or matches[0][0]!=rownum: raise ValueError("wrong item")
+                        column=header[openpyxl.utils.cell.coordinate_to_tuple(cell)[1]-1]
+                        required.update(row_scope(dict(zip(header,matches[0][1])),job,
+                                                  dict(binding,column=column),result))
         finally:
             book.close()
     else: raise ValueError("unsupported output format for solver replay")
@@ -177,15 +295,16 @@ def metric_unit(path):
     raise ValueError("unsupported metric or unit")
 
 
-def auto_bindings(job, result, paths, deadline):
+def auto_bindings(job, result, paths, deadline, snapshot=None):
     """Exact case and result selectors only. Never locate a target by its value."""
+    snapshot=snapshot or AuditSnapshot()
     matches=[]
     consumed=0
     for path in replay_files(paths,deadline):
         if os.path.splitext(path)[1].lower() not in (".csv",".tsv",".json"):
             continue
         if deadline is not None and time.monotonic()>=deadline: raise ValueError("binding deadline")
-        ext,data=blob(path,paths)
+        ext,data=snapshot.read(path,paths)
         consumed+=len(data)
         if consumed>2*MAX_BYTES: raise ValueError("explicit selectors required")
         case=job["id"]
@@ -212,7 +331,7 @@ def auto_bindings(job, result, paths, deadline):
                 if row.get("job_id",row.get("id"))!=case: continue
                 if "job_id" in row and "id" in row: raise ValueError("ambiguous identity")
         else:
-            reader=csv.reader(io.StringIO(data.decode("utf-8-sig")),delimiter="," if ext==".csv" else "\t",strict=True)
+            reader=snapshot.rows(path,ext,data)
             header=next(reader)
             keys=set(header)&{"id","job_id"}
             if not keys: continue
@@ -253,7 +372,9 @@ def auto_bindings(job, result, paths, deadline):
     return matches
 
 
-def audit_jobs(jobs,paths,expected,deadline):
+def audit_jobs(jobs,paths,expected,deadline,obligations=None):
+    snapshot=AuditSnapshot()
+    obligations=obligations or {}
     report=dict(auto_mapped=0,executed=0,converged=0,replayed=0,failed=0,unknown=0,issues=[],ledger=[],verified=[])
     domains=set()
     executed=set()
@@ -278,19 +399,22 @@ def audit_jobs(jobs,paths,expected,deadline):
                 raise ValueError("solver or sweep inconclusive")
             report["converged"]+=1
             report["computed_domains"].append(domain)
+            entry["compliance"]="SHORTFALL" if shortfall(result) else "NO_SHORTFALL_OBSERVED"
             if shortfall(result):
                 entry["shortfall"]=True
                 report["issues"].append(f"[CHECK] Solver job {i+1} has a negative margin or clearance warning. Review governing cases even if the export matches. Distinguish an as-found defect from a proposed design.")
             bindings=job.get("bindings",[])
             if bindings==[]:
                 stage="missing or ambiguous mapping; specify exact case ID, revision, metric location and unit"
-                bindings=auto_bindings(job,result,paths,deadline)
+                bindings=auto_bindings(job,result,paths,deadline,snapshot)
                 if bindings:
                     report["auto_mapped"]+=1
                     entry["inferred"]=True
             if not isinstance(bindings,list) or not 1<=len(bindings)<=32: raise ValueError("no bounded export bindings")
             stage="export file, selector, unit and tolerance"
             seen=set(); fingerprints=[]; errors=[]; scenario_bound=set()
+            required=set(obligations.get(domain,()))
+            covered=set()
             for b in bindings:
                 if deadline is not None and time.monotonic()>=deadline: raise ValueError("replay deadline")
                 key=(b["file"], b.get("where"), b.get("item"), b.get("column"))
@@ -300,7 +424,8 @@ def audit_jobs(jobs,paths,expected,deadline):
                 calc=num(pointer(result,b["result"]))
                 case=re.match(r"^/sensitivity/cases/(\d+)/outputs/",b["result"])
                 if case: scenario_bound.add(int(case[1]))
-                actual,sha=observation(b,paths)
+                actual,sha=observation(b,paths,snapshot=snapshot,job=job,result=result,required=required)
+                covered.add(b["result"])
                 atol=num(b["atol"],nonnegative=True); rtol=num(b["rtol"],nonnegative=True)
                 if rtol>0.01 or atol>max(abs(calc)*0.01,1e-9):
                     raise ValueError("excessive tolerance; use appropriate output precision")
@@ -308,6 +433,8 @@ def audit_jobs(jobs,paths,expected,deadline):
                 if not math.isclose(calc,actual,rel_tol=rtol,abs_tol=atol): errors.append(key)
             entry["location"]={"file":bindings[0]["file"]}
             entry["binding_hash"]=digest(fingerprints)
+            entry["replay"]="MISMATCH" if errors else "MATCH"
+            entry["uncovered"]=sorted(required-covered)
             if errors:
                 entry.update(result="FAIL",next_action="Reconcile calculated and exported values")
                 report["failed"]+=1
@@ -315,13 +442,25 @@ def audit_jobs(jobs,paths,expected,deadline):
             else:
                 entry.update(result="PASS",next_action="Confirm governing source inputs and complete scope")
                 report["replayed"]+=1
+                incomplete_sweep=("sensitivity" in result and
+                                  scenario_bound!=set(range(len(result["sensitivity"]["cases"]))))
+                if required-covered or entry.get("shortfall") or incomplete_sweep:
+                    if required-covered or entry.get("shortfall"):
+                        incomplete.add(domain)
+                    else:
+                        domains.add(domain)
+                    if "sensitivity" in result: incomplete.add("sensitivity")
+                    if required-covered:
+                        report["issues"].append(f"[CHECK] Solver job {i+1}: missing required export checks {sorted(required-covered)}.")
+                    if incomplete_sweep:
+                        report["issues"].append(f"[CHECK] Solver job {i+1}: sensitivity computed but not every scenario has export evidence.")
+                    entry["result"]="UNKNOWN"
+                    entry["next_action"]="Review uncovered scope, identity or margin against original requirements"
+                    report["unknown"]+=1
+                    continue
                 domains.add(domain)
                 if "sensitivity" in result:
-                    if scenario_bound == set(range(len(result["sensitivity"]["cases"]))):
-                        domains.add("sensitivity")
-                    else:
-                        incomplete.add("sensitivity")
-                        report["issues"].append(f"[CHECK] Solver job {i+1}: sensitivity computed but not every scenario has export evidence.")
+                    domains.add("sensitivity")
                 report["verified"].append(entry["job_hash"])
         except (ValueError,KeyError,TypeError,AttributeError,csv.Error,RuntimeError,ArithmeticError,IndexError,OSError,zipfile.BadZipFile,StopIteration,RecursionError,ImportError,EOFError) as exc:
             report["unknown"]+=1
@@ -330,6 +469,14 @@ def audit_jobs(jobs,paths,expected,deadline):
         if entry["result"]!="PASS" and isinstance(job,dict) and isinstance(job.get("domain"),str):
             incomplete.add(job["domain"])
             if "sweep" in job: incomplete.add("sensitivity")
+    if not snapshot.unchanged():
+        report["verified"].clear()
+        report["unknown"]=len(report["ledger"]) or 1
+        report["replayed"]=report["failed"]=0
+        domains.clear()
+        for entry in report["ledger"]:
+            entry.update(result="UNKNOWN",replay="STALE")
+        report["issues"].append("[CHECK] Files changed during replay. Reopen stable exports.")
     domains-=incomplete
     report["unexecuted"]=sorted(set(expected)-executed)
     report["replayed_domains"]=sorted(domains)
@@ -339,7 +486,7 @@ def audit_jobs(jobs,paths,expected,deadline):
         action = ("Run the missing specialists with source-based engineering_jobs.json. "
                   if report["unexecuted"] else
                   "Reopen the delivered files and repair model, units or export bindings. ")
-        report["issues"].append("[CHECK] No converged model replay for applicable specialist candidates: "
+        report["issues"].append("[CHECK] No converged and fully verified replay for applicable specialist candidates: "
                                 +", ".join(missing)+". "+action+
                                 "Explain incompatible scope and independently check. Never guess inputs.")
     return report
@@ -372,7 +519,7 @@ for job in jobs or []:
     # evidence by invalid data without surfacing the changed job in current replay).
     merged[job["id"]]=job
 for key in invalid_ids: merged.pop(key,None)
-result=audit_jobs(list(merged.values())[:MAX_JOBS],loads(sys.argv[2]),loads(sys.argv[3]),time.monotonic()+12)
+result=audit_jobs(list(merged.values())[:MAX_JOBS],loads(sys.argv[2]),loads(sys.argv[3]),time.monotonic()+12,globals().get("OBLIGATIONS"))
 if duplicate or len(merged)>MAX_JOBS:
     result["unknown"]+=1
     result["issues"].append("[CHECK] Duplicate, malformed or excessive solver jobs; review execution scope.")
@@ -416,6 +563,7 @@ For JSON or XLSX bindings replace key,item,column,unit_column with where and uni
 Use exact SI units, output precision tolerances and distinct selectors. When compatible with the
 requested format, match job id to the exact CSV/TSV or JSON id and use solver metric names
 (e.g. id,available_A,unit) or id,metric,value,unit with the metric name or full solver pointer.
+For electrical jobs use the exact schedule item ID as job id. Bind every reported metric and every requested check. A replay is not proof of compliance.
 Without explicit selectors only one unique matching case with exact units can be inferred.
 Never change the required deliverable schema to enable inference. Without actual export bindings
 the job is executed but not verified. Source completeness and appropriateness remain your responsibility.

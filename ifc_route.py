@@ -259,6 +259,47 @@ def distance(a,b):
     return np.linalg.norm(np.maximum(0,np.maximum(a[0]-b[1],b[0]-a[1])))
 
 
+def verify_network(path,pairs):
+    """Follow actual directed connections through two-port fittings or segments.
+
+    Pairs are independently required equipment GUIDs. Branches and ambiguous
+    flow are unsupported. No assumptions about unrelated building systems.
+    """
+    m=ifc.open(str(path))
+    require(isinstance(pairs,list) and 0<len(pairs)<=64,"expected terminal pairs")
+    ports={}
+    for p in m.by_type("IfcDistributionPort"):
+        require(p.GlobalId not in ports,"duplicate port identity")
+        ports[p.GlobalId]=p
+    seen=set()
+    def owner(p):
+        items=[rel.RelatingObject for rel in p.Nests]+[rel.RelatedElement for rel in p.ContainedIn]
+        require(len(items)==1 and items[0].is_a("IfcDistributionElement"),"ambiguous port owner")
+        return items[0]
+    for pair in pairs:
+        require(isinstance(pair,(list,tuple)) and len(pair)==2 and
+                all(isinstance(x,str) and x in ports for x in pair),"missing endpoint")
+        start,end=map(ports.get,pair)
+        require(owner(start)!=owner(end),"self connection")
+        p=start
+        while True:
+            require(p not in seen and p.FlowDirection in ("SOURCE","SOURCEANDSINK")
+                    and len(p.ConnectedTo)==1 and not p.ConnectedFrom,"broken or shared source")
+            seen.add(p)
+            q=p.ConnectedTo[0].RelatedPort
+            require(q not in seen and q.is_a("IfcDistributionPort") and q.FlowDirection in ("SINK","SOURCEANDSINK")
+                    and len(q.ConnectedFrom)==1 and not q.ConnectedTo,"broken or shared sink")
+            seen.add(q)
+            if q==end: break
+            element=owner(q)
+            require(element.is_a("IfcFlowSegment") or element.is_a("IfcFlowFitting"),"unexpected equipment")
+            ps=[x for rel in element.IsNestedBy for x in rel.RelatedObjects if x.is_a("IfcDistributionPort")]
+            require(len(ps)==2 and q in ps,"unknown branch or orphan")
+            p=ps[1] if q==ps[0] else ps[0]
+            require(owner(p)==element and p.FlowDirection=="SOURCE" and q.FlowDirection=="SINK","ambiguous direction")
+    return len(pairs)
+
+
 def replay(output,spec,paths,ids,original):
     """Remeasure physical world geometry and connections after STEP serialization."""
     m=ifc.open(str(output))
@@ -338,7 +379,11 @@ def replay(output,spec,paths,ids,original):
             else:
                 require(len(links)==1 and links[0].RelatingPort==chain[j if j%2 else j-1] and
                         links[0].RelatedPort==chain[j+1 if j%2 else j],"broken connection")
-    return dict(routes=len(names),pieces=len(used),ports=2*len(used),boundary_ports=2*len(names)-len(attached),attached_ports=len(attached))
+    pairs=spec.get("required_pairs")
+    if pairs is None:
+        pairs=[[r["start_port"],r["end_port"]] for r in spec["routes"] if "start_port" in r and "end_port" in r]
+    verified=verify_network(output,pairs) if pairs or "required_pairs" in spec else 0
+    return dict(verified_pairs=verified,routes=len(names),pieces=len(used),ports=2*len(used),boundary_ports=2*len(names)-len(attached),attached_ports=len(attached))
 
 
 def route(source,output,spec,*,seconds=15,initial=None):
@@ -348,7 +393,13 @@ def route(source,output,spec,*,seconds=15,initial=None):
     require(Path(source).resolve()!=Path(output).resolve(),"never overwrite source")
     require(0<scalar(seconds)<=120,"time limit")
     deadline=time.monotonic()+seconds
-    require(set(spec)=={"storey","bounds","routes","bend_cost"},"invalid routing spec")
+    require(set(spec)-{"required_pairs"}=={"storey","bounds","routes","bend_cost"},"invalid routing spec")
+    if "required_pairs" in spec:
+        requested=spec["required_pairs"]
+        actual=[[r.get("start_port"),r.get("end_port")] for r in spec["routes"]]
+        require(isinstance(requested,list) and requested and all(isinstance(x,list) and len(x)==2
+                and all(isinstance(y,str) for y in x) for x in actual+requested)
+                and sorted(actual)==sorted(requested),"required connection scope")
     base=ifc.open(str(source))
     scale(base)
     original=obstacles(base)
@@ -414,7 +465,7 @@ def route(source,output,spec,*,seconds=15,initial=None):
                     proposed={**fixed,k:initial[k]}
                     ids={t["id"]:build(model,model.by_guid(spec["storey"]),t,proposed[t["id"]]) for t in subset}
                     model.write(str(partial))
-                    replay(partial,dict(spec,routes=subset),proposed,ids,original)
+                    replay(partial,dict({k:v for k,v in spec.items() if k!="required_pairs"},routes=subset),proposed,ids,original)
                     measured=obstacles(ifc.open(str(partial)))
                     for gid in ids[k]:
                         box=measured[gid]

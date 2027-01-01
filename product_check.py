@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import stat
+import csv
+import io
 
 
 def product_checks(path, paths, table, number):
@@ -45,6 +47,33 @@ def product_checks(path, paths, table, number):
                 if not key.strip() or key.strip()!=key or not isinstance(pair,list) or len(pair)!=2:
                     raise ValueError("item")
                 expected[key] = exact(pair[0])*exact(pair[1])
+            source=m.get("source_table")
+            factors=m.get("factors")
+            if source is not None:
+                # Only original, non-superseded tables fingerprinted before building.
+                pinned=globals().get("SOURCE_TABLES",{})
+                name=source["file"]
+                if (name not in pinned or os.path.realpath(name)!=name or name in paths
+                        or not stat.S_ISREG(os.lstat(name).st_mode)):
+                    raise ValueError("unknown input")
+                with open(name,"rb") as stream:
+                    raw=stream.read(8388609)
+                if len(raw)>8388608 or hashlib.sha256(raw).hexdigest()!=pinned[name]:
+                    raise ValueError("source changed")
+                rows=csv.reader(io.StringIO(raw.decode("utf-8-sig")),strict=True,
+                                delimiter="," if name.lower().endswith(".csv") else "\t")
+                header=next(rows)
+                keys=[header.index(source[k]) for k in ("key","quantity","rate","revision")]
+                if len(set(header))!=len(header) or len(set(keys))!=4: raise ValueError("ambiguous source")
+                ids=set()
+                for row in rows:
+                    if len(row)!=len(header): raise ValueError("ragged")
+                    key,q,rate,rev=[row[j] for j in keys]
+                    if key in ids or rev!=m["revision"] or [exact(q),exact(rate)]!=list(map(exact,items[key])):
+                        raise ValueError("unconfirmed revision, identity or source factors")
+                    ids.add(key)
+                if ids!=set(items): raise ValueError("source scope")
+                signature=hashlib.sha256((signature+pinned[name]).encode()).hexdigest()
             if "total_id" in m:
                 total = m["total_id"]
                 if not isinstance(total,str) or not total.strip() or total in expected:
@@ -55,6 +84,15 @@ def product_checks(path, paths, table, number):
             a,b,c = (h.index(m[k]) for k in ("key","value","units"))
             if len({a,b,c})!=3:
                 raise ValueError("columns")
+            names=factors or (["quantity","rate"] if {"quantity","rate"}<=set(h) else None)
+            if factors is not None and (not isinstance(factors,list) or len(factors)!=2):
+                raise ValueError("factor mapping")
+            cols=[h.index(k) for k in names] if names else []
+            if len(set([a,b,c]+cols))!=3+len(cols): raise ValueError("factor alias")
+            if ("quantity" in h or "rate" in h) and not cols:
+                raise ValueError("partial factors")
+            if source and not cols and m.get("amount_only") is not True:
+                raise ValueError("declare amount-only schema")
             seen = set()
             bad = []
             digest.update(json.dumps(h).encode())
@@ -64,7 +102,10 @@ def product_checks(path, paths, table, number):
                     raise ValueError("scope or units")
                 digest.update(json.dumps(row).encode())
                 seen.add(key)
-                if exact(row[b]) != expected[key]:
+                mismatch="revision" in h and row[h.index("revision")]!=m["revision"]
+                if key in items and cols:
+                    mismatch |= [exact(row[j]) for j in cols]!=list(map(exact,items[key]))
+                if mismatch or exact(row[b]) != expected[key]:
                     bad.append(key)
             if seen!=set(expected):
                 raise ValueError("missing rows")
@@ -75,7 +116,7 @@ def product_checks(path, paths, table, number):
                 passes.append(signature)
         except Exception:
             issues.append(f"[CHECK] Product table {i+1} unverified. Check declared path, source revision, units, unique IDs, complete rows and factors.")
-        ledger.append(dict(rule_hash=signature,binding_hash=digest.hexdigest(),result=verdict,
+        ledger.append(dict(basis="source_table" if isinstance(m,dict) and m.get("source_table") else "supplied_factors",rule_hash=signature,binding_hash=digest.hexdigest(),result=verdict,
                            source=str(m.get("source",""))[:120] if isinstance(m,dict) else "",
                            revision=str(m.get("revision",""))[:80] if isinstance(m,dict) else "",
                            next_action="recheck on change" if verdict=="PASS" else "reconcile original factors and scope"))

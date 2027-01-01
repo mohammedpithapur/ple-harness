@@ -3462,6 +3462,8 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
       return []
     council = os.getenv("PLE_COUNCIL")=="1"
     script = COUNCIL_RULES if council else RULECHECK
+    if council:
+      script="SOURCE_TABLES = "+repr(getattr(self,"source_tables",{}))+"\n"+script
     probes = 6 if self.left() > FINAL_SEC+90 else 0
     command = (f"python3 -I - {shlex.quote(WORK + '/rules.json')} {shlex.quote(json.dumps(self.paths))} {probes}"
                f" <<'PLE_RULES'\n{script}\nPLE_RULES")
@@ -3480,7 +3482,7 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
       await self.log("mutations: attempted=%d detected=%d unknown=%d products=%d selections=%d" %
                      (probes.get("attempted",0),probes.get("detected",0),probes.get("unknown",0),
                       report.get("products",0),report.get("selection",0)))
-      if probes.get("unknown",0) or report.get("status")=="invalid" or report.get("invalid",0):
+      if any(row.get("result")=="UNKNOWN" for row in self.audit_rows) or probes.get("unknown",0) or report.get("status")=="invalid" or report.get("invalid",0):
         # Inconclusive probes or a malformed checker cannot justify an automatic rollback.
         self.gate_readable = False
       if (report.get("status")=="no rule file" and not self.audit_rows and
@@ -3508,7 +3510,8 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
     # Queue is retained on the controller, so a forgotten scratch write cannot
     # silently suppress a solver tool call. Declarative scratch jobs can add bindings.
     queue = json.dumps(list(getattr(self,"engineering_job_store",{}).values()),allow_nan=False)
-    runner = "QUEUED_JOBS_JSON = "+repr(queue)+"\n"+ENGINEERING_JOB_RUNNER
+    obligations=feasibility.export_obligations(self.session.instruction)
+    runner = "OBLIGATIONS = "+repr(obligations)+"\nQUEUED_JOBS_JSON = "+repr(queue)+"\n"+ENGINEERING_JOB_RUNNER
     cmd = (f"timeout 25 python3 -I - {shlex.quote(WORK + '/engineering_jobs.json')} "
            f"{shlex.quote(json.dumps(self.paths))} {shlex.quote(json.dumps(expected))}"
            f" <<'PLE_ENGINEERING_JOBS'\n{runner}\nPLE_ENGINEERING_JOBS")
@@ -3523,6 +3526,9 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
     ledger = report.pop("ledger",[])
     report["failed_jobs"] = {row["job_hash"] for row in ledger
                              if row.get("result")=="FAIL" and "job_hash" in row}
+    await self.log("coverage: verified=%d missing_metrics=%d shortfalls=%d" %
+                   (len(report["verified"]),sum(len(e.get("uncovered",())) for e in ledger),
+                    sum(bool(e.get("shortfall")) for e in ledger)))
     self.audit_rows.extend(ledger)
     self.rule_passes = tuple(self.rule_passes) + tuple(report.pop("verified",[]))
     await self.log("engineering replay: " + " ".join(f"{k}={report[k]}" for k in
@@ -3556,6 +3562,24 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
 root, dest, seconds, paths = sys.argv[1:]
 excluded = {os.path.realpath(p) for p in json.loads(paths)}
 data = scan(root, 320, int(seconds), inventory=True, exclude=excluded)
+import hashlib
+remaining=8388608
+manifest_budget=16384
+for doc in data[1]:
+    name=doc["doc"]
+    path=os.path.join(root,name)
+    size=len(repr(path).encode())+72
+    try:
+        if (size>manifest_budget or doc.get("superseded") or not name.lower().endswith((".csv",".tsv"))
+                or os.path.realpath(path)!=path or os.path.getsize(path)>remaining):
+            continue
+        with open(path,"rb") as stream: raw=stream.read(remaining+1)
+    except OSError:
+        continue
+    if len(raw)<=remaining:
+        doc["source_digest"]=hashlib.sha256(raw).hexdigest()
+        remaining-=len(raw)
+        manifest_budget-=size
 with open(dest, "w", encoding="utf8") as output:
     json.dump(data, output, ensure_ascii=False)
 print("INVENTORY_OK")
@@ -3566,6 +3590,9 @@ print("INVENTORY_OK")
         out = await self.session.exec(command, budget + 10)
         if "INVENTORY_OK" in out.get("output",""):
           data = json.loads(await self.session.read_file(dest))
+          retired, disputed = auto_memory.revisions(data[1])
+          self.source_tables={os.path.join(root,d["doc"]):d["source_digest"] for d in data[1]
+                              if d.get("source_digest") and d["doc"] not in retired and d["doc"] not in disputed}
           available = True
       except Exception:
         await self.log("inventory: scan unavailable")
@@ -4562,10 +4589,11 @@ else:
       report = getattr(self,"execution_report",{}) or {}
       targets = sorted(before.blockers) + report.get("issues",[])
       targets += [i for i in issues if i.startswith("[CHECK] Required source review")]
+      targets.sort(key=feasibility.repair_priority)
       if not targets and not before.failures:
         return
       paths = list(dict.fromkeys(self.paths+self.member_files()+self.register_files()+
-                   [WORK+"/engineering_jobs.json", WORK+"/rules.json"]))
+                   [WORK+"/engineering_jobs.json", WORK+"/rules.json", WORK+"/products.json", WORK+"/selection.json"]))
       if self.left()<FINAL_SEC+390:
         return
       saved = await command([paths,WORK,None])
@@ -4912,7 +4940,7 @@ a requirement silently. Check every other constraint separately and recompute to
           if stagnant>=2:
             await self.log("review_stop: stagnant")
             break
-          problems.sort(key=lambda x: not x.startswith(("[HARD]","[MISSING]","[FORMAT]")))
+          problems.sort(key=feasibility.repair_priority)
       await self.log(f"thin gate {n + 1}: {len(problems)} defect(s): {problems[:6]}")
       more = self.more_evidence()
       if (not problems and not more) or self.left() < FINAL_SEC + 180:

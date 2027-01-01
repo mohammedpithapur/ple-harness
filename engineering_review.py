@@ -64,6 +64,8 @@ ports and intentionally open boundaries from the sources. Specify start_port and
 route as existing free IfcDistributionPort GUIDs (source then sink, outward axes, exact world coordinates
 on owner envelope faces). Omitted ends remain open. Verify attached_ports and boundary_ports against
 the required graph, then reopen the delivered file. Never drop required connections to get a pass.
+For independent source-to-sink chains supply spec["required_pairs"] as a list of [sourcePortGUID,sinkPortGUID]
+from the original requirements, separately from candidate routes. Recheck with ifc_route.verify_network(path,pairs).
 Check port section compatibility and branch/system assignments independently. Explicitly model tees,
 branches and unsupported interfaces when required. UNKNOWN preserves the previous file. For a requested standalone generator, use
 ifc_route.standalone() as the source prefix then append your own argument handling, input-derived spec,
@@ -75,6 +77,10 @@ box_clearance/GUID/GUID (lower bound only). Use declared deliverables and curren
 Use a list of objects like """ + """[{"source":"price schedule §2","revision":"C","file":"/output/bid.zip::lines.csv",
 "key":"id","value":"extension","units":"currency","unit":"USD","items":{"P1":["2","3.50"]},"total_id":"TOTAL"}].
 Use source-derived factors and a complete list of item IDs for a dedicated table. total_id is optional.
+For a dedicated CSV source register include "source_table":{"file":"absolute original input path",
+"key":"id","quantity":"qty","rate":"price","revision":"rev"} and "factors":["output qty column","output rate column"].
+Use "amount_only":true only when the required export has no factor columns. Input rows must all share the selected revision.
+Without an indexed source this verifies supplied factors only. Do not change the deliverable schema.
 Only use for exact products with a shared output unit and no intermediate rounding. Include revision in rules.json too.""")
     return "\n" + "\n".join(parts)
 
