@@ -88,9 +88,16 @@ if __name__=="__main__":
     if len(sys.argv)==2:
         local(Path(sys.argv[1]))
     elif len(sys.argv)==3:
+        try:
+            expected=float(sys.argv[2])
+        except ValueError:
+            expected=None
+        if expected is None or not 0 <= expected <= 1:
+            print('grader aggregates {"status":"no measured reward"}')
+            raise SystemExit(0)
         root=Path(sys.argv[1])
         files={p:decode(p.read_bytes()) for p in root.rglob("*.json")
                if wanted(p) and not p.is_symlink() and p.is_file() and p.stat().st_size<=LIMIT}
-        print("grader aggregates",json.dumps(summary(files,float(sys.argv[2])),sort_keys=True))
+        print("grader aggregates",json.dumps(summary(files,expected),sort_keys=True))
     else:
         raise SystemExit("Use python metrics.py path-to-key.pem")

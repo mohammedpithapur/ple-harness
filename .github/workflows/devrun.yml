@@ -1,7 +1,7 @@
-name: FEASIBILITY31 four-task pilot
+name: VALIDATION33 four-task comparison
 on:
   push:
-    branches: [experiment/launch-feasibility31]
+    branches: [experiment/launch-validation33]
 concurrency:
   group: ple-devrun-panel
   queue: max
@@ -17,15 +17,17 @@ jobs:
       slots: ${{ steps.pool.outputs.slots }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify completed VERIFIED30 panel
+      - name: Verify completed FEASIBILITY31 pilot
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          endpoint=repos/mohammedpithapur/ple-harness/actions/runs/52921375832
-          gh api "$endpoint" | jq -e '.id==52921375832 and .run_attempt==1 and .head_sha=="34608f6803ce911bc5d09fb7b2f1d46e753f4df8" and .head_branch=="experiment/launch-verified30" and .status=="completed" and (.conclusion=="success" or .conclusion=="failure")' >/dev/null
-          gh api "$endpoint/jobs?per_page=100" | jq -e '(.jobs|map(.name)|sort)==["Wave 1 (data-hall-mep-routing@VERIFIED30)","Wave 1 (engineers-estimate-check@VERIFIED30)","Wave 1 (eor-review-corrections@VERIFIED30)","Wave 1 (lv-cable-sizing@VERIFIED30)","Wave 2 (cooling-water-flush-plan@VERIFIED30)","Wave 2 (data-hall-mep-routing-offset@VERIFIED30)","Wave 2 (foundation-strategy@VERIFIED30)","Wave 2 (les-mesh-resolution@VERIFIED30)","plan"] and all(.jobs[]; .status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' >/dev/null
+          endpoint=repos/mohammedpithapur/ple-harness/actions/runs/52983895865
+          gh api "$endpoint" | jq -e '.id==52983895865 and .run_attempt==1 and .head_sha=="f47e65b65481582f69b9ad92d50b277490a556e8" and .head_branch=="experiment/launch-feasibility31" and .status=="completed" and (.conclusion=="success" or .conclusion=="failure")' >/dev/null
+          gh api "$endpoint/jobs?per_page=100" | jq -e '(.jobs|map(.name)|sort)==["Wave 1 (data-hall-mep-routing@FEASIBILITY31)","Wave 1 (engineers-estimate-check@FEASIBILITY31)","Wave 1 (eor-review-corrections@FEASIBILITY31)","Wave 1 (lv-cable-sizing@FEASIBILITY31)","plan"] and all(.jobs[]; .status=="completed" and (.conclusion=="success" or .conclusion=="failure"))' >/dev/null
           bash -n .github/devrun/run_task.sh
+          bash -n .github/devrun/archive33.sh
+          python3 .github/devrun/test_archive33.py
           python3 .github/devrun/test_key_queue.py
       - id: pool
         env:
@@ -53,13 +55,13 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - task: data-hall-mep-routing@FEASIBILITY31
+          - task: data-hall-mep-routing@VALIDATION33
             slot: 0
-          - task: engineers-estimate-check@FEASIBILITY31
+          - task: engineers-estimate-check@VALIDATION33
             slot: 1
-          - task: eor-review-corrections@FEASIBILITY31
+          - task: eor-review-corrections@VALIDATION33
             slot: 2
-          - task: lv-cable-sizing@FEASIBILITY31
+          - task: lv-cable-sizing@VALIDATION33
             slot: 3
     steps:
       - uses: actions/checkout@v4
