@@ -260,9 +260,9 @@ def distance(a,b):
 
 
 def verify_network(path,pairs):
-    """Follow actual directed connections through two-port fittings or segments.
+    """Follow actual directed connections through single-inlet fittings or segments.
 
-    Pairs are independently required equipment GUIDs. Branches and ambiguous
+    Pairs are independently required equipment GUIDs. Mixed-inlet branches and ambiguous
     flow are unsupported. No assumptions about unrelated building systems.
     """
     m=ifc.open(str(path))
@@ -271,32 +271,49 @@ def verify_network(path,pairs):
     for p in m.by_type("IfcDistributionPort"):
         require(p.GlobalId not in ports,"duplicate port identity")
         ports[p.GlobalId]=p
-    seen=set()
     def owner(p):
         items=[rel.RelatingObject for rel in p.Nests]+[rel.RelatedElement for rel in p.ContainedIn]
         require(len(items)==1 and items[0].is_a("IfcDistributionElement"),"ambiguous port owner")
         return items[0]
+
+    mm=scale(m)
+    required=set()
     for pair in pairs:
         require(isinstance(pair,(list,tuple)) and len(pair)==2 and
                 all(isinstance(x,str) and x in ports for x in pair),"missing endpoint")
+        require(tuple(pair) not in required,"duplicate pair")
+        required.add(tuple(pair))
         start,end=map(ports.get,pair)
         require(owner(start)!=owner(end),"self connection")
-        p=start
-        while True:
-            require(p not in seen and p.FlowDirection in ("SOURCE","SOURCEANDSINK")
+        # Follow only single-inlet fittings. Never infer internal crossings in equipment.
+        stack=[start]
+        visited=set()
+        reached=False
+        while stack:
+            p=stack.pop()
+            require(p not in visited and p.FlowDirection in ("SOURCE","SOURCEANDSINK")
                     and len(p.ConnectedTo)==1 and not p.ConnectedFrom,"broken or shared source")
-            seen.add(p)
-            q=p.ConnectedTo[0].RelatedPort
-            require(q not in seen and q.is_a("IfcDistributionPort") and q.FlowDirection in ("SINK","SOURCEANDSINK")
+            visited.add(p)
+            link=p.ConnectedTo[0]
+            q=link.RelatedPort
+            require(q and q.is_a("IfcDistributionPort") and q.FlowDirection in ("SINK","SOURCEANDSINK")
                     and len(q.ConnectedFrom)==1 and not q.ConnectedTo,"broken or shared sink")
-            seen.add(q)
-            if q==end: break
             element=owner(q)
-            require(element.is_a("IfcFlowSegment") or element.is_a("IfcFlowFitting"),"unexpected equipment")
+            require(owner(p)!=element and not link.RealizingElement,"unsupported joint")
+            require(np.linalg.norm(pose(p,mm)[0]-pose(q,mm)[0])<=2.0,"joint separation exceeds 2 mm")
+            if q==end:
+                reached=True
+                continue
+            if not (element.is_a("IfcFlowSegment") or element.is_a("IfcFlowFitting")):
+                continue
             ps=[x for rel in element.IsNestedBy for x in rel.RelatedObjects if x.is_a("IfcDistributionPort")]
-            require(len(ps)==2 and q in ps,"unknown branch or orphan")
-            p=ps[1] if q==ps[0] else ps[0]
-            require(owner(p)==element and p.FlowDirection=="SOURCE" and q.FlowDirection=="SINK","ambiguous direction")
+            require(q in ps and q.FlowDirection=="SINK" and 2<=len(ps)<=16 and
+                    (len(ps)==2 or element.is_a("IfcFlowFitting")),"unknown branch or orphan")
+            for other in ps:
+                if other==q: continue
+                require(owner(other)==element and other.FlowDirection=="SOURCE","ambiguous direction")
+                stack.append(other)
+        require(reached,"required sink unreachable")
     return len(pairs)
 
 

@@ -14,7 +14,7 @@ class Assessment:
 
     @classmethod
     def collect(cls, graph, issues, readable, verified=()):
-        states = verdicts(graph)
+        states = verdicts(graph) if graph is not None else {}
         return cls(frozenset(k for k,v in states.items() if v == "PASS") | frozenset(verified),
                    frozenset(k for k,v in states.items() if v == "FAIL"),
                    frozenset(p for p in issues if p.startswith(("[HARD]", "[MISSING]", "[FORMAT]"))),

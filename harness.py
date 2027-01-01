@@ -2218,7 +2218,13 @@ def port_review(model, owners, segments, raw=None):
             if dist > TOL_M * 1000:
                 witnesses.setdefault("port outside owner mesh bounds", key)
     free = sorted(owned - connected)
-    lines = [f"IFCSTATS segments={len(segments)} ports={len(owned)} open={len(free)} gaps={len(gaps)} unmeasured={unmeasured}"]
+    import hashlib
+    scope = sorted((owners[k],model.by_id(k).GlobalId) for k in owned)
+    identity = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+    joints = sorted((r.RelatingPort.GlobalId,r.RelatedPort.GlobalId)
+                    for r in model.by_type("IfcRelConnectsPorts") if r.RelatingPort and r.RelatedPort)
+    wiring = hashlib.sha256(json.dumps(joints).encode()).hexdigest()
+    lines = [f"IFCSTATS scope={identity} wiring={wiring} segments={len(segments)} ports={len(owned)} open={len(free)} gaps={len(gaps)} unmeasured={unmeasured}"]
     if gaps:
         distance, x, y = max(gaps)
         lines.append(f"IFCPORT {len(gaps)} declared joints have port centres >2 mm apart; "
@@ -2415,11 +2421,53 @@ def route_stats(out: str) -> str:
              sum(int(n) for n in re.findall(r"^IFCPORT .*?joint_warnings=(\d+):",out,re.M))))
 
 
+def mandatory_ports(brief):
+  """Only blanket segment-port directives. General routing can have spare outlets."""
+  text = " ".join(brief.casefold().split())
+  if re.search(r"\b(?:except|unless|optional|spare|exclude|excluding|unused|if|not|may)\b", text):
+    return False
+  return bool(re.search(r"(?:^|[.!?;:] )(?:connect (?:all|every) (?:flow )?segment ports?|"
+                        r"(?:all|every) (?:flow )?segment ports? (?:must|shall) be connected)[.!?;]?(?:$| )",text)
+              and not re.search(r"\b(?:only|where|when|within|for|selected|outside)\b",text))
+
+
+def route_snapshot(out):
+  """Keep comparisons scoped to the same owned port set and exported files."""
+  rows = {}
+  for name,identity,wiring,segments,ports,opened,gaps,unknown in re.findall(
+      r"^IFCSTATS (.+?): scope=([0-9a-f]{64}) wiring=([0-9a-f]{64}) segments=(\d+) ports=(\d+) open=(\d+) gaps=(\d+) unmeasured=(\d+)$",out,re.M):
+    if name in rows:
+      return None
+    rows[name]=(identity,int(segments),int(ports),int(opened),int(gaps),int(unknown),wiring)
+  if not rows or len(rows)!=len(re.findall(r"^IFCSTATS ",out,re.M)) or re.search(r"^CLASHNOTE",out,re.M):
+    return None
+  unsafe=bool(re.search(r"^(?:IFCSCALE|IFCCLASH|IFCNET |IFCPORT .*?joint_warnings=)",out,re.M))
+  return {k:v+(unsafe,) for k,v in rows.items()}
+
+
+def route_preserved(old,new):
+  if not old:
+    return True
+  if old.keys()!=new.keys():
+    return False
+  for path,rows in old.items():
+    current=new[path]
+    if not rows or not current or rows.keys()!=current.keys():
+      return False
+    for file,prior in rows.items():
+      now=current[file]
+      if prior[:3]!=now[:3] or now[4] or now[5] or now[7] or now[3]>prior[3]:
+        return False
+  return True
+
+
 def route_defects(out: str, brief: str = "") -> list[str]:
   """A proximity screen cannot prove the contract requires one network or an indoor-only run."""
   checks = [f"[CHECK] IFC geometry check incomplete: {note[:240]}. Verify the exported model directly."
             for note in re.findall(r"^CLASHNOTE (.+)", out, re.M)[:2]]
   if flag("PLE_IFCNET"):
+    if mandatory_ports(brief) and re.search(r"^IFCSTATS .*?open=[1-9]\d* ",out,re.M):
+      checks.append("[HARD] All segment ports must be connected. Restore missing links to the intended terminals and verify joint geometry.")
     if os.getenv("PLE_IFC_ROUTE")=="1" and re.search(r"\b(?:routing|routes?|routed|connectivity)\b",brief,re.I):
       if re.search(r"^IFCSTATS .*?segments=[1-9]\d* ports=0\b",out,re.M):
         checks.append("[CHECK] No segment-owned ports detected. Zero measured gaps does not establish connectivity. Verify required endpoint placements and port links in the reopened IFC.")
@@ -3511,7 +3559,7 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
     # silently suppress a solver tool call. Declarative scratch jobs can add bindings.
     queue = json.dumps(list(getattr(self,"engineering_job_store",{}).values()),allow_nan=False)
     obligations=feasibility.export_obligations(self.session.instruction)
-    runner = "OBLIGATIONS = "+repr(obligations)+"\nQUEUED_JOBS_JSON = "+repr(queue)+"\n"+ENGINEERING_JOB_RUNNER
+    runner = "SOURCE_TABLES = "+repr(getattr(self,"source_tables",{}))+"\nOBLIGATIONS = "+repr(obligations)+"\nQUEUED_JOBS_JSON = "+repr(queue)+"\n"+ENGINEERING_JOB_RUNNER
     cmd = (f"timeout 25 python3 -I - {shlex.quote(WORK + '/engineering_jobs.json')} "
            f"{shlex.quote(json.dumps(self.paths))} {shlex.quote(json.dumps(expected))}"
            f" <<'PLE_ENGINEERING_JOBS'\n{runner}\nPLE_ENGINEERING_JOBS")
@@ -3526,9 +3574,14 @@ Run verify_engineering. Check exclusions and missing cases manually. Never add u
     ledger = report.pop("ledger",[])
     report["failed_jobs"] = {row["job_hash"] for row in ledger
                              if row.get("result")=="FAIL" and "job_hash" in row}
+    await self.log("basis: "+" ".join(f"{state}={sum(e.get('input_check')==state for e in ledger)}"
+                                     for state in ("MATCH","MISMATCH","UNKNOWN","UNBOUND")))
     await self.log("coverage: verified=%d missing_metrics=%d shortfalls=%d" %
                    (len(report["verified"]),sum(len(e.get("uncovered",())) for e in ledger),
                     sum(bool(e.get("shortfall")) for e in ledger)))
+    await self.log("replay_detail: "+" ".join(
+        f"{label}={sum(row.get('inconclusive_stage','').startswith(prefix) for row in ledger)}"
+        for label,prefix in (("model","model inputs"),("source","original"),("mapping","missing or ambiguous"),("selector","export file"))))
     self.audit_rows.extend(ledger)
     self.rule_passes = tuple(self.rule_passes) + tuple(report.pop("verified",[]))
     await self.log("engineering replay: " + " ".join(f"{k}={report[k]}" for k in
@@ -3721,6 +3774,7 @@ print("INVENTORY_OK")
 
   async def gate(self) -> list[str]:
     """Deterministic pre-finish check of the deliverables (see GATE)."""
+    self.route_measurements = {}
     self.audit_rows = []
     self.trace_ledger = []
     self.execution_report = {}
@@ -3922,6 +3976,13 @@ print("INVENTORY_OK")
     """[HARD] when the task asks for a clash-free model, else [CHECK]."""
     return "[HARD]" if re.search(r"clash|collid|collision|interfer", self.session.instruction or "", re.I) else "[CHECK]"
 
+  def record_routes(self,path,scan):
+    if not flag("PLE_IFCNET") or not re.search(r"^IFCSTATS .*?ports=[1-9]",scan,re.M):
+      return
+    if not hasattr(self,"route_measurements"):
+      self.route_measurements={}
+    self.route_measurements[path]=route_snapshot(scan)
+
   async def ifc_clashes(self) -> list[str]:
     """PLE_CLASH: clash-check IFC files delivered as files (script outputs are checked in dry_runs)."""
     ifcs = [p for p in self.paths if p.lower().endswith(".ifc")]
@@ -3936,6 +3997,7 @@ print("INVENTORY_OK")
       out = (await self.session.exec(command, CLASH_SEC + 60)).get("output") or ""
     except Exception:  # pylint: disable=broad-except
       return ["[CHECK] IFC geometry scan unavailable; reopen the export and verify clearance and topology."]
+    self.record_routes("direct",out)
     await self.log(route_stats(out))
     return ([f"[HARD] wrong scale in {bad[:500]}" for bad in re.findall(r"IFCSCALE (.+)", out)]
             + [f"{self.clash_tag()} {bad[:900]}. Move the new elements (route around, change elevation) rather than"
@@ -3994,6 +4056,7 @@ print("INVENTORY_OK")
       if not sep:
         run_log, scan = out, out
       if "IFCFILE" in scan.splitlines():
+        self.record_routes(path,scan)
         await self.log(route_stats(scan))
       elif sep and "EXIT=0" in run_log.splitlines() and re.search(r"\.ifc\b", cmd, re.I):
         problems.append(f"[CHECK] {path} exited successfully but no nonempty IFC appeared in the fresh run "
@@ -4587,8 +4650,21 @@ else:
       issues = await asyncio.wait_for(self.gate(), 135)
       before = self.assess(issues)
       report = getattr(self,"execution_report",{}) or {}
+      measured=copy.deepcopy(getattr(self,"route_measurements",{}))
       targets = sorted(before.blockers) + report.get("issues",[])
-      targets += [i for i in issues if i.startswith("[CHECK] Required source review")]
+      targets += [i for i in issues if i.startswith(("[CHECK] Required source review","[CHECK] Product table"))]
+      # The general review prompt is emitted once. Retain specific unresolved
+      # requirement IDs for the final pass without treating an opinion as proof.
+      pending=[r["id"] for r in getattr(self,"trace_ledger",()) if "id" in r
+               and r.get("result") in ("UNKNOWN","STALE") and r.get("source")]
+      if pending:
+        targets.append("[CHECK] Required source review for "+json.dumps(pending[:6])[:360]+
+                       ". Resolve governing revisions, bind each check to the issued output and rerun it. Leave unsupported conclusions unknown.")
+      # Only a measured gap on unchanged joints can establish geometric gain
+      # without an independent rule. Open ports alone may be intentional.
+      gap_target=any(row[4] for rows in measured.values() if rows for row in rows.values())
+      if measured and (targets or before.failures or gap_target) and re.search(r"\b(?:rout(?:e|es|ing)|connect|connectivity)\b",self.session.instruction or "",re.I):
+        targets.extend(i for i in issues if i.startswith("[CHECK] Verify endpoint geometry"))
       targets.sort(key=feasibility.repair_priority)
       if not targets and not before.failures:
         return
@@ -4600,7 +4676,7 @@ else:
       folder, hashes = json.loads(next(x[6:] for x in saved if x.startswith("SAVED ")))
       if not all(hashes[:len(self.paths)]):
         return
-      previous = copy.deepcopy(vars(self.memory))
+      previous = copy.deepcopy(vars(self.memory)) if self.memory is not None else None
       jobs = copy.deepcopy(getattr(self,"engineering_job_store",{}))
       summary = self.summary
     except Exception as exc:
@@ -4618,9 +4694,22 @@ else:
              json.dumps((targets or issues)[:8])[:3600])
       answer = await asyncio.wait_for(self.resume_in_context("work-final-repair",0,msg,
                                         time.monotonic()+limit,raw=True),limit+5)
+      self.route_measurements={}
       after = self.assess(await asyncio.wait_for(self.gate(),140))
       # Dropping a bad job, changing its inputs or relaxing tolerances is not a fix.
-      if strict_gain(before, after) and report.get("failed_jobs",set()) <= after.passes:
+      preserved=route_preserved(measured,getattr(self,"route_measurements",{}))
+      if measured:
+        await self.log(f"route_replay: preserved={int(preserved)} strict_gain={int(strict_gain(before,after))}")
+      gain=strict_gain(before,after)
+      if preserved and gap_target and not gain:
+        current=self.route_measurements
+        gain=(before.readable and after.readable and before.passes<=after.passes
+              and before.blockers==after.blockers and before.failures==after.failures
+              and all(row[6]==current[path][file][6] for path,rows in measured.items()
+                      for file,row in rows.items()))
+        if gain:
+          await self.log("route_replay: cleared measured gaps on unchanged links")
+      if preserved and gain and report.get("failed_jobs",set()) <= after.passes:
         accepted = True
         self.summary = answer or summary
         await self.log("final_repair: verified")
@@ -4630,8 +4719,9 @@ else:
       if not accepted:
         if "RESTORED" not in await command([paths,folder,hashes]):
           raise RuntimeError("final repair could not restore verified files")
-        vars(self.memory).clear()
-        vars(self.memory).update(previous)
+        if previous is not None:
+          vars(self.memory).clear()
+          vars(self.memory).update(previous)
         if hasattr(self,"engineering_job_store"):
           self.engineering_job_store.clear()
           self.engineering_job_store.update(jobs)

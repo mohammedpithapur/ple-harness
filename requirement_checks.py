@@ -236,7 +236,10 @@ def review_gaps(graph):
         if not ids: return "-"
         start=graph.review_round*limit % len(ids)
         return ", ".join((ids[start:]+ids[:start])[:limit])
-    todo=pick(sorted(missing,key=rank),5)
+    # Disputed candidates have their own queue. Use scarce mapping slots on
+    # requirements that can actually be compiled now.
+    ready=[k for k in missing if source_ready(graph,k)]
+    todo=pick(sorted(ready,key=rank),5)
     unresolved=pick(sorted(uncertain),2)
     conflicts=pick(sorted(graph.conflicts),2)
     graph.review_round+=1

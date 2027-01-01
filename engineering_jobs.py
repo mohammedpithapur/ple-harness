@@ -60,7 +60,7 @@ def digest(obj):
 
 
 def execute(job,deadline=None):
-    fields(job,["id","domain","source","revision","model"],["sweep","bindings"])
+    fields(job,["id","domain","source","revision","model"],["sweep","bindings","input_table"])
     for key in ("id","source","revision"):
         if not isinstance(job[key],str) or not 1<=len(job[key].strip())<=250:
             raise ValueError("missing job identity or source revision")
@@ -372,7 +372,41 @@ def auto_bindings(job, result, paths, deadline, snapshot=None):
     return matches
 
 
-def audit_jobs(jobs,paths,expected,deadline,obligations=None):
+def check_basis(job,snapshot,tables):
+    """Compare flat numerical model fields to original, revision-bound SI columns."""
+    path=job.get("input_table",job["source"])
+    if "input_table" not in job and path not in tables:
+        return "UNBOUND"
+    if path not in tables or os.path.realpath(path)!=path or not path.lower().endswith((".csv",".tsv")):
+        raise ValueError("untrusted input")
+    ext,data=snapshot.read(path,tables)
+    if hashlib.sha256(data).hexdigest()!=tables[path]:
+        raise ValueError("source changed")
+    rows=snapshot.rows(path,ext,data)
+    header=next(rows)
+    model=job["model"]
+    if (not model or set(model)&{"id","revision","domain"} or len(set(header))!=len(header)
+            or not set(model).union({"id","revision"})<=set(header)):
+        raise ValueError("source schema")
+    matches=[]
+    for values in rows:
+        if len(values)!=len(header): raise ValueError("ragged input")
+        row=dict(zip(header,values))
+        if row["id"]==job["id"] and row["revision"]==job["revision"]:
+            matches.append(row)
+            if len(matches)>1: raise ValueError("duplicate basis")
+    if len(matches)!=1 or matches[0].get("domain",job["domain"])!=job["domain"]:
+        raise ValueError("unresolved basis")
+    for key,value in model.items():
+        if type(value) not in (int,float): raise ValueError("non-numeric model")
+        actual=float(matches[0][key])
+        if not math.isfinite(actual): raise ValueError("nonfinite basis")
+        if not math.isclose(actual,value,rel_tol=1e-12,abs_tol=0):
+            return "MISMATCH"
+    return "MATCH"
+
+
+def audit_jobs(jobs,paths,expected,deadline,obligations=None,source_tables=None):
     snapshot=AuditSnapshot()
     obligations=obligations or {}
     report=dict(auto_mapped=0,executed=0,converged=0,replayed=0,failed=0,unknown=0,issues=[],ledger=[],verified=[])
@@ -403,6 +437,14 @@ def audit_jobs(jobs,paths,expected,deadline,obligations=None):
             if shortfall(result):
                 entry["shortfall"]=True
                 report["issues"].append(f"[CHECK] Solver job {i+1} has a negative margin or clearance warning. Review governing cases even if the export matches. Distinguish an as-found defect from a proposed design.")
+            stage="original source table, ID, revision and exact model columns"
+            entry["input_check"]="UNKNOWN"
+            if job.get("input_table",job["source"]) in paths and "input_table" in job:
+                raise ValueError("source is an output")
+            entry["input_check"]=check_basis(job,snapshot,source_tables or {})
+            if entry["input_check"]=="MISMATCH":
+                stage="original values differ from solver inputs, reconcile before replay"
+                raise ValueError("basis mismatch")
             bindings=job.get("bindings",[])
             if bindings==[]:
                 stage="missing or ambiguous mapping; specify exact case ID, revision, metric location and unit"
@@ -410,6 +452,25 @@ def audit_jobs(jobs,paths,expected,deadline,obligations=None):
                 if bindings:
                     report["auto_mapped"]+=1
                     entry["inferred"]=True
+            elif isinstance(bindings,list) and domain=="electrical" and obligations.get(domain):
+                # Supplement a partial canonical selection only in its original file.
+                # Never replace an explicit selector, tolerance, identity or unit.
+                provided={b["result"] for b in bindings}
+                missing=set(obligations[domain])-provided
+                if missing and len({b["file"] for b in bindings})==1:
+                    file=bindings[0]["file"]
+                    if file in paths and file.lower().endswith((".json",".csv",".tsv")):
+                        try:
+                            inferred=auto_bindings(job,result,[file],deadline,snapshot)
+                        except (ValueError,KeyError,TypeError,IndexError,StopIteration):
+                            inferred=[]
+                        extra=[b for b in inferred if b["result"] in missing]
+                        if extra and all(any(b["result"]==a["result"] and
+                                all(b.get(k)==a.get(k) for k in ("file","item","key","column","where"))
+                                for a in inferred) for b in bindings):
+                            bindings=bindings+extra
+                            report["auto_mapped"]+=1
+                            entry["supplemented"]=True
             if not isinstance(bindings,list) or not 1<=len(bindings)<=32: raise ValueError("no bounded export bindings")
             stage="export file, selector, unit and tolerance"
             seen=set(); fingerprints=[]; errors=[]; scenario_bound=set()
@@ -464,6 +525,7 @@ def audit_jobs(jobs,paths,expected,deadline,obligations=None):
                 report["verified"].append(entry["job_hash"])
         except (ValueError,KeyError,TypeError,AttributeError,csv.Error,RuntimeError,ArithmeticError,IndexError,OSError,zipfile.BadZipFile,StopIteration,RecursionError,ImportError,EOFError) as exc:
             report["unknown"]+=1
+            entry["inconclusive_stage"]=stage
             # No task data or exception contents in log-facing diagnostics.
             report["issues"].append(f"[CHECK] Solver job {i+1} unverified: check {stage}.")
         if entry["result"]!="PASS" and isinstance(job,dict) and isinstance(job.get("domain"),str):
@@ -517,9 +579,14 @@ for job in jobs or []:
     seen.add(job["id"])
     # Scratch may complete a binding of an identical job (never replace earlier
     # evidence by invalid data without surfacing the changed job in current replay).
+    prior=merged.get(job["id"],{})
+    if "input_table" in prior and prior["input_table"]!=job.get("input_table"):
+        invalid_ids.add(job["id"])
+        duplicate=True
+        continue
     merged[job["id"]]=job
 for key in invalid_ids: merged.pop(key,None)
-result=audit_jobs(list(merged.values())[:MAX_JOBS],loads(sys.argv[2]),loads(sys.argv[3]),time.monotonic()+12,globals().get("OBLIGATIONS"))
+result=audit_jobs(list(merged.values())[:MAX_JOBS],loads(sys.argv[2]),loads(sys.argv[3]),time.monotonic()+12,globals().get("OBLIGATIONS"),globals().get("SOURCE_TABLES"))
 if duplicate or len(merged)>MAX_JOBS:
     result["unknown"]+=1
     result["issues"].append("[CHECK] Duplicate, malformed or excessive solver jobs; review execution scope.")
@@ -558,6 +625,7 @@ Job schema: {{"id":"caseA","domain":"structural|hydraulic|cfd|les_mesh","source"
 "revision":"actual revision or unversioned","model":{{...}},"bindings":[{{"file":"exact declared CSV",
 "result":"/nodes/N2/uy_m","key":"id","item":"N2","column":"displacement","unit_column":"unit",
 "unit":"m","atol":0.000001,"rtol":0.001}}]}}.
+For flat numeric models, add input_table with the absolute original CSV/TSV path when it has id, revision and exact model field names including units. Never create a substitute source.
 For JSON or XLSX bindings replace key,item,column,unit_column with where and unit_where
 (JSON pointers or static Sheet!A1 cells with a separate unit cell). For ZIPs use archive.zip::path/member.csv.
 Use exact SI units, output precision tolerances and distinct selectors. When compatible with the

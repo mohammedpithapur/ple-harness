@@ -135,15 +135,23 @@ class Inventory(Graph):
     def bind_literals(self, paths):
         """Only unqualified, explicit quoted text on a unique declared destination."""
         records = []
+        from requirement_checks import source_ready
         for k in sorted(self.candidates):
+            if not source_ready(self,k):
+                continue
             n = self.nodes[k]
             match = re.fullmatch(
                 r'(?:[-*] )?`?([\w./-]+\.(?:txt|md))`? (?:shall|must) (not )?'
                 r'(?:contain|include) (?:the (?:exact )?(?:text|phrase) )?"([^"\n]{1,200})"\.?',
                 n["text"], re.I)
-            if not match:
-                continue
-            name, negative, target = match.groups()
+            if match:
+                name, negative, target = match.groups()
+            else:
+                reverse = re.fullmatch(
+                    r'(?:[-*] )?(?:the (?:exact )?(?:text|phrase) )?"([^"\n]{1,200})" '
+                    r'(?:shall|must) (not )?be (?:included|present) in `?([\w./-]+\.(?:md|txt))`?\.?',n["text"],re.I)
+                if not reverse: continue
+                target, negative, name = reverse.groups()
             matches = [p for p in paths if p == name or ("/" not in name and PurePosixPath(p).name == name)]
             if len(matches)!=1 or len(matches[0])>300 or target.strip()!=target:
                 continue
@@ -151,6 +159,12 @@ class Inventory(Graph):
                                 source=n["source"], depends=[k],
                                 check=dict(file=matches[0], op="excludes" if negative else "contains",
                                            target=target)))
+        # Opposite directives for the same phrase require a revision decision.
+        claims=defaultdict(set)
+        for record in records:
+            c=record["check"]
+            claims[c["file"],c["target"]].add(c["op"])
+        records=[r for r in records if len(claims[r["check"]["file"],r["check"]["target"]])==1]
         for i in range(0,len(records),24):
             super().put(records[i:i+24])
 

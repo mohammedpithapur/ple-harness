@@ -32,17 +32,36 @@ def required(brief, offered, choose):
 
 
 def export_obligations(brief):
-    """Conservative brief-level checks for explicit electrical deliverables."""
+    """Identify explicitly requested quantities. Never assume an alternative or conditional."""
     required=set()
-    for clause in re.split(r"[.;!?\n]|\bbut\b",brief.casefold().replace("-"," ")):
-        if re.search(r"\b(?:unless|except|optional|if|not|without|exclude|no|excluding)\b",clause):
+    request=r"\b(?:show|report|list|include|provide|export|tabulate|submit|record|state|give|supply|enter|write|populate|deliver|output|columns|headers)\b"
+    negative=r"\b(?:do not|must not|shall not|don't|never|omit|exclude|excluding|except|without|leave out|instead of|neither|not|no)\b"
+    for sentence in re.split(r"[.;!?\n]",re.sub(r"[-_\s]+"," ",brief.casefold())):
+        if re.search(r"\b(?:if|unless|either|or|optional for|where applicable|when|may|might)\b",sentence):
             continue
-        if not re.search(r"\b(?:show|report|list|include|provide|export|tabulate|submit|record|state|give)\b",clause):
+        if re.search(r"\b(?:are not required|are optional|need not be|for reference only)\b",sentence):
             continue
-        if re.search(r"\b(?:ampacity|available current|derated capacity)\b",clause):
-            required.add("/available_A")
-        if re.search(r"\bvoltage drop\b",clause) and not re.search(r"%|percent|margin|limit",clause):
-            required.add("/drop_V")
+        active=False
+        for part in re.split(r"\b(?:and|but|then)\b|,",sentence):
+            part=re.sub(r"\bno rounding\b","",part)
+            directive=re.search(request,part)
+            stop=re.search(negative,part)
+            if stop and (not directive or stop.start()<directive.start()):
+                active=False
+                continue
+            if directive:
+                active=True
+            if stop:
+                part=part[:stop.start()]
+            if active or re.search(r"\b(?:required|mandatory|must be (?:shown|reported|listed|included))\b",part):
+                if not re.search(r"\b(?:optional|reference|blank|margin|limit|example|typical|maximum|minimum)\b",part):
+                    if re.search(r"\b(?:ampacity|available current|derated capacity|allowable current|current carrying capacity|permissible continuous current)\b",part):
+                        required.add("/available_A")
+                    if (re.search(r"\b(?:voltage drop|drop in voltage|voltage loss|volt drop|delta v)\b",part)
+                            and not re.search(r"%|percent|\b(?:mv|kv|millivolts?|kilovolts?)\b",part)):
+                        required.add("/drop_V")
+            if stop:
+                active=False
     return {"electrical":sorted(required)} if required else {}
 
 
