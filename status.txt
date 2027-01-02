@@ -1,0 +1,6 @@
+2027-01-02T07:01:59Z start disk before: / 85G
+2027-01-02T07:06:05Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-02T07:06:07Z harbor ok
+2027-01-02T07:06:08Z kit ok
+2027-01-02T07:06:09Z entry frozen source=91c333142cd2478965fde6e48c0ab7684c0c5581
+2027-01-02T07:06:09Z exclusive slot=1 slots=4 queue_gap_min=2s adaptive=yes
