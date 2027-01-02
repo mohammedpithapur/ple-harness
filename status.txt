@@ -1,0 +1,116 @@
+2027-01-02T03:00:12Z start disk before: / 85G
+2027-01-02T03:02:05Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-02T03:02:07Z harbor ok
+2027-01-02T03:02:08Z kit ok
+2027-01-02T03:02:08Z entry frozen source=91c333142cd2478965fde6e48c0ab7684c0c5581
+2027-01-02T03:02:08Z exclusive slot=1 slots=4 queue_gap_min=2s adaptive=yes
+2027-01-02T03:02:11Z budget solver_s=16200 eval_s=20581 setup_s=119
+2027-01-02T03:47:11Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=72 upstream_429=16 ok=56 io_errors=0 wait_s=4255.9 pace_s=1508.2 service_s=961.9
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-02T04:32:12Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=128 upstream_429=29 ok=94 io_errors=5 wait_s=7964.2 pace_s=2763.3 service_s=2332.1
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-02T05:17:14Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=205 upstream_429=41 ok=159 io_errors=5 wait_s=7964.2 pace_s=4010.8 service_s=3426.4
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-02T06:02:15Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=276 upstream_429=53 ok=218 io_errors=5 wait_s=7964.2 pace_s=5093.3 service_s=4619.5
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-02T06:47:16Z alive min=225 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=357 upstream_429=72 ok=277 io_errors=8 wait_s=7987.7 pace_s=6414.6 service_s=5424.1
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-02T07:01:45Z queue calls=383 upstream_429=82 ok=293 io_errors=8 wait_s=7987.7 pace_s=6689.5 cooldown_s=842.3
+queue_role=model calls=382 upstream_429=82 ok=292 io_errors=8 wait_s=7987.7 pace_s=6688.8 service_s=5649.5
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.7 service_s=0.4
+2027-01-02T07:01:45Z evaluation source=manifest reason=ok
+      4 audit_result: status=findings
+      4 audit_result: status=malformed
+      4 audit_retry: result=findings
+     42 basis: MATCH=0 MISMATCH=0 UNKNOWN=0 UNBOUND=0
+     42 coverage: verified=0 missing_metrics=0 shortfalls=0
+     42 execution: mapped=0 unexecuted=0
+      2 final_repair: restored
+      2 ifc_preflight: status=ready
+     42 replay_detail: model=0 source=0 mapping=0 selector=0
+      2 review_stop: stagnant
+     42 scope: required=0 supporting=2
+      2 source_review: unresolved=136 conflicts=96
+registrar: 55 row
+draft: reminder at 35 %, missing 1
+work: done
+early gate: 0 urgent of 7
+look 1: start, tables, 25 min
+work-look+1: done
+look 2: start, tables, 25 min
+work-look+2: done
+look 3: start, tables, 25 min
+work-look+3: done
+citations: 0 file
+thin gate 1: 6 defect
+thin gate 2: 4 defect
+2027-01-02T07:01:45Z memory cuts=2 rewrites=0
+semantic: excerpts=32 proposed=8
+semantic: excerpts=32 proposed=8
+inventory: candidates=138 linked=5 bound=5 passing=2 conflicts=96
+inventory: candidates=138 linked=5 bound=5 passing=2 conflicts=96
+memory: nodes=340 queries=19 checked=5 pending=3
+memory: nodes=340 queries=19 checked=5 pending=3
+repair: attempts=6 sent=18 compared=2 unknown=3 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=2 unknown=3 fixed=0 regressed=0 preview=3
+2027-01-02T07:01:45Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "register_precision": 0.9836065573770492, "register_recall_hard": 0.48148148148148145, "valid": 1}
+specialists: mode=geometry offered=structural,bim
+      1 specialist: domain=bim result=computed
+retrieval: auto=26 records=28 manual=19
+retrieval: auto=31 records=32 manual=19
+retrieval: auto=31 records=32 manual=19
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=bim outcome=review
+unresolved: category=format count=3
+unresolved: category=format count=3
+comparison: review
+comparison: review
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=bim outcome=review
+unresolved: category=format count=3
+unresolved: category=format count=3
+comparison: review
+comparison: review
+unresolved: category=format count=3
+unresolved: category=format count=3
+unresolved: category=format count=3
+unresolved: category=format count=3
+crosscheck: domain=structural outcome=outside_scope
+crosscheck: domain=bim outcome=review
+unresolved: category=format count=3
+unresolved: category=format count=3
+unresolved: category=format count=3
+unresolved: category=format count=3
+unresolved: category=format count=3
+unresolved: category=format count=3
+      2 budget: total=16200 review=4050 gate=2430
+      2 budget: used=14068 left=2131
+      2 engineering final: open_findings=0
+     42 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=0
+      2 independent: role=coverage parsed=1 new=1
+      2 independent: role=delivery parsed=0 new=0
+      2 independent: role=geometry parsed=1 new=5
+      2 independent: role=sources parsed=0 new=0
+2027-01-02T07:01:45Z run rc=0 min=239 reward=0.135714 429s=81 disk-left=120G
+2027-01-02T07:01:46Z kit_export=usable tree=14e5aacb748af32e8872d378fd2bc26f826278807fa2ca9c3e768596acd9d750
+2027-01-02T07:01:46Z artifact_sha256=06fc967317c1cfd2af809ef36c42a67afb4853410eb4be055be0ec2d8b8aa322
+2027-01-02T07:01:46Z termination stage=complete exit=0
+2027-01-02T07:01:46Z encrypted export ready parts=1 scope=full
+2027-01-02T07:01:46Z END done, encrypted 2M
