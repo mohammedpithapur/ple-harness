@@ -1,0 +1,23 @@
+2027-01-02T09:02:08Z start disk before: / 85G
+2027-01-02T09:04:38Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-02T09:04:41Z harbor ok
+2027-01-02T09:04:41Z kit ok
+2027-01-02T09:04:43Z entry frozen source=91c333142cd2478965fde6e48c0ab7684c0c5581
+2027-01-02T09:04:43Z exclusive slot=2 slots=4 queue_gap_min=2s adaptive=yes
+2027-01-02T09:04:45Z budget solver_s=16200 eval_s=20543 setup_s=157
+2027-01-02T09:49:45Z alive min=45 mem-free=8G disk=74G turns=0 containers=4
+queue_role=model calls=24 upstream_429=7 ok=16 io_errors=1 wait_s=790.1 pace_s=471.1 service_s=180.5
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.3 service_s=0.5
+2027-01-02T10:34:47Z alive min=90 mem-free=8G disk=74G turns=0 containers=4
+queue_role=model calls=94 upstream_429=17 ok=76 io_errors=1 wait_s=3730.5 pace_s=1711.3 service_s=1473.1
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.3 service_s=0.5
+2027-01-02T11:19:49Z alive min=135 mem-free=8G disk=74G turns=0 containers=4
+queue_role=model calls=181 upstream_429=33 ok=147 io_errors=1 wait_s=3730.5 pace_s=2938.7 service_s=2388.6
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.3 service_s=0.5
+2027-01-02T12:04:50Z alive min=180 mem-free=8G disk=74G turns=0 containers=4
+queue_role=model calls=265 upstream_429=61 ok=202 io_errors=2 wait_s=3741.2 pace_s=4094.6 service_s=3058.9
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.3 service_s=0.5
