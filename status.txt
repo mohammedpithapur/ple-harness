@@ -1,0 +1,115 @@
+2027-01-02T06:38:18Z start disk before: / 85G
+2027-01-02T06:41:13Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-02T06:41:16Z harbor ok
+2027-01-02T06:41:17Z kit ok
+2027-01-02T06:41:18Z entry frozen source=91c333142cd2478965fde6e48c0ab7684c0c5581
+2027-01-02T06:41:18Z exclusive slot=3 slots=4 queue_gap_min=2s adaptive=yes
+2027-01-02T06:41:20Z budget solver_s=16200 eval_s=20518 setup_s=182
+2027-01-02T07:26:20Z alive min=45 mem-free=11G disk=94G turns=0 containers=4
+queue_role=model calls=65 upstream_429=11 ok=54 io_errors=0 wait_s=2954.6 pace_s=1288.6 service_s=446.4
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.5 service_s=0.3
+2027-01-02T08:11:22Z alive min=90 mem-free=11G disk=94G turns=0 containers=4
+queue_role=model calls=148 upstream_429=19 ok=128 io_errors=1 wait_s=4941.7 pace_s=2643.9 service_s=1622.5
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.5 service_s=0.3
+2027-01-02T08:56:23Z alive min=135 mem-free=11G disk=94G turns=0 containers=4
+queue_role=model calls=237 upstream_429=36 ok=200 io_errors=1 wait_s=4941.7 pace_s=4059.9 service_s=2281.6
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.5 service_s=0.3
+2027-01-02T09:41:25Z alive min=180 mem-free=11G disk=94G turns=0 containers=4
+queue_role=model calls=326 upstream_429=47 ok=278 io_errors=1 wait_s=4941.7 pace_s=5660.1 service_s=3044.9
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.5 service_s=0.3
+2027-01-02T10:26:26Z alive min=225 mem-free=11G disk=94G turns=0 containers=4
+queue_role=model calls=400 upstream_429=65 ok=334 io_errors=1 wait_s=4941.7 pace_s=6761.5 service_s=4043.0
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.5 service_s=0.3
+2027-01-02T10:43:37Z queue calls=428 upstream_429=73 ok=354 io_errors=1 wait_s=4941.7 pace_s=7014.8 cooldown_s=373.3
+queue_role=model calls=425 upstream_429=73 ok=351 io_errors=1 wait_s=4941.7 pace_s=7012.2 service_s=4300.6
+queue_role=judge calls=2 upstream_429=0 ok=2 io_errors=0 wait_s=0.0 pace_s=2.0 service_s=174.9
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.5 service_s=0.3
+2027-01-02T10:43:37Z evaluation source=manifest reason=ok
+      8 audit_result: status=clear
+     12 audit_result: status=tool
+      4 audit_retry: result=clear
+     84 basis: MATCH=0 MISMATCH=0 UNKNOWN=0 UNBOUND=0
+     84 coverage: verified=0 missing_metrics=0 shortfalls=0
+     84 execution: mapped=0 unexecuted=0
+      4 final_repair: restored
+     84 replay_detail: model=0 source=0 mapping=0 selector=0
+      4 review_stop: stagnant
+     84 scope: required=0 supporting=0
+      4 source_review: unresolved=95 conflicts=89
+readers: 10 + 12 finding
+work: done
+early gate: 0 urgent of 9
+look 1: start, prose, 25 min
+work-look+1: done
+look 2: start, prose, 25 min
+work-look+2: done
+look 3: start, prose, 25 min
+work-look+3: done
+work-look+5: done
+citations: 0 file
+thin gate 1: 8 defect
+thin gate 2: 7 defect
+2027-01-02T10:43:38Z memory cuts=2 rewrites=0
+semantic: excerpts=32 proposed=7
+semantic: excerpts=32 proposed=7
+inventory: candidates=95 linked=5 bound=5 passing=0 conflicts=89
+inventory: candidates=95 linked=5 bound=5 passing=0 conflicts=89
+memory: nodes=344 queries=28 checked=8 pending=8
+memory: nodes=344 queries=28 checked=8 pending=8
+repair: attempts=6 sent=18 compared=0 unknown=8 fixed=0 regressed=0 preview=3
+repair: attempts=6 sent=18 compared=0 unknown=8 fixed=0 regressed=0 preview=3
+2027-01-02T10:43:38Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"status": "no unambiguous metrics"}
+specialists: mode=compliance offered=none
+retrieval: auto=31 records=24 manual=9
+retrieval: auto=35 records=28 manual=28
+retrieval: auto=35 records=28 manual=28
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+unresolved: category=format count=8
+unresolved: category=format count=8
+comparison: review
+comparison: review
+unresolved: category=format count=8
+unresolved: category=format count=8
+unresolved: category=format count=8
+unresolved: category=format count=8
+unresolved: category=format count=8
+unresolved: category=format count=8
+comparison: review
+comparison: review
+unresolved: category=format count=8
+unresolved: category=format count=8
+comparison: review
+comparison: review
+unresolved: category=format count=8
+unresolved: category=format count=8
+unresolved: category=format count=8
+unresolved: category=format count=8
+unresolved: category=format count=8
+unresolved: category=format count=8
+unresolved: category=format count=8
+unresolved: category=format count=8
+      4 budget: total=16200 review=4050 gate=2430
+      4 budget: used=13325 left=2874
+      4 engineering final: open_findings=0
+     84 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=0
+      4 independent: role=coverage parsed=1 new=2
+      4 independent: role=decision parsed=1 new=4
+      4 independent: role=delivery parsed=1 new=0
+      4 independent: role=revisions parsed=1 new=0
+      4 independent: role=sources parsed=1 new=1
+2027-01-02T10:43:38Z run rc=0 min=242 reward=0.377049 429s=146 disk-left=94G
+2027-01-02T10:43:38Z kit_export=usable tree=14e5aacb748af32e8872d378fd2bc26f826278807fa2ca9c3e768596acd9d750
+2027-01-02T10:43:38Z artifact_sha256=7f444d1d75dc262373e8e587f6291dc10af66565b218ec35685c984a21ddd5df
+2027-01-02T10:43:38Z termination stage=complete exit=0
+2027-01-02T10:43:39Z encrypted export ready parts=1 scope=full
+2027-01-02T10:43:39Z END done, encrypted 6M
