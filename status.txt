@@ -1,0 +1,113 @@
+2027-01-02T02:07:19Z start disk before: / 85G
+2027-01-02T02:10:14Z disk after cleanup: / 123G, docker 123G, cpus 4, mem 15G, docker 28.0.4
+2027-01-02T02:10:17Z harbor ok
+2027-01-02T02:10:18Z kit ok
+2027-01-02T02:10:19Z entry frozen source=91c333142cd2478965fde6e48c0ab7684c0c5581
+2027-01-02T02:10:19Z exclusive slot=2 slots=4 queue_gap_min=2s adaptive=yes
+2027-01-02T02:10:21Z budget solver_s=16200 eval_s=20518 setup_s=182
+2027-01-02T02:55:21Z alive min=45 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=165 upstream_429=2 ok=163 io_errors=0 wait_s=4255.2 pace_s=360.1 service_s=1909.1
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.4
+2027-01-02T03:40:22Z alive min=90 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=232 upstream_429=15 ok=213 io_errors=4 wait_s=8359.0 pace_s=1616.3 service_s=3443.6
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.4
+2027-01-02T04:25:24Z alive min=135 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=323 upstream_429=29 ok=289 io_errors=4 wait_s=8359.0 pace_s=3144.1 service_s=4165.7
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.4
+2027-01-02T05:10:25Z alive min=180 mem-free=14G disk=120G turns=0 containers=4
+queue_role=model calls=408 upstream_429=59 ok=343 io_errors=5 wait_s=8359.5 pace_s=4386.0 service_s=4528.4
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.4
+2027-01-02T05:50:58Z queue calls=489 upstream_429=74 ok=407 io_errors=6 wait_s=8362.4 pace_s=5850.9 cooldown_s=442.0
+queue_role=model calls=488 upstream_429=74 ok=406 io_errors=6 wait_s=8362.4 pace_s=5850.3 service_s=4904.8
+queue_role=judge calls=0 upstream_429=0 ok=0 io_errors=0 wait_s=0.0 pace_s=0.0 service_s=0.0
+queue_role=probe calls=1 upstream_429=0 ok=1 io_errors=0 wait_s=0.0 pace_s=0.6 service_s=0.4
+2027-01-02T05:50:58Z evaluation source=manifest reason=ok
+      2 audit_result: status=clear
+      4 audit_result: status=malformed
+      2 audit_retry: result=clear
+     34 basis: MATCH=0 MISMATCH=0 UNKNOWN=0 UNBOUND=0
+     34 coverage: verified=0 missing_metrics=0 shortfalls=0
+     34 execution: mapped=0 unexecuted=0
+      2 final_repair: restored
+      2 ifc_preflight: status=ready
+     34 replay_detail: model=0 source=0 mapping=0 selector=0
+      2 review_stop: stagnant
+      2 review_stop: unavailable
+     34 scope: required=0 supporting=3
+      2 source_review: unresolved=177 conflicts=30
+registrar: 221 + 298 row
+work: done
+early gate: 0 urgent of 12
+look 1: start, tables, 25 min
+work-look+1: done
+look 2: start, tables, 25 min
+work-look+2: done
+look 3: start, tables, 25 min
+work-look+3: done
+citations: 2 file
+thin gate 1: 10 defect
+citations: 0 file
+thin gate 2: 8 defect
+2027-01-02T05:50:58Z memory cuts=2 rewrites=0
+semantic: excerpts=32 proposed=0
+semantic: excerpts=32 proposed=0
+inventory: candidates=177 linked=12 bound=0 passing=0 conflicts=30
+inventory: candidates=177 linked=12 bound=0 passing=0 conflicts=30
+memory: nodes=368 queries=32 checked=0 pending=14
+memory: nodes=368 queries=32 checked=0 pending=14
+repair: attempts=5 sent=15 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+repair: attempts=5 sent=15 compared=0 unknown=0 fixed=0 regressed=0 preview=3
+2027-01-02T05:50:58Z joint telemetry offered=no-record solved_marker=no-record
+grader aggregates {"hard_pass_rate": 0.0, "valid": 1.0}
+specialists: mode=optimize offered=hydraulic,bim,thermal
+      6 specialist: domain=hydraulic result=computed
+retrieval: auto=13 records=20 manual=27
+retrieval: auto=16 records=24 manual=27
+retrieval: auto=16 records=24 manual=27
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+tablechecks: total=0 passed=0 failed=0
+comparison: review
+comparison: review
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+comparison: review
+comparison: review
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+comparison: review
+comparison: review
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+comparison: review
+comparison: review
+unresolved: category=path count=15
+unresolved: category=path count=15
+crosscheck: domain=hydraulic outcome=computed
+crosscheck: domain=bim outcome=outside_scope
+crosscheck: domain=thermal outcome=outside_scope
+unresolved: category=path count=15
+unresolved: category=path count=15
+      2 budget: total=16200 review=4050 gate=2430
+      2 budget: used=12939 left=3260
+      2 engineering final: open_findings=0
+     34 engineering replay: executed=0 converged=0 replayed=0 failed=0 unknown=0
+      2 independent: role=coverage parsed=0 new=0
+      2 independent: role=geometry parsed=1 new=0
+      2 independent: role=revisions parsed=0 new=0
+     30 verified_rules: groups=0 checked=0 expected=0 defects=0 invalid=0
+2027-01-02T05:50:58Z run rc=0 min=220 reward=0.163889 429s=70 disk-left=120G
+2027-01-02T05:50:59Z kit_export=usable tree=14e5aacb748af32e8872d378fd2bc26f826278807fa2ca9c3e768596acd9d750
+2027-01-02T05:50:59Z artifact_sha256=a18756916e7676124e3a0ebf7c54cb7ed3b64f58442661de6f5f79e12eb3327f
+2027-01-02T05:50:59Z termination stage=complete exit=0
+2027-01-02T05:50:59Z encrypted export ready parts=1 scope=full
+2027-01-02T05:50:59Z END done, encrypted 2M
